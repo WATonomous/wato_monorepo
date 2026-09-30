@@ -104,6 +104,12 @@ RUN apt-get update && \
       libnvvpi4 vpi4-dev cvcuda0-dev && \
     rm -rf /var/lib/apt/lists/*
 
+# cuVSLAM (PyCuVSLAM) for GPU visual odometry (src/perception/visual_odometry).
+# NVIDIA Community License: the wheel is fetched at build time, not vendored.
+ARG CUVSLAM_VERSION=17.0.0
+RUN pip3 install --no-cache-dir \
+    "https://github.com/nvidia-isaac/cuVSLAM/releases/download/v${CUVSLAM_VERSION}/cuvslam-${CUVSLAM_VERSION}%2Bcu12-cp312-abi3-manylinux_2_39_x86_64.whl"
+
 # Build the pinned lifecycle fork and its ABI-dependent camera pipeline once.
 # Keep their sources/build outputs outside /ws so ordinary development builds
 # only discover application packages. Both source and template images reuse
