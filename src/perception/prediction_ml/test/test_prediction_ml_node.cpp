@@ -588,7 +588,7 @@ TEST(PredictionMlNode, OdometryMovesTracksIntoOdomAndSeedsBackOut)
   rclcpp::shutdown();
 }
 
-TEST(PredictionMlNode, FallsBackToSecondOdometryAndRestartsHistoryOnSwitch)
+TEST(PredictionMlNode, OdometryFallsBackThenAssumesStoppedAndRestartsHistoryOnSwitch)
 {
   if (!rclcpp::ok()) {
     int argc = 0;
@@ -603,7 +603,8 @@ TEST(PredictionMlNode, FallsBackToSecondOdometryAndRestartsHistoryOnSwitch)
      rclcpp::Parameter("mtr.ego_velocity_child_frame", "base_link"),
      rclcpp::Parameter("odometry_fallback_topic", "/can_odom"),
      rclcpp::Parameter("odometry_fallback_child_frame", "base_footprint"),
-     rclcpp::Parameter("odometry_reject_zero_covariance", true)});
+     rclcpp::Parameter("odometry_reject_zero_covariance", true),
+     rclcpp::Parameter("odometry_assume_stopped", true)});
   auto node = std::make_shared<prediction_ml::PredictionMlNode>(options);
   ASSERT_EQ(node->configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
   ASSERT_EQ(node->activate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
@@ -671,35 +672,47 @@ TEST(PredictionMlNode, FallsBackToSecondOdometryAndRestartsHistoryOnSwitch)
     vision_msgs::msg::Detection3DArray tracks;
     tracks.header.frame_id = "lidar_cc";
     tracks.header.stamp = rclcpp::Time(static_cast<int64_t>(std::llround(t * 1.0e9)));
-    vision_msgs::msg::Detection3D mover;
-    mover.id = "mover";
-    mover.bbox.center.position.x = 2.0;
-    mover.bbox.center.orientation.w = 1.0;
-    mover.bbox.size.x = 4.5;
-    mover.bbox.size.y = 2.0;
-    mover.bbox.size.z = 1.6;
-    vision_msgs::msg::ObjectHypothesisWithPose label;  // only agents enter the history
-    label.hypothesis.class_id = "car";
-    label.hypothesis.score = 1.0;
-    mover.results.push_back(label);
-    tracks.detections = {mover};
+    const auto car = [](const std::string & id, const double x) {
+      vision_msgs::msg::Detection3D detection;
+      detection.id = id;
+      detection.bbox.center.position.x = x;
+      detection.bbox.center.orientation.w = 1.0;
+      detection.bbox.size.x = 4.5;
+      detection.bbox.size.y = 2.0;
+      detection.bbox.size.z = 1.6;
+      vision_msgs::msg::ObjectHypothesisWithPose label;  // only agents enter the history
+      label.hypothesis.class_id = "car";
+      label.hypothesis.score = 1.0;
+      detection.results.push_back(label);
+      return detection;
+    };
+    tracks.detections = {car("mover", 2.0)};
+    if (!gps_fix && !can) {  // parked, ignition off: another car drives past at 5 m/s
+      tracks.detections.push_back(car("passer", 20.0 + 5.0 * (t - 100.0)));
+    }
     const auto before = seeds.size();
     tracks_pub->publish(tracks);
     return spin_until([&] { return seeds.size() > before; });
   };
-  const auto path_end = [&seeds] {
-    return seeds.back()->objects.at(0).predictions.at(0).poses.back().pose.position.x;
+  const auto path_end = [&seeds](const std::size_t object = 0) {
+    return seeds.back()->objects.at(object).predictions.at(0).poses.back().pose.position.x;
   };
 
-  for (int k = 0; k <= 7; ++k) {  // no GPS fix: its zero-covariance origin poses are ignored
+  for (int k = 0; k <= 7; ++k) {  // no GPS fix and CAN off: assumed stopped at the origin
+    ASSERT_TRUE(frame(k, false, false));
+  }
+  EXPECT_NEAR(path_end(), 2.0, 1e-9) << "ego and mover both stand still";
+  EXPECT_NEAR(path_end(1), 23.5 + 5.0 * 3.0, 1e-3) << "measured 5 m/s against the stopped ego";
+
+  for (int k = 8; k <= 15; ++k) {  // CAN on; GPS zero-covariance origin poses are ignored
     ASSERT_TRUE(frame(k, false, true));
   }
   EXPECT_NEAR(path_end(), 2.0 + 10.0 * 3.0, 1e-3) << "fallback odometry measured 10 m/s";
 
-  ASSERT_TRUE(frame(8, true, true));  // GPS fix: preferred again, history restarted
+  ASSERT_TRUE(frame(16, true, true));  // GPS fix: preferred again, history restarted
   EXPECT_NEAR(path_end(), 2.0, 1e-9) << "one sample after the switch: no measured speed yet";
 
-  for (int k = 9; k <= 16; ++k) {
+  for (int k = 17; k <= 24; ++k) {
     ASSERT_TRUE(frame(k, true, true));
   }
   EXPECT_EQ(seeds.back()->header.frame_id, "lidar_cc");

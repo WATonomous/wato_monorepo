@@ -16,6 +16,9 @@
     # Treat odometry_topic samples with an all-zero pose covariance as missing (the Novatel driver
     # publishes those until the INS has a solution). Leave false for sources that never fill it (CAN).
     odometry_reject_zero_covariance: false
+    # With no source near the tracks, warn and assume the car is stopped (zero speed) at its last pose,
+    # or at the origin before any, so MTR still runs. Only right if the car cannot move without odometry.
+    odometry_assume_stopped: false
     # Tracks further than this from every odometry sample are not transformed: fallback only.
     odometry_max_gap_s: 0.2
     prediction_horizon: 3.0      # seconds — fallback + MTR horizon

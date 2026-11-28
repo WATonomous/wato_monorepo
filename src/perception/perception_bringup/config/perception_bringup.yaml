@@ -571,6 +571,8 @@ multi_camera_sync:
     odometry_fallback_topic: "/interfacing/can_state_estimator/odom"
     odometry_fallback_child_frame: "base_footprint"
     odometry_reject_zero_covariance: true  # Novatel publishes a zero-covariance origin pose without a fix
+    # CAN is silent only with the ignition off, when the car is parked: MTR then runs with ego at zero speed.
+    odometry_assume_stopped: true
     # disabled = constant-velocity fallback only. tensorrt builds missing engines from the ONNX at
     # configure (minutes, first run only) and reuses them; delete build/ after a TensorRT or GPU change.
     mtr.mode: "tensorrt"

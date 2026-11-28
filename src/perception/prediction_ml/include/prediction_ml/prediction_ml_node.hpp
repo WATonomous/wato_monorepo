@@ -194,6 +194,8 @@ private:
   std::string map_frame_{"map"};
   double odometry_max_gap_s_{0.2};
   bool odometry_reject_zero_covariance_{false};  // odometry_topic only
+  bool odometry_assume_stopped_{false};  // no source: zero speed at the last pose (or the origin)
+  std::optional<nav_msgs::msg::Odometry> last_ego_;  // from a real source, in active_odometry_'s frame
   double lane_max_age_s_{0.5};  // mtr.cache_ttl_s
   bool mtr_diagnostics_enabled_{false};
 

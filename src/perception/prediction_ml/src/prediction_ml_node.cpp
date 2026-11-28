@@ -39,6 +39,9 @@ namespace
 {
 
 constexpr double kOdometryBufferS = 1.0;  // odometry kept for track stamps that lag behind it
+// active_odometry_ before any frame had ego odometry, and while assumed stopped with no pose yet.
+constexpr std::size_t kNoOdometry = std::numeric_limits<std::size_t>::max();
+constexpr std::size_t kStoppedOdometry = kNoOdometry - 1;
 
 double stampSeconds(const builtin_interfaces::msg::Time & stamp)
 {
@@ -297,6 +300,7 @@ PredictionMlNode::PredictionMlNode(const rclcpp::NodeOptions & options)
   this->declare_parameter("odometry_fallback_topic", "");
   this->declare_parameter("odometry_fallback_child_frame", "");
   this->declare_parameter("odometry_reject_zero_covariance", false);
+  this->declare_parameter("odometry_assume_stopped", false);
   this->declare_parameter("odometry_max_gap_s", 0.2);
   this->declare_parameter("prediction_horizon", 3.0);
   this->declare_parameter("prediction_time_step", 0.2);
@@ -359,6 +363,7 @@ PredictionMlNode::CallbackReturn PredictionMlNode::on_configure(const rclcpp_lif
   map_frame_ = this->get_parameter("map_frame").as_string();
   odometry_max_gap_s_ = this->get_parameter("odometry_max_gap_s").as_double();
   odometry_reject_zero_covariance_ = this->get_parameter("odometry_reject_zero_covariance").as_bool();
+  odometry_assume_stopped_ = this->get_parameter("odometry_assume_stopped").as_bool();
   prediction_horizon_ = this->get_parameter("prediction_horizon").as_double();
   prediction_time_step_ = this->get_parameter("prediction_time_step").as_double();
   odometry_sources_.clear();
@@ -440,7 +445,8 @@ PredictionMlNode::CallbackReturn PredictionMlNode::on_activate(const rclcpp_life
         egoOdometryCallback(msg, i);
       });
   }
-  active_odometry_ = 0;
+  active_odometry_ = kNoOdometry;
+  last_ego_.reset();
   odometry_switched_at_s_ = -std::numeric_limits<double>::infinity();
   lanelet_ahead_sub_ = this->create_subscription<lanelet_msgs::msg::LaneletAhead>(
     "lanelet_ahead", 10, std::bind(&PredictionMlNode::laneletAheadCallback, this, std::placeholders::_1));
@@ -731,25 +737,50 @@ void PredictionMlNode::trackedObjectsCallback(const vision_msgs::msg::Detection3
     for (const auto & s : odometry_sources_) {
       topics += (topics.empty() ? "" : " or ") + s.topic;
     }
+    if (odometry_assume_stopped_) {
+      // Stopped at the last pose keeps that source's frame; with no pose yet, its own frame at the origin.
+      if (last_ego_) {
+        source = active_odometry_;
+        ego = *last_ego_;
+      } else {
+        source = kStoppedOdometry;
+        ego.emplace();
+        ego->header.frame_id = map_frame_;
+        ego->child_frame_id = odometry_sources_.back().child_frame;
+        ego->pose.pose.orientation.w = 1.0;
+      }
+      ego->header.stamp = source_time;
+      ego->twist = geometry_msgs::msg::TwistWithCovariance{};
+    }
     RCLCPP_WARN_THROTTLE(
       this->get_logger(),
       *this->get_clock(),
       5000,
-      "No %s sample within odometry_max_gap_s (%.2f s) of the tracks; publishing fallback only",
+      "No %s sample within odometry_max_gap_s (%.2f s) of the tracks; %s",
       topics.c_str(),
-      odometry_max_gap_s_);
-  } else if (source != active_odometry_) {
+      odometry_max_gap_s_,
+      ego ? "assuming the car is stopped (zero speed)" : "publishing fallback only");
+  }
+  if (ego && source != active_odometry_) {
     // Each source has its own odom origin: history kept in the other one would jump, and so would MTR
     // results cached in it. Restart the history and publish the fallback until those results expire.
     // ponytail: no hysteresis, a preferred source that keeps dropping out restarts history each time.
-    RCLCPP_WARN(
-      this->get_logger(),
-      "Ego odometry now from %s (was %s); track history restarted",
-      odometry_sources_[source].topic.c_str(),
-      odometry_sources_[active_odometry_].topic.c_str());
+    if (active_odometry_ != kNoOdometry) {
+      const auto name = [this](const std::size_t i) {
+        return i < odometry_sources_.size() ? odometry_sources_[i].topic : std::string("stopped at the origin");
+      };
+      RCLCPP_WARN(
+        this->get_logger(),
+        "Ego odometry now from %s (was %s); track history restarted",
+        name(source).c_str(),
+        name(active_odometry_).c_str());
+      odometry_switched_at_s_ = track_now_s;
+      scene_builder_ = std::make_unique<SceneBuilder>(mtr_config_);
+    }
     active_odometry_ = source;
-    odometry_switched_at_s_ = track_now_s;
-    scene_builder_ = std::make_unique<SceneBuilder>(mtr_config_);
+  }
+  if (ego && source < odometry_sources_.size()) {
+    last_ego_ = *ego;
   }
   const bool mtr_results_from_old_source = track_now_s - odometry_switched_at_s_ < mtr_config_.cache_ttl_s;
 
