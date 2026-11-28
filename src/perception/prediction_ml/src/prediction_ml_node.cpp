@@ -532,9 +532,9 @@ void PredictionMlNode::egoOdometryCallback(const nav_msgs::msg::Odometry::Shared
   const auto finite = [](const auto & v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
   const auto & orientation = msg->pose.pose.orientation;
   if (
-    msg->header.frame_id != map_frame_ || msg->child_frame_id != child_frame ||
-    !finite(msg->pose.pose.position) || !finite(orientation) || !std::isfinite(orientation.w) ||
-    !finite(msg->twist.twist.linear) || !finite(msg->twist.twist.angular) || msg->header.stamp.sec < 0)
+    msg->header.frame_id != map_frame_ || msg->child_frame_id != child_frame || !finite(msg->pose.pose.position) ||
+    !finite(orientation) || !std::isfinite(orientation.w) || !finite(msg->twist.twist.linear) ||
+    !finite(msg->twist.twist.angular) || msg->header.stamp.sec < 0)
   {
     buffer.clear();
     RCLCPP_WARN_THROTTLE(
@@ -565,9 +565,7 @@ void PredictionMlNode::egoOdometryCallback(const nav_msgs::msg::Odometry::Shared
     return;
   }
   // A stamp going backwards (bag loop, clock reset) starts a new buffer.
-  if (
-    !buffer.empty() && stampSeconds(msg->header.stamp) < stampSeconds(buffer.back()->header.stamp))
-  {
+  if (!buffer.empty() && stampSeconds(msg->header.stamp) < stampSeconds(buffer.back()->header.stamp)) {
     buffer.clear();
   }
   buffer.push_back(msg);

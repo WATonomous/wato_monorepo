@@ -15,8 +15,8 @@
 #ifndef PREDICTION_ML__PREDICTION_ML_NODE_HPP_
 #define PREDICTION_ML__PREDICTION_ML_NODE_HPP_
 
-#include <cstdint>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <limits>
 #include <map>
@@ -181,6 +181,7 @@ private:
     std::deque<nav_msgs::msg::Odometry::SharedPtr> buffer;  // sorted by stamp, about 1 s
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr sub;
   };
+
   // Preferred first (odometry_topic), then odometry_fallback_topic when set. Each track frame uses the
   // first with a sample near its stamp. Sources have their own odom origins, so a switch restarts history.
   std::vector<OdometrySource> odometry_sources_;
