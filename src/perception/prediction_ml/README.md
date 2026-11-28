@@ -75,13 +75,17 @@ ros2 launch prediction_ml prediction_ml.launch.yaml
 ## Configuration
 
 Parameters in `config/params.yaml`. The perception bringup block mirrors them, except that on the car
-it sets `mtr.mode: "tensorrt"` and reads Novatel odometry (`/novatel/oem7/odom`, child `base_link`).
+it sets `mtr.mode: "tensorrt"` and reads Novatel odometry (`/novatel/oem7/odom`, child `base_link`), falling back
+to CAN wheel odometry while the INS has no fix.
 Without the ONNX files in `models/prediction/` the node logs an ERROR and publishes the fallback only:
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `map_frame` | `"odom"` | Frame of the ego pose and MTR inputs; tracks in another frame are moved here, seeds go back to the tracks' frame |
 | `odometry_topic` | `"/interfacing/can_state_estimator/odom"` | Ego `nav_msgs/Odometry` (`/novatel/oem7/odom` is the alternative) |
+| `odometry_fallback_topic` | `""` | Used while `odometry_topic` has no sample near the tracks (car: CAN odometry when GPS has no fix); a switch restarts track history and publishes fallback for `mtr.cache_ttl_s` |
+| `odometry_fallback_child_frame` | `""` | That topic's required child frame |
+| `odometry_reject_zero_covariance` | `false` | Treat `odometry_topic` samples with all-zero pose covariance as missing (Novatel before an INS solution; car: true) |
 | `odometry_max_gap_s` | `0.2` | Tracks further than this from every odometry sample get fallback only |
 | `prediction_horizon` | `3.0` | Prediction window in seconds |
 | `prediction_time_step` | `0.2` | Waypoint spacing in seconds |

@@ -588,6 +588,129 @@ TEST(PredictionMlNode, OdometryMovesTracksIntoOdomAndSeedsBackOut)
   rclcpp::shutdown();
 }
 
+TEST(PredictionMlNode, FallsBackToSecondOdometryAndRestartsHistoryOnSwitch)
+{
+  if (!rclcpp::ok()) {
+    int argc = 0;
+    rclcpp::init(argc, nullptr);
+  }
+
+  rclcpp::NodeOptions options;
+  options.arguments({"--ros-args", "-r", "__ns:=/perception"});
+  options.parameter_overrides(
+    {rclcpp::Parameter("map_frame", "odom"),
+     rclcpp::Parameter("odometry_topic", "/gps_odom"),
+     rclcpp::Parameter("mtr.ego_velocity_child_frame", "base_link"),
+     rclcpp::Parameter("odometry_fallback_topic", "/can_odom"),
+     rclcpp::Parameter("odometry_fallback_child_frame", "base_footprint"),
+     rclcpp::Parameter("odometry_reject_zero_covariance", true)});
+  auto node = std::make_shared<prediction_ml::PredictionMlNode>(options);
+  ASSERT_EQ(node->configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
+  ASSERT_EQ(node->activate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
+
+  auto io = std::make_shared<rclcpp::Node>("fallback_io");
+  // lidar_cc 1 m ahead of base_footprint; base_link coincides with base_footprint (a frame has one parent).
+  tf2_ros::StaticTransformBroadcaster mount(io);
+  std::vector<geometry_msgs::msg::TransformStamped> mounts(2);
+  mounts[0].header.frame_id = "base_footprint";
+  mounts[0].child_frame_id = "lidar_cc";
+  mounts[0].transform.translation.x = 1.0;
+  mounts[1].header.frame_id = "base_footprint";
+  mounts[1].child_frame_id = "base_link";
+  for (auto & m : mounts) {
+    m.transform.rotation.w = 1.0;
+  }
+  mount.sendTransform(mounts);
+  auto gps_pub = io->create_publisher<nav_msgs::msg::Odometry>("/gps_odom", 50);
+  auto can_pub = io->create_publisher<nav_msgs::msg::Odometry>("/can_odom", 50);
+  auto tracks_pub = io->create_publisher<vision_msgs::msg::Detection3DArray>("/perception/tracks_3d", 10);
+  std::vector<world_model_msgs::msg::WorldObjectArray::SharedPtr> seeds;
+  auto seeds_sub = io->create_subscription<world_model_msgs::msg::WorldObjectArray>(
+    "/perception/world_object_seeds", 10, [&seeds](world_model_msgs::msg::WorldObjectArray::SharedPtr msg) {
+      seeds.push_back(msg);
+    });
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node->get_node_base_interface());
+  executor.add_node(io);
+  const auto spin_until = [&executor](const std::function<bool()> & done) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!done() && std::chrono::steady_clock::now() < deadline) {
+      executor.spin_some(std::chrono::milliseconds(20));
+    }
+    return done();
+  };
+  ASSERT_TRUE(spin_until([&] {
+    return gps_pub->get_subscription_count() > 0 && can_pub->get_subscription_count() > 0 &&
+           tracks_pub->get_subscription_count() > 0 && seeds_sub->get_publisher_count() > 0;
+  }));
+  const auto spin_for = [&spin_until](const std::chrono::milliseconds duration) {
+    const auto until = std::chrono::steady_clock::now() + duration;
+    spin_until([until] { return std::chrono::steady_clock::now() > until; });
+  };
+  spin_for(std::chrono::milliseconds(300));  // the static TF reaches the node
+
+  // Ego drives +x at 10 m/s; "mover" keeps pace 2 m ahead of the lidar. GPS odometry has its origin
+  // 1000 m away from CAN's, so history mixed across a switch would measure a huge speed. Without a fix
+  // the Novatel driver publishes a still identity pose with all-zero covariance.
+  const auto ego_x = [](const double t) { return 10.0 + 10.0 * (t - 100.0); };
+  const auto frame = [&](const int k, const bool gps_fix, const bool can) {
+    const double t = 100.0 + 0.1 * k;
+    for (const double s : {t - 0.05, t + 0.05}) {
+      if (gps_fix) {
+        auto fix = odometry(s, 1000.0 + ego_x(s), 0.0, 10.0, "base_link");
+        fix->pose.covariance[0] = fix->pose.covariance[7] = 8.0;
+        gps_pub->publish(*fix);
+      } else {
+        gps_pub->publish(*odometry(s, 0.0, 0.0, 0.0, "base_link"));
+      }
+      if (can) {
+        can_pub->publish(*odometry(s, ego_x(s), 0.0, 10.0, "base_footprint"));
+      }
+    }
+    spin_for(std::chrono::milliseconds(50));  // odometry before the tracks
+    vision_msgs::msg::Detection3DArray tracks;
+    tracks.header.frame_id = "lidar_cc";
+    tracks.header.stamp = rclcpp::Time(static_cast<int64_t>(std::llround(t * 1.0e9)));
+    vision_msgs::msg::Detection3D mover;
+    mover.id = "mover";
+    mover.bbox.center.position.x = 2.0;
+    mover.bbox.center.orientation.w = 1.0;
+    mover.bbox.size.x = 4.5;
+    mover.bbox.size.y = 2.0;
+    mover.bbox.size.z = 1.6;
+    vision_msgs::msg::ObjectHypothesisWithPose label;  // only agents enter the history
+    label.hypothesis.class_id = "car";
+    label.hypothesis.score = 1.0;
+    mover.results.push_back(label);
+    tracks.detections = {mover};
+    const auto before = seeds.size();
+    tracks_pub->publish(tracks);
+    return spin_until([&] { return seeds.size() > before; });
+  };
+  const auto path_end = [&seeds] {
+    return seeds.back()->objects.at(0).predictions.at(0).poses.back().pose.position.x;
+  };
+
+  for (int k = 0; k <= 7; ++k) {  // no GPS fix: its zero-covariance origin poses are ignored
+    ASSERT_TRUE(frame(k, false, true));
+  }
+  EXPECT_NEAR(path_end(), 2.0 + 10.0 * 3.0, 1e-3) << "fallback odometry measured 10 m/s";
+
+  ASSERT_TRUE(frame(8, true, true));  // GPS fix: preferred again, history restarted
+  EXPECT_NEAR(path_end(), 2.0, 1e-9) << "one sample after the switch: no measured speed yet";
+
+  for (int k = 9; k <= 16; ++k) {
+    ASSERT_TRUE(frame(k, true, true));
+  }
+  EXPECT_EQ(seeds.back()->header.frame_id, "lidar_cc");
+  EXPECT_NEAR(path_end(), 2.0 + 10.0 * 3.0, 1e-3) << "10 m/s again, not the 1000 m origin jump";
+
+  executor.remove_node(io);
+  executor.remove_node(node->get_node_base_interface());
+  node.reset();
+  rclcpp::shutdown();
+}
+
 TEST(PredictionMarkers, OneLinePerPathInSeedFrameBestPathHighlighted)
 {
   using visualization_msgs::msg::Marker;

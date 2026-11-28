@@ -16,7 +16,9 @@
 #define PREDICTION_ML__PREDICTION_ML_NODE_HPP_
 
 #include <cstdint>
+#include <cstddef>
 #include <deque>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -143,7 +145,7 @@ protected:
 
 private:
   void trackedObjectsCallback(const vision_msgs::msg::Detection3DArray::SharedPtr msg);
-  void egoOdometryCallback(const nav_msgs::msg::Odometry::SharedPtr msg);
+  void egoOdometryCallback(const nav_msgs::msg::Odometry::SharedPtr msg, std::size_t source);
   void laneletAheadCallback(const lanelet_msgs::msg::LaneletAhead::SharedPtr msg);
   void publishMtrDiagnostics();
   void submitSynchronizedMtr(ExactStampInputs inputs);
@@ -160,7 +162,6 @@ private:
   MtrConfig loadMtrConfig();
 
   rclcpp::Subscription<vision_msgs::msg::Detection3DArray>::SharedPtr tracked_objects_sub_;
-  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr ego_odometry_sub_;
   rclcpp::Subscription<lanelet_msgs::msg::LaneletAhead>::SharedPtr lanelet_ahead_sub_;
   rclcpp_lifecycle::LifecyclePublisher<world_model_msgs::msg::WorldObjectArray>::SharedPtr world_objects_pub_;
   rclcpp_lifecycle::LifecyclePublisher<world_model_msgs::msg::WorldObjectArray>::SharedPtr mtr_predictions_pub_;
@@ -173,16 +174,27 @@ private:
   std::unique_ptr<MtrRuntime> runtime_;
   ExactStampJoiner exact_stamp_joiner_;
 
-  std::deque<nav_msgs::msg::Odometry::SharedPtr> odometry_buffer_;  // sorted by stamp, about 1 s
+  struct OdometrySource
+  {
+    std::string topic;
+    std::string child_frame;  // required child_frame_id: the body frame of its twist
+    std::deque<nav_msgs::msg::Odometry::SharedPtr> buffer;  // sorted by stamp, about 1 s
+    rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr sub;
+  };
+  // Preferred first (odometry_topic), then odometry_fallback_topic when set. Each track frame uses the
+  // first with a sample near its stamp. Sources have their own odom origins, so a switch restarts history.
+  std::vector<OdometrySource> odometry_sources_;
+  std::size_t active_odometry_{0};
+  double odometry_switched_at_s_{-std::numeric_limits<double>::infinity()};
+  MtrConfig mtr_config_;
   lanelet_msgs::msg::LaneletAhead::SharedPtr lanelet_ahead_;
 
   std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
   std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
   std::string map_frame_{"map"};
-  std::string odometry_topic_;
   double odometry_max_gap_s_{0.2};
+  bool odometry_reject_zero_covariance_{false};  // odometry_topic only
   double lane_max_age_s_{0.5};  // mtr.cache_ttl_s
-  std::string ego_velocity_child_frame_{"base_footprint"};
   bool mtr_diagnostics_enabled_{false};
 
   double prediction_horizon_{3.0};

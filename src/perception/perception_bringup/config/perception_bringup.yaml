@@ -562,11 +562,15 @@ multi_camera_sync:
   ros__parameters:
     # Defaults (frames, model paths, horizon, ...) come from prediction_ml/config/params.yaml, loaded first
     # by perception.launch.yaml; only the car-specific keys are set here.
-    # Novatel GNSS/INS odometry (frame odom, child base_link): on the may_30 replay it matched the map-frame
-    # setup, while lidar-odometry heading drift made parked cars move. CAN wheel odometry
-    # (/interfacing/can_state_estimator/odom, child base_footprint) is the untested alternative.
+    # Novatel GNSS/INS odometry matched the map-frame setup on the may_30 replay but publishes nothing
+    # until the INS has a fix. CAN wheel odometry covers that: no sky view needed, exactly zero when parked,
+    # and its dead-reckoning drift is negligible over MTR's 1.1 s history. (Lidar odometry's heading drift
+    # made parked cars move.)
     odometry_topic: "/novatel/oem7/odom"
     mtr.ego_velocity_child_frame: "base_link"  # must match the odometry's child_frame_id
+    odometry_fallback_topic: "/interfacing/can_state_estimator/odom"
+    odometry_fallback_child_frame: "base_footprint"
+    odometry_reject_zero_covariance: true  # Novatel publishes a zero-covariance origin pose without a fix
     # disabled = constant-velocity fallback only. tensorrt builds missing engines from the ONNX at
     # configure (minutes, first run only) and reuses them; delete build/ after a TensorRT or GPU change.
     mtr.mode: "tensorrt"

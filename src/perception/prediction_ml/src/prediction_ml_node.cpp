@@ -294,6 +294,9 @@ PredictionMlNode::PredictionMlNode(const rclcpp::NodeOptions & options)
   // Defaults match config/params.yaml; keep the two in sync.
   this->declare_parameter("map_frame", "odom");
   this->declare_parameter("odometry_topic", "/interfacing/can_state_estimator/odom");
+  this->declare_parameter("odometry_fallback_topic", "");
+  this->declare_parameter("odometry_fallback_child_frame", "");
+  this->declare_parameter("odometry_reject_zero_covariance", false);
   this->declare_parameter("odometry_max_gap_s", 0.2);
   this->declare_parameter("prediction_horizon", 3.0);
   this->declare_parameter("prediction_time_step", 0.2);
@@ -354,13 +357,24 @@ MtrConfig PredictionMlNode::loadMtrConfig()
 PredictionMlNode::CallbackReturn PredictionMlNode::on_configure(const rclcpp_lifecycle::State &)
 {
   map_frame_ = this->get_parameter("map_frame").as_string();
-  odometry_topic_ = this->get_parameter("odometry_topic").as_string();
   odometry_max_gap_s_ = this->get_parameter("odometry_max_gap_s").as_double();
+  odometry_reject_zero_covariance_ = this->get_parameter("odometry_reject_zero_covariance").as_bool();
   prediction_horizon_ = this->get_parameter("prediction_horizon").as_double();
   prediction_time_step_ = this->get_parameter("prediction_time_step").as_double();
-  ego_velocity_child_frame_ = this->get_parameter("mtr.ego_velocity_child_frame").as_string();
+  odometry_sources_.clear();
+  odometry_sources_.push_back(
+    {this->get_parameter("odometry_topic").as_string(),
+     this->get_parameter("mtr.ego_velocity_child_frame").as_string(),
+     {},
+     nullptr});
+  const auto fallback_topic = this->get_parameter("odometry_fallback_topic").as_string();
+  if (!fallback_topic.empty()) {
+    odometry_sources_.push_back(
+      {fallback_topic, this->get_parameter("odometry_fallback_child_frame").as_string(), {}, nullptr});
+  }
 
-  const MtrConfig cfg = loadMtrConfig();
+  mtr_config_ = loadMtrConfig();
+  const MtrConfig & cfg = mtr_config_;
   const bool valid_model_time_step = std::isfinite(cfg.model_time_step_s) && cfg.model_time_step_s > 0.0;
   const double cadence_ratio = valid_model_time_step ? prediction_time_step_ / cfg.model_time_step_s : 0.0;
   const bool valid_prediction_cadence = std::isfinite(prediction_time_step_) && prediction_time_step_ > 0.0 &&
@@ -371,10 +385,12 @@ PredictionMlNode::CallbackReturn PredictionMlNode::on_configure(const rclcpp_lif
                             cfg.selected_target_agent_limit >= 0 && std::isfinite(cfg.target_forward_half_angle_deg) &&
                             valid_model_time_step && std::isfinite(cfg.ego_length) && cfg.ego_length > 0.0 &&
                             std::isfinite(cfg.ego_width) && cfg.ego_width > 0.0 && std::isfinite(cfg.ego_height) &&
-                            cfg.ego_height > 0.0 && !ego_velocity_child_frame_.empty() && !map_frame_.empty() &&
-                            cfg.history_steps > 0 && std::isfinite(cfg.history_rate_hz) && cfg.history_rate_hz > 0.0;
-  const bool valid_odometry =
-    !odometry_topic_.empty() && std::isfinite(odometry_max_gap_s_) && odometry_max_gap_s_ >= 0.0;
+                            cfg.ego_height > 0.0 && !map_frame_.empty() && cfg.history_steps > 0 &&
+                            std::isfinite(cfg.history_rate_hz) && cfg.history_rate_hz > 0.0;
+  const bool valid_sources = std::all_of(odometry_sources_.begin(), odometry_sources_.end(), [](const auto & s) {
+    return !s.topic.empty() && !s.child_frame.empty();
+  });
+  const bool valid_odometry = valid_sources && std::isfinite(odometry_max_gap_s_) && odometry_max_gap_s_ >= 0.0;
   if (!valid_config || !valid_odometry) {
     RCLCPP_ERROR(this->get_logger(), "Invalid prediction_ml timing, fallback, or MTR parameters");
     return CallbackReturn::FAILURE;
@@ -418,8 +434,14 @@ PredictionMlNode::CallbackReturn PredictionMlNode::on_activate(const rclcpp_life
 {
   tracked_objects_sub_ = this->create_subscription<vision_msgs::msg::Detection3DArray>(
     "tracks_3d", 10, std::bind(&PredictionMlNode::trackedObjectsCallback, this, std::placeholders::_1));
-  ego_odometry_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
-    odometry_topic_, 50, std::bind(&PredictionMlNode::egoOdometryCallback, this, std::placeholders::_1));
+  for (std::size_t i = 0; i < odometry_sources_.size(); ++i) {
+    odometry_sources_[i].sub = this->create_subscription<nav_msgs::msg::Odometry>(
+      odometry_sources_[i].topic, 50, [this, i](const nav_msgs::msg::Odometry::SharedPtr msg) {
+        egoOdometryCallback(msg, i);
+      });
+  }
+  active_odometry_ = 0;
+  odometry_switched_at_s_ = -std::numeric_limits<double>::infinity();
   lanelet_ahead_sub_ = this->create_subscription<lanelet_msgs::msg::LaneletAhead>(
     "lanelet_ahead", 10, std::bind(&PredictionMlNode::laneletAheadCallback, this, std::placeholders::_1));
   world_objects_pub_->on_activate();
@@ -436,9 +458,11 @@ PredictionMlNode::CallbackReturn PredictionMlNode::on_activate(const rclcpp_life
 PredictionMlNode::CallbackReturn PredictionMlNode::on_deactivate(const rclcpp_lifecycle::State &)
 {
   tracked_objects_sub_.reset();
-  ego_odometry_sub_.reset();
+  for (auto & source : odometry_sources_) {
+    source.sub.reset();
+    source.buffer.clear();
+  }
   lanelet_ahead_sub_.reset();
-  odometry_buffer_.clear();
   lanelet_ahead_.reset();
   exact_stamp_joiner_.clear();
   diagnostic_timer_.reset();
@@ -451,7 +475,7 @@ PredictionMlNode::CallbackReturn PredictionMlNode::on_deactivate(const rclcpp_li
 PredictionMlNode::CallbackReturn PredictionMlNode::on_cleanup(const rclcpp_lifecycle::State &)
 {
   tracked_objects_sub_.reset();
-  ego_odometry_sub_.reset();
+  odometry_sources_.clear();
   lanelet_ahead_sub_.reset();
   diagnostic_timer_.reset();
   runtime_.reset();
@@ -461,7 +485,6 @@ PredictionMlNode::CallbackReturn PredictionMlNode::on_cleanup(const rclcpp_lifec
   scene_builder_.reset();
   exact_stamp_joiner_.clear();
   mtr_diagnostics_enabled_ = false;
-  odometry_buffer_.clear();
   lanelet_ahead_.reset();
   tf_listener_.reset();
   tf_buffer_.reset();
@@ -471,7 +494,7 @@ PredictionMlNode::CallbackReturn PredictionMlNode::on_cleanup(const rclcpp_lifec
 PredictionMlNode::CallbackReturn PredictionMlNode::on_shutdown(const rclcpp_lifecycle::State &)
 {
   tracked_objects_sub_.reset();
-  ego_odometry_sub_.reset();
+  odometry_sources_.clear();
   lanelet_ahead_sub_.reset();
   diagnostic_timer_.reset();
   runtime_.reset();
@@ -490,45 +513,62 @@ PredictionMlNode::CallbackReturn PredictionMlNode::on_shutdown(const rclcpp_life
   scene_builder_.reset();
   exact_stamp_joiner_.clear();
   mtr_diagnostics_enabled_ = false;
-  odometry_buffer_.clear();
   lanelet_ahead_.reset();
   tf_listener_.reset();
   tf_buffer_.reset();
   return CallbackReturn::SUCCESS;
 }
 
-void PredictionMlNode::egoOdometryCallback(const nav_msgs::msg::Odometry::SharedPtr msg)
+void PredictionMlNode::egoOdometryCallback(const nav_msgs::msg::Odometry::SharedPtr msg, const std::size_t source)
 {
+  auto & buffer = odometry_sources_[source].buffer;
+  const std::string & child_frame = odometry_sources_[source].child_frame;
   const auto finite = [](const auto & v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
   const auto & orientation = msg->pose.pose.orientation;
   if (
-    msg->header.frame_id != map_frame_ || msg->child_frame_id != ego_velocity_child_frame_ ||
+    msg->header.frame_id != map_frame_ || msg->child_frame_id != child_frame ||
     !finite(msg->pose.pose.position) || !finite(orientation) || !std::isfinite(orientation.w) ||
     !finite(msg->twist.twist.linear) || !finite(msg->twist.twist.angular) || msg->header.stamp.sec < 0)
   {
-    odometry_buffer_.clear();
+    buffer.clear();
     RCLCPP_WARN_THROTTLE(
       this->get_logger(),
       *this->get_clock(),
       5000,
-      "Ignoring ego odometry: expected a finite '%s' -> '%s' pose and twist, got '%s' -> '%s'",
+      "Ignoring %s: expected a finite '%s' -> '%s' pose and twist, got '%s' -> '%s'",
+      odometry_sources_[source].topic.c_str(),
       map_frame_.c_str(),
-      ego_velocity_child_frame_.c_str(),
+      child_frame.c_str(),
       msg->header.frame_id.c_str(),
       msg->child_frame_id.c_str());
     return;
   }
+  // The Novatel driver publishes an identity pose with all-zero covariance until the INS has a solution.
+  const auto & covariance = msg->pose.covariance;
+  if (
+    source == 0 && odometry_reject_zero_covariance_ &&
+    std::all_of(covariance.begin(), covariance.end(), [](const double c) { return c == 0.0; }))
+  {
+    buffer.clear();
+    RCLCPP_WARN_THROTTLE(
+      this->get_logger(),
+      *this->get_clock(),
+      30000,
+      "Ignoring %s: all-zero pose covariance (no INS solution yet)",
+      odometry_sources_[source].topic.c_str());
+    return;
+  }
   // A stamp going backwards (bag loop, clock reset) starts a new buffer.
   if (
-    !odometry_buffer_.empty() && stampSeconds(msg->header.stamp) < stampSeconds(odometry_buffer_.back()->header.stamp))
+    !buffer.empty() && stampSeconds(msg->header.stamp) < stampSeconds(buffer.back()->header.stamp))
   {
-    odometry_buffer_.clear();
+    buffer.clear();
   }
-  odometry_buffer_.push_back(msg);
-  while (stampSeconds(msg->header.stamp) - stampSeconds(odometry_buffer_.front()->header.stamp) > kOdometryBufferS) {
-    odometry_buffer_.pop_front();
+  buffer.push_back(msg);
+  while (stampSeconds(msg->header.stamp) - stampSeconds(buffer.front()->header.stamp) > kOdometryBufferS) {
+    buffer.pop_front();
   }
-  if (mtr_diagnostics_enabled_) {
+  if (mtr_diagnostics_enabled_ && source == 0) {  // the exact-stamp diagnostics join the preferred source
     if (auto inputs = exact_stamp_joiner_.addOdometry(msg)) {
       submitSynchronizedMtr(std::move(*inputs));
     }
@@ -678,17 +718,40 @@ void PredictionMlNode::trackedObjectsCallback(const vision_msgs::msg::Detection3
   // whether or not use_sim_time is set.
   const double track_now_s = source_time.seconds();
 
-  // Ego pose and velocity at the track stamp, from odometry in map_frame_.
-  const auto ego = odometryAt(odometry_buffer_, track_now_s, odometry_max_gap_s_);
+  // Ego pose and velocity at the track stamp, from the first odometry source with a sample near it.
+  std::optional<nav_msgs::msg::Odometry> ego;
+  std::size_t source = 0;
+  for (; source < odometry_sources_.size(); ++source) {
+    if ((ego = odometryAt(odometry_sources_[source].buffer, track_now_s, odometry_max_gap_s_))) {
+      break;
+    }
+  }
   if (!ego) {
+    std::string topics;
+    for (const auto & s : odometry_sources_) {
+      topics += (topics.empty() ? "" : " or ") + s.topic;
+    }
     RCLCPP_WARN_THROTTLE(
       this->get_logger(),
       *this->get_clock(),
       5000,
       "No %s sample within odometry_max_gap_s (%.2f s) of the tracks; publishing fallback only",
-      odometry_topic_.c_str(),
+      topics.c_str(),
       odometry_max_gap_s_);
+  } else if (source != active_odometry_) {
+    // Each source has its own odom origin: history kept in the other one would jump, and so would MTR
+    // results cached in it. Restart the history and publish the fallback until those results expire.
+    // ponytail: no hysteresis, a preferred source that keeps dropping out restarts history each time.
+    RCLCPP_WARN(
+      this->get_logger(),
+      "Ego odometry now from %s (was %s); track history restarted",
+      odometry_sources_[source].topic.c_str(),
+      odometry_sources_[active_odometry_].topic.c_str());
+    active_odometry_ = source;
+    odometry_switched_at_s_ = track_now_s;
+    scene_builder_ = std::make_unique<SceneBuilder>(mtr_config_);
   }
+  const bool mtr_results_from_old_source = track_now_s - odometry_switched_at_s_ < mtr_config_.cache_ttl_s;
 
   // Ego pose, the lanelet map and MTR inputs are all in map_frame_; tracking may publish in a
   // sensor frame (perception_bringup uses lidar_cc). Seeds go out in the tracks' own frame, which
@@ -726,7 +789,7 @@ void PredictionMlNode::trackedObjectsCallback(const vision_msgs::msg::Detection3
 
     world_model_msgs::msg::WorldObjectArray output;
     output.header = msg->header;
-    output.objects = runtime_->selectOutput(fallback, track_now_s);
+    output.objects = mtr_results_from_old_source ? fallback : runtime_->selectOutput(fallback, track_now_s);
     publish(output);
 
     if (synchronized) {
@@ -777,7 +840,7 @@ void PredictionMlNode::trackedObjectsCallback(const vision_msgs::msg::Detection3
 
   world_model_msgs::msg::WorldObjectArray output;
   output.header = msg->header;
-  output.objects = runtime_->selectOutput(fallback, track_now_s);
+  output.objects = mtr_results_from_old_source ? fallback : runtime_->selectOutput(fallback, track_now_s);
   publish(output);
 }
 

@@ -9,6 +9,13 @@
     # nav_msgs/Odometry for the ego pose and velocity, frame_id map_frame and child_frame_id
     # mtr.ego_velocity_child_frame: CAN wheel odometry (topic only, no TF), or /novatel/oem7/odom.
     odometry_topic: "/interfacing/can_state_estimator/odom"
+    # Used while odometry_topic has no sample near the track stamp; "" = none. Switching sources
+    # restarts track history (each has its own odom origin). The child frame is its own.
+    odometry_fallback_topic: ""
+    odometry_fallback_child_frame: ""
+    # Treat odometry_topic samples with an all-zero pose covariance as missing (the Novatel driver
+    # publishes those until the INS has a solution). Leave false for sources that never fill it (CAN).
+    odometry_reject_zero_covariance: false
     # Tracks further than this from every odometry sample are not transformed: fallback only.
     odometry_max_gap_s: 0.2
     prediction_horizon: 3.0      # seconds — fallback + MTR horizon
