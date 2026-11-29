@@ -19,7 +19,7 @@ production headers extracted from that exact commit. It reproduces:
 - An adjacent-lane association jump reports an active control passed with no geometric progress.
 
 These reproduce code defects in small fixtures. They do not establish the cause of the specific
-field failures. No field bag or running CARLA server has been available in this environment.
+field failures. No field bag has been available. The CARLA image is being prepared for the simulation acceptance run.
 
 [Issue 588](https://github.com/WATonomous/wato_monorepo/issues/588) reports odometry spikes
 resetting stop dwell. The new standstill helper uses advancing source timestamps and rejects
@@ -66,8 +66,32 @@ with fresh odometry before the core accepts standstill. The MPC vendor environme
 exports its library path as well as its CMake path, including when an installed vendor is reused,
 so its normal executable can load the solver. [The reuse check](evidence/mpc-vendor-reuse.log) verifies this path.
 
-Intersection messages are defined, but the old intersection tree is still active. Its diagnosed
-control-selection, geometry, observation and release defects remain to be replaced and verified.
+The signal evidence boundary now validates 3D distance to the complete mapped head primitive,
+rejects ambiguous matches and resolves TF at each detection's source timestamp and frame.
+`signal_match_max_distance_m` defaults to 3 m and `signal_match_ambiguity_margin_m` to 0.75 m;
+these tolerances still require validation against the CARLA/map assets. An accepted new detection with a failed association
+clears the previous matched way and group. `SignalAssociation` preserves the source header,
+TF, mapped position, nearest distance and competing way for replay.
+
+The world-object publisher and snapshot service share conversion code. They preserve detection
+source timestamps and map poses, and the array header preserves the inbound observation-feed
+time even for an empty scene. No input feed has stamp zero; timer republishing cannot freshen it.
+Vehicle context queries use the transformed map pose. Pedestrians now receive local map lanelet
+association, which the previous enricher skipped. Late/duplicate detections cannot replace a newer
+colour, and malformed/future source times cannot persist as fresh evidence.
+
+The existing traffic-light BT gate uses a typed reducer instead of its first-object lookup.
+It distinguishes missing observations, missing/unreliable colour, stale source time, invalid
+association, contradictory colours, red, yellow and permissive green. It examines all applicable
+observations and ignores a fresh outer header on an old detection. The unchecked right turn
+release branch has been removed. The reducer accepts an explicit governing-way set for the
+replacement movement resolver; the current legacy gate conservatively passes the selected
+relation's refers set.
+
+The old intersection selection and wall ownership tree is still active. Its approach, geometry,
+latching, entry/exit and cleanup paths remain to be replaced; the typed intersection decision
+has not yet been connected to the operator snapshot. These signal fixes alone do not establish
+that a stop constraint was built or applied.
 
 ## Verification
 
@@ -76,6 +100,16 @@ pure pursuit, MPC, their message packages and existing vendor packages. The targ
 passed with `406 tests, 0 errors, 0 failures, 0 skipped` (Catch2 JUnit counts include assertions).
 It includes 28 mission/standstill cases, seven execution-gate cases, six route transaction cases,
 and existing world model, map projector, trajectory and controller checks.
+
+The subsequent [signal-evidence-check.log](evidence/signal-evidence-check.log) records
+`518 tests, 0 errors, 0 failures, 0 skipped`, including ten new world-model evidence cases
+and six signal-reducer cases. These cover adjacent/ambiguous heads, full 3D geometry,
+source-time versus latest TF, a wrong/out-of-range TF, failed TF clearing an old match,
+missing/malformed/future source times, colour conflicts in either order, replublished old
+green, missing colour, transformed vehicle/pedestrian context, and actual publisher/service
+source-stamp preservation. The same check reruns both controller/UI fixtures and the archived
+baseline diagnosis. The additional source hooks are recorded in
+[signal-evidence-pre-commit.log](evidence/signal-evidence-pre-commit.log).
 
 The stationary ROS/Qt fixture runs the real world model, behaviour node/BT, lattice planner,
 trajectory planner and each existing controller. It drives the UI buttons and verifies:
@@ -131,7 +165,7 @@ fixture against archived headers from the recorded commit.
 | Reject stale commands and trajectories at execution | Pure pursuit and MPC fixture runs reject freshly stamped old identities; watchdog and source-clock units pass |
 | Optional operator process and both launch files | Qt client and headless defaults implemented; stationary UI and both launch argument sets checked |
 | Correct governing movement and stop line | Baseline fixture proves defects; production fixes and regression coverage pending |
-| Fresh, unambiguous mapped signal association | Baseline reducer defects reproduced; world model/TF/BT fixes pending |
+| Fresh, unambiguous mapped signal association | Validated source-time TF/matching and reducer implemented/tested; governing movement selection and live CARLA evidence pending |
 | Fresh stop dwell and right of way | Standstill helper tested; intersection integration and occupancy freshness pending |
 | Jitter, verified passage and constraint cleanup | Baseline jitter failure reproduced; replacement context and constraint ownership pending |
 | Stationary Submit/preview/Confirm/replace/cancel demonstration | UI screenshots and real-process fixture results captured for both controllers |

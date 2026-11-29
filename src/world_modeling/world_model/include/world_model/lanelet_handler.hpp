@@ -41,6 +41,7 @@
 #include "lanelet_msgs/srv/prepare_route.hpp"
 #include "lanelet_msgs/srv/route_control.hpp"
 #include "world_model/map_projector.hpp"
+#include "world_model_msgs/msg/signal_association.hpp"
 
 namespace world_model
 {
@@ -261,13 +262,16 @@ public:
   };
 
   /**
-   * @brief Find the nearest traffic light way and its parent regulatory element.
+   * @brief Find an unambiguous traffic light way within the configured 3D tolerance.
    *
    * Iterates all regulatory elements with subtype "traffic_light",
    * computes distance from each refers linestring to the query point,
-   * and returns the closest way ID along with its parent reg elem ID.
+   * and returns a match only when the distance and runner-up margin are valid.
    */
   std::optional<TrafficLightMatch> findNearestTrafficLightMatch(const geometry_msgs::msg::Point & point) const;
+
+  world_model_msgs::msg::SignalAssociation associateTrafficLight(
+    const geometry_msgs::msg::Point & point, double max_distance_m = 3.0, double ambiguity_margin_m = 0.75) const;
 
   /**
    * @brief Build a RegulatoryElement message for a given regulatory element ID.

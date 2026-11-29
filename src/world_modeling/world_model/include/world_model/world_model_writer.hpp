@@ -49,16 +49,18 @@ public:
   : node_(node)
   , world_state_(world_state)
   , clock_(node->get_clock())
+  , populator_(node->declare_parameter<int64_t>("traffic_light_state_hypothesis_index", 1))
   , enricher_(
       lanelet_handler,
       tf_buffer,
       node->get_parameter("map_frame").as_string(),
       node->declare_parameter<double>("enricher_route_priority_threshold_m", 10.0),
-      node->declare_parameter<double>("enricher_heading_search_radius_m", 15.0))
+      node->declare_parameter<double>("enricher_heading_search_radius_m", 15.0),
+      node->declare_parameter<double>("signal_match_max_distance_m", 3.0),
+      node->declare_parameter<double>("signal_match_ambiguity_margin_m", 0.75))
   , permanence_(
       node->declare_parameter<double>("entity_history_duration_sec", 5.0),
       node->declare_parameter<double>("entity_prune_timeout_sec", 2.0))
-  , populator_(node->declare_parameter<int64_t>("traffic_light_state_hypothesis_index", 1))
   , hypothesis_idx_(node->declare_parameter<int64_t>("entity_class_hypothesis_index", 0))
   , cb_group_(node_->create_callback_group(rclcpp::CallbackGroupType::Reentrant))
   {
@@ -76,7 +78,7 @@ private:
    *
    * Classifies each detection by entity type, then runs the three-stage
    * pipeline (populate, enrich, permanence) for each type in a single COW batch.
-   * Uses the message timestamp for permanence checks to avoid sim-time mismatches.
+   * Uses the configured ROS clock for permanence, including simulation time.
    *
    * @param msg Incoming array of world objects with detections and predictions.
    */
@@ -115,12 +117,9 @@ private:
       traffic_lights.size(),
       unknowns.size());
 
-    // Use the message timestamp for permanence checks instead of the node clock.
-    // This avoids sim-time vs wall-time mismatches that would cause entities to be
-    // instantly pruned when use_sim_time is not configured.
-    auto now =
-      (msg->header.stamp.sec == 0 && msg->header.stamp.nanosec == 0) ? clock_->now() : rclcpp::Time(msg->header.stamp);
-    enricher_.updateTransform(msg->header.frame_id);
+    // Every participant uses the configured ROS clock. A future-dated input may
+    // not set the clock against which its own freshness is judged.
+    const auto now = clock_->now();
 
     runPipeline<Unknown>(unknowns, msg->header, now);
     runPipeline<Car>(cars, msg->header, now);
@@ -128,6 +127,7 @@ private:
     runPipeline<Bicycle>(bicycles, msg->header, now);
     runPipeline<Motorcycle>(motorcycles, msg->header, now);
     runPipeline<TrafficLight>(traffic_lights, msg->header, now);
+    world_state_.observeObjects(msg->header.stamp);
   }
 
   /**
@@ -143,9 +143,10 @@ private:
     auto & buffer = world_state_.buffer<EntityT>();
 
     if (!objects.empty()) {
+      const auto transforms = enricher_.prepare(objects, msg_header);
       buffer.batch([&](std::unordered_map<std::string, EntityT> & map) {
         populator_.populate(map, objects, msg_header);
-        enricher_.enrich(map);
+        enricher_.enrich(map, transforms);
         permanence_.apply(map, now);
       });
     } else if (!buffer.empty()) {

@@ -24,6 +24,7 @@
 #include <queue>
 #include <set>
 #include <string>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -642,35 +643,87 @@ std::vector<lanelet::ConstLanelet> LaneletHandler::getReachableLaneletsInRadius(
 std::optional<LaneletHandler::TrafficLightMatch> LaneletHandler::findNearestTrafficLightMatch(
   const geometry_msgs::msg::Point & point) const
 {
+  const auto result = associateTrafficLight(point);
+  if (result.status != result.MATCHED) return std::nullopt;
+  return TrafficLightMatch{result.way_id, result.regulatory_id};
+}
+
+world_model_msgs::msg::SignalAssociation LaneletHandler::associateTrafficLight(
+  const geometry_msgs::msg::Point & point, double max_distance_m, double ambiguity_margin_m) const
+{
+  using Association = world_model_msgs::msg::SignalAssociation;
+  Association result;
+  result.map_position = point;
+  result.distance_m = result.competing_distance_m = std::numeric_limits<double>::infinity();
   if (!map_) {
-    return std::nullopt;
+    result.status = Association::MAP_MISSING;
+    return result;
+  }
+  if (
+    !std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z) || !std::isfinite(max_distance_m) ||
+    max_distance_m <= 0 || !std::isfinite(ambiguity_margin_m) || ambiguity_margin_m < 0)
+  {
+    result.status = Association::SOURCE_INVALID;
+    return result;
   }
 
-  double best_dist_sq = std::numeric_limits<double>::max();
-  std::optional<TrafficLightMatch> best;
+  // Distances are to entire 3D primitives, not just vertices. Several relations
+  // may refer to the same head; distinct parents are still ambiguous ownership.
+  struct Match
+  {
+    int64_t way;
+    int64_t regulatory;
+    double distance;
+  };
 
+  std::vector<Match> matches;
+  const lanelet::BasicPoint3d query(point.x, point.y, point.z);
   for (const auto & reg_elem : map_->regulatoryElementLayer) {
     if (
       !reg_elem->hasAttribute(lanelet::AttributeName::Subtype) ||
       reg_elem->attribute(lanelet::AttributeName::Subtype).value() != "traffic_light")
-    {
       continue;
-    }
-
-    auto refers = reg_elem->getParameters<lanelet::ConstLineString3d>("refers");
-    for (const auto & ls : refers) {
-      for (const auto & pt : ls) {
-        double dx = pt.x() - point.x, dy = pt.y() - point.y;
-        double dist_sq = dx * dx + dy * dy;
-        if (dist_sq < best_dist_sq) {
-          best_dist_sq = dist_sq;
-          best = TrafficLightMatch{ls.id(), reg_elem->id()};
+    for (const auto & line : reg_elem->getParameters<lanelet::ConstLineString3d>("refers")) {
+      double distance = std::numeric_limits<double>::infinity();
+      for (size_t i = 0; i < line.size(); ++i) {
+        const auto a = line[i].basicPoint();
+        if (i + 1 == line.size()) {
+          distance = std::min(distance, (query - a).norm());
+        } else {
+          const auto delta = (line[i + 1].basicPoint() - a).eval();
+          const double length_sq = delta.squaredNorm();
+          const double t = length_sq > 0 ? std::clamp((query - a).dot(delta) / length_sq, 0.0, 1.0) : 0.0;
+          distance = std::min(distance, (query - (a + t * delta)).norm());
         }
       }
+      if (std::isfinite(distance)) matches.push_back({line.id(), reg_elem->id(), distance});
+    }
+    for (const auto & head : reg_elem->getParameters<lanelet::ConstPoint3d>("refers")) {
+      const double distance = (query - head.basicPoint()).norm();
+      if (std::isfinite(distance)) matches.push_back({head.id(), reg_elem->id(), distance});
     }
   }
-
-  return best;
+  std::sort(matches.begin(), matches.end(), [](const auto & a, const auto & b) {
+    if (a.distance != b.distance) return a.distance < b.distance;
+    return std::tie(a.way, a.regulatory) < std::tie(b.way, b.regulatory);
+  });
+  if (!matches.empty()) {
+    result.distance_m = matches[0].distance;
+    if (matches.size() > 1) {
+      result.competing_way_id = matches[1].way;
+      result.competing_distance_m = matches[1].distance;
+    }
+  }
+  if (matches.empty() || result.distance_m > max_distance_m) {
+    result.status = Association::TOO_FAR;
+  } else if (result.competing_distance_m - result.distance_m <= ambiguity_margin_m) {
+    result.status = Association::AMBIGUOUS;
+  } else {
+    result.status = Association::MATCHED;
+    result.way_id = matches[0].way;
+    result.regulatory_id = matches[0].regulatory;
+  }
+  return result;
 }
 
 std::optional<lanelet_msgs::msg::RegulatoryElement> LaneletHandler::getRegulatoryElementMsg(int64_t reg_elem_id) const

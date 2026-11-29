@@ -121,33 +121,6 @@ inline std::vector<const world_model_msgs::msg::WorldObject *> getCarsByLanelet(
   return cars;
 }
 
-inline const world_model_msgs::msg::WorldObject * getTrafficLightByRegElemId(
-  const std::vector<world_model_msgs::msg::WorldObject> & objects, int64_t reg_elem_id)
-{
-  for (const auto & object : objects) {
-    if (object.regulatory_element.id == reg_elem_id) {
-      return &object;
-    }
-  }
-  return nullptr;
-}
-
-inline std::optional<std::string> getTrafficLightState(
-  int64_t reg_elem_id,
-  std::size_t state_hypothesis_index,
-  const std::vector<world_model_msgs::msg::WorldObject> & objects)
-{
-  const auto * traffic_light = getTrafficLightByRegElemId(objects, reg_elem_id);
-  if (traffic_light == nullptr) {
-    return std::nullopt;
-  }
-
-  if (state_hypothesis_index >= traffic_light->detection.results.size()) {
-    return std::nullopt;
-  }
-
-  return traffic_light->detection.results[state_hypothesis_index].hypothesis.class_id;
-}
 }  // namespace behaviour::utils::world_objects
 
 #endif  // BEHAVIOUR__UTILS__OBJECT_UTILS_HPP_

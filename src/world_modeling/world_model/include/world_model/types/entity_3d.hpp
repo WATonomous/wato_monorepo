@@ -21,10 +21,12 @@
 #include <string>
 #include <vector>
 
+#include "geometry_msgs/msg/pose_stamped.hpp"
 #include "rclcpp/time.hpp"
 #include "vision_msgs/msg/detection3_d.hpp"
 #include "world_model/types/entity_type.hpp"
 #include "world_model_msgs/msg/prediction.hpp"
+#include "world_model_msgs/msg/signal_association.hpp"
 
 namespace world_model
 {
@@ -45,6 +47,8 @@ public:
 
   /// Lanelet context (enriched by LaneletEnricher).
   std::optional<int64_t> lanelet_id;
+  /// Source-time map pose used for enrichment, never the untransformed sensor pose.
+  std::optional<geometry_msgs::msg::PoseStamped> map_pose;
   /// Detection history ordered newest-first (front = most recent).
   std::deque<vision_msgs::msg::Detection3D> history;
   /// Predicted future paths (from Prediction node).
@@ -186,6 +190,7 @@ public:
   int64_t way_id{-1};
   // Parent regulatory element ID (derived from way_id)
   int64_t reg_elem_id{-1};
+  world_model_msgs::msg::SignalAssociation association;
 };
 
 }  // namespace world_model

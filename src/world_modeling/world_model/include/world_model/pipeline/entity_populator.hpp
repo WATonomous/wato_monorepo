@@ -62,9 +62,21 @@ public:
       if (obj->detection.id.empty()) {
         continue;
       }
-      EntityT & entity = upsertBase(map, *obj, msg_header);
-      customize(entity, obj->detection);
+      auto * entity = upsertBase(map, *obj, msg_header);
+      if (entity) customize(*entity, obj->detection);
     }
+  }
+
+  static vision_msgs::msg::Detection3D sourceDetection(
+    const world_model_msgs::msg::WorldObject & object, const std_msgs::msg::Header & header)
+  {
+    auto detection = object.detection;
+    // The source detection supplies time. A container/republish stamp cannot
+    // manufacture a missing observation time. Frames may be shared by a batch.
+    if (detection.header.frame_id.empty()) {
+      detection.header.frame_id = object.header.frame_id.empty() ? header.frame_id : object.header.frame_id;
+    }
+    return detection;
   }
 
 private:
@@ -121,33 +133,29 @@ private:
   /**
    * @brief Common upsert logic shared by all entity types.
    *
-   * Resolves timestamp/frame_id from the object or message header,
-   * pushes the detection onto history, and stores predictions.
+   * Preserves source time, resolves a shared frame if needed, pushes a new
+   * detection onto history, and stores predictions.
    */
   template <typename EntityT>
-  EntityT & upsertBase(
+  EntityT * upsertBase(
     std::unordered_map<std::string, EntityT> & map,
     const world_model_msgs::msg::WorldObject & obj,
     const std_msgs::msg::Header & msg_header)
   {
-    const auto & det = obj.detection;
+    const auto det = sourceDetection(obj, msg_header);
+    if (det.header.stamp.sec < 0 || det.header.stamp.nanosec >= 1000000000) return nullptr;
     const std::string & id = det.id;
 
     auto [it, inserted] = map.try_emplace(id, EntityT{});
     EntityT & entity = it->second;
 
-    vision_msgs::msg::Detection3D stamped_det = det;
-    if (det.header.stamp.sec == 0 && det.header.stamp.nanosec == 0) {
-      stamped_det.header.stamp = msg_header.stamp;
-    }
-    if (det.header.frame_id.empty()) {
-      stamped_det.header.frame_id = msg_header.frame_id;
-    }
-    entity.history.push_front(stamped_det);
+    // Late or duplicate samples must not overwrite a newer signal colour/pose.
+    if (!entity.empty() && rclcpp::Time(det.header.stamp) <= entity.timestamp()) return nullptr;
+    entity.history.push_front(det);
 
     entity.predictions = obj.predictions;
 
-    return entity;
+    return &entity;
   }
 
   int64_t tl_state_idx_;

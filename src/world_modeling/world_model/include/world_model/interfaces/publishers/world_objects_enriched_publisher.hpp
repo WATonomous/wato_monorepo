@@ -25,6 +25,7 @@
 #include "rclcpp_lifecycle/lifecycle_node.hpp"
 #include "world_model/interfaces/interface_base.hpp"
 #include "world_model/lanelet_handler.hpp"
+#include "world_model/world_object_snapshot.hpp"
 #include "world_model_msgs/msg/world_object.hpp"
 #include "world_model_msgs/msg/world_object_array.hpp"
 
@@ -75,11 +76,6 @@ public:
   }
 
 private:
-  static double extractYaw(const geometry_msgs::msg::Quaternion & q)
-  {
-    return std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
-  }
-
   /**
    * @brief Timer callback that collects all tracked entities and publishes them.
    *
@@ -89,73 +85,12 @@ private:
   void publish()
   {
     world_model_msgs::msg::WorldObjectArray msg;
-    msg.header.stamp = node_->get_clock()->now();
+    msg.header.stamp = world_state_.objectSourceStamp();
     msg.header.frame_id = frame_id_;
 
-    // Collect from all entity types
-    collectEntities<Unknown>(msg.objects);
-    collectEntities<Car>(msg.objects);
-    collectEntities<Human>(msg.objects);
-    collectEntities<Bicycle>(msg.objects);
-    collectEntities<Motorcycle>(msg.objects);
-    collectEntities<TrafficLight>(msg.objects);
+    msg.objects = collectWorldObjects(world_state_, *lanelet_handler_, radius_m_);
 
     pub_->publish(msg);
-  }
-
-  /**
-   * @brief Collects all entities of a given type into the output vector.
-   *
-   * Reads a snapshot of the entity buffer, converts each entity to a WorldObject
-   * message with detection, lanelet_ahead, history, and predictions.
-   *
-   * @tparam EntityType Entity class (e.g. Car, Human).
-   * @param objects Output vector to append WorldObject messages to.
-   */
-  template <typename EntityType>
-  void collectEntities(std::vector<world_model_msgs::msg::WorldObject> & objects)
-  {
-    auto entities = world_state_.buffer<EntityType>().getAll();
-    for (const auto & entity : entities) {
-      if (entity.empty()) {
-        continue;
-      }
-
-      world_model_msgs::msg::WorldObject obj;
-      obj.header.stamp = node_->get_clock()->now();
-      obj.header.frame_id = entity.frameId();
-      obj.detection = entity.detection();
-      obj.predictions = entity.predictions;
-
-      // Populate lanelet_ahead from entity's cached lanelet_id
-      if (entity.lanelet_id.has_value()) {
-        double heading = extractYaw(entity.pose().orientation);
-        obj.lanelet_ahead =
-          lanelet_handler_->getLaneletAhead(entity.pose().position, heading, radius_m_, entity.lanelet_id);
-      }
-
-      // History: convert Detection3D deque to PoseStamped[]
-      for (const auto & det : entity.history) {
-        geometry_msgs::msg::PoseStamped ps;
-        ps.header = det.header;
-        ps.pose = det.bbox.center;
-        obj.history.push_back(ps);
-      }
-
-      if constexpr (std::is_same_v<EntityType, TrafficLight>) {
-        if (entity.way_id > 0) {
-          obj.matched_way_id = entity.way_id;
-        }
-        if (entity.reg_elem_id > 0) {
-          auto re = lanelet_handler_->getRegulatoryElementMsg(entity.reg_elem_id);
-          if (re.has_value()) {
-            obj.regulatory_element = *re;
-          }
-        }
-      }
-
-      objects.push_back(obj);
-    }
   }
 
   rclcpp_lifecycle::LifecycleNode * node_;

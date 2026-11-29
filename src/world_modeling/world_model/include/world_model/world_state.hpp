@@ -15,6 +15,8 @@
 #ifndef WORLD_MODEL__WORLD_STATE_HPP_
 #define WORLD_MODEL__WORLD_STATE_HPP_
 
+#include <atomic>
+
 #include "world_model/types/types.hpp"
 
 namespace world_model
@@ -52,7 +54,18 @@ public:
   template <typename T>
   const EntityBuffer<T> & buffer() const;
 
+  void observeObjects(const builtin_interfaces::msg::Time & stamp)
+  {
+    object_source_stamp_.store(stamp.sec < 0 || stamp.nanosec >= 1000000000 ? 0 : rclcpp::Time(stamp).nanoseconds());
+  }
+
+  builtin_interfaces::msg::Time objectSourceStamp() const
+  {
+    return rclcpp::Time(object_source_stamp_.load());
+  }
+
 private:
+  std::atomic<int64_t> object_source_stamp_{0};
   EntityBuffer<Unknown> unknowns_;
   EntityBuffer<Car> cars_;
   EntityBuffer<Human> humans_;
@@ -154,6 +167,11 @@ public:
     return state_->buffer<T>();
   }
 
+  builtin_interfaces::msg::Time objectSourceStamp() const
+  {
+    return state_->objectSourceStamp();
+  }
+
 private:
   const WorldState * state_;
 };
@@ -181,6 +199,11 @@ public:
   const EntityBuffer<T> & buffer() const
   {
     return state_->buffer<T>();
+  }
+
+  void observeObjects(const builtin_interfaces::msg::Time & stamp)
+  {
+    state_->observeObjects(stamp);
   }
 
 private:

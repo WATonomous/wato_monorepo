@@ -28,6 +28,7 @@ find_package(lanelet_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/Prediction.msg"
+  "msg/SignalAssociation.msg"
   "msg/WorldObject.msg"
   "msg/WorldObjectArray.msg"
   "msg/AreaDefinition.msg"

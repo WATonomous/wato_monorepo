@@ -148,6 +148,16 @@ if(BUILD_TESTING)
   target_compile_definitions(test_route_transaction PRIVATE
     WORLD_MODEL_TEST_OSM="${CMAKE_CURRENT_SOURCE_DIR}/test/data/map_projection.osm"
   )
+
+  add_wato_test(test_signal_evidence
+    test/test_signal_evidence.cpp
+    LIBRARIES
+      ${PROJECT_NAME}_lib
+      tf2_geometry_msgs::tf2_geometry_msgs
+  )
+  target_compile_definitions(test_signal_evidence PRIVATE
+    WORLD_MODEL_SIGNAL_OSM="${CMAKE_CURRENT_SOURCE_DIR}/test/data/signal_association.osm"
+  )
 endif()
 
 ament_package()

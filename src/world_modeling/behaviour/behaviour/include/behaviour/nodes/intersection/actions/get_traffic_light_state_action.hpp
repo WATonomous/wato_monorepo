@@ -21,8 +21,10 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "behaviour/intersection/signal_evidence.hpp"
 #include "behaviour/nodes/bt_logger_base.hpp"
 #include "behaviour/utils/utils.hpp"
 #include "lanelet_msgs/msg/regulatory_element.hpp"
@@ -37,9 +39,14 @@ namespace behaviour
 class GetTrafficLightStateAction : public BT::SyncActionNode, protected BTLoggerBase
 {
 public:
-  GetTrafficLightStateAction(const std::string & name, const BT::NodeConfig & config, const rclcpp::Logger & logger)
+  GetTrafficLightStateAction(
+    const std::string & name,
+    const BT::NodeConfig & config,
+    const rclcpp::Logger & logger,
+    rclcpp::Clock::SharedPtr clock)
   : BT::SyncActionNode(name, config)
   , BTLoggerBase(logger)
+  , clock_(std::move(clock))
   {}
 
   static BT::PortsList providedPorts()
@@ -48,6 +55,7 @@ public:
       BT::InputPort<lanelet_msgs::msg::RegulatoryElement::SharedPtr>("traffic_light"),
       BT::InputPort<std::vector<world_model_msgs::msg::WorldObject>>("objects"),
       BT::InputPort<std::size_t>("state_hypothesis_index"),
+      BT::InputPort<std::string>("map_frame"),
       BT::OutputPort<std::string>("out_traffic_light_state"),
       BT::OutputPort<std::string>("error_message"),
     };
@@ -55,6 +63,7 @@ public:
 
   BT::NodeStatus tick() override
   {
+    setOutput("out_traffic_light_state", "unknown");
     const auto missing_input_callback = [&](const char * port_name) {
       RCLCPP_DEBUG_STREAM(logger(), "missing_input port=" << port_name);
     };
@@ -74,19 +83,22 @@ public:
       return BT::NodeStatus::FAILURE;
     }
 
-    const int64_t reg_elem_id = reg_elem->id;
-    const auto state = utils::world_objects::getTrafficLightState(reg_elem_id, *state_hypothesis_index, *objects);
-    if (!state) {
-      setOutput("error_message", "traffic_light_state_not_found");
-      RCLCPP_DEBUG_STREAM(logger(), "traffic_light_state_not_found reg_elem_id=" << reg_elem_id);
-      return BT::NodeStatus::FAILURE;
-    }
-
-    setOutput("out_traffic_light_state", *state);
-    RCLCPP_DEBUG_STREAM(logger(), "traffic_light_state reg_elem_id=" << reg_elem_id << " state=" << *state);
+    auto map_frame = ports::tryGet<std::string>(*this, "map_frame");
+    if (!map_frame) return BT::NodeStatus::FAILURE;
+    std::vector<int64_t> ways;
+    for (const auto & way : reg_elem->refers) ways.push_back(way.id);
+    const auto decision = intersection::signalEvidence(
+      reg_elem->id, ways, *objects, clock_->now().nanoseconds(), *map_frame, *state_hypothesis_index);
+    // A failed lookup must overwrite the previous green output before returning.
+    setOutput("out_traffic_light_state", decision.hold ? "unknown" : "green");
+    setOutput("error_message", decision.explanation);
+    if (decision.hold) return BT::NodeStatus::FAILURE;
 
     return BT::NodeStatus::SUCCESS;
   }
+
+private:
+  rclcpp::Clock::SharedPtr clock_;
 };
 
 }  // namespace behaviour

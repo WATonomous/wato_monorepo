@@ -95,7 +95,7 @@ private:
   template <typename EntityT>
   bool isStale(const EntityT & entity, const rclcpp::Time & now) const
   {
-    return entity.empty() || (now - entity.timestamp()).seconds() > timeout_sec_;
+    return entity.empty() || entity.timestamp() > now || (now - entity.timestamp()).seconds() > timeout_sec_;
   }
 
   double history_duration_;

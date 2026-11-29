@@ -1,0 +1,81 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<osm version="0.6">
+  <node id="1" lat="45.5017" lon="-73.5673">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="2" lat="45.5017" lon="-73.5672">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="3" lat="45.50167" lon="-73.5673">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="4" lat="45.50167" lon="-73.5672">
+    <tag k="ele" v="298.0" />
+  </node>
+  <way id="10">
+    <nd ref="1" />
+    <nd ref="2" />
+    <tag k="type" v="line_thin" />
+    <tag k="subtype" v="solid" />
+  </way>
+  <way id="11">
+    <nd ref="3" />
+    <nd ref="4" />
+    <tag k="type" v="line_thin" />
+    <tag k="subtype" v="solid" />
+  </way>
+  <relation id="100">
+    <member type="way" ref="10" role="left" />
+    <member type="way" ref="11" role="right" />
+    <tag k="type" v="lanelet" />
+    <tag k="subtype" v="road" />
+    <tag k="location" v="urban" />
+    <tag k="one_way" v="yes" />
+    <member type="relation" ref="214" role="regulatory_element" />
+    <member type="relation" ref="215" role="regulatory_element" />
+  </relation>
+  <node id="20" lat="45.50169" lon="-73.56723">
+    <tag k="ele" v="302" />
+  </node>
+  <node id="21" lat="45.501685" lon="-73.56723">
+    <tag k="ele" v="302" />
+  </node>
+  <node id="22" lat="45.50169" lon="-73.56721">
+    <tag k="ele" v="302" />
+  </node>
+  <node id="23" lat="45.501685" lon="-73.56721">
+    <tag k="ele" v="302" />
+  </node>
+  <node id="24" lat="45.50177" lon="-73.5671">
+    <tag k="ele" v="306" />
+  </node>
+  <node id="25" lat="45.50163" lon="-73.5671">
+    <tag k="ele" v="306" />
+  </node>
+  <way id="401">
+    <nd ref="20" />
+    <nd ref="21" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <way id="402">
+    <nd ref="22" />
+    <nd ref="23" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <way id="403">
+    <nd ref="24" />
+    <nd ref="25" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <relation id="214">
+    <member type="way" ref="401" role="refers" />
+    <member type="way" ref="402" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <relation id="215">
+    <member type="way" ref="403" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+</osm>

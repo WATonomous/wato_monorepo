@@ -82,7 +82,7 @@ public:
     factory.registerNodeType<behaviour::GetStopSignPedestriansAction>(
       "GetStopSignPedestrians", logger_.get_child("GetStopSignPedestrians"));
     factory.registerNodeType<behaviour::GetTrafficLightStateAction>(
-      "GetTrafficLightState", logger_.get_child("GetTrafficLightState"));
+      "GetTrafficLightState", logger_.get_child("GetTrafficLightState"), node_->get_clock());
     factory.registerNodeType<behaviour::GetRightOfWayLaneletIdsAction>(
       "GetRightOfWayLaneletIds", logger_.get_child("GetRightOfWayLaneletIds"));
     factory.registerNodeType<behaviour::GetStopLinePoseAction>("GetStopLinePose", logger_.get_child("GetStopLinePose"));
