@@ -86,6 +86,21 @@ RUN . "/opt/ros/${ROS_DISTRO}/setup.sh" && \
     CUDASM="${CUDASM}" colcon build "$@" --cmake-args -DCMAKE_BUILD_TYPE=Release && \
     cp -r install/. "${WATONOMOUS_INSTALL}"
 
+################################ Test with SemVecNet ################################
+# The build stage skips lanelets, so build it here, with tests, once the SDK is installed.
+FROM build AS test_semvecnet
+ARG CUDASM=89
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+COPY docker/config/build_semvecnet_sdk.sh /tmp/build_semvecnet_sdk.sh
+RUN --mount=type=bind,from=semvecnet_source,target=/tmp/semvecnet \
+    source "/opt/ros/${ROS_DISTRO}/setup.bash" && \
+    source "${ISAAC_ROS_INSTALL}/local_setup.bash" && \
+    source "${WATONOMOUS_INSTALL}/local_setup.bash" && \
+    CUDASM="${CUDASM}" bash /tmp/build_semvecnet_sdk.sh /tmp/semvecnet && \
+    colcon build --packages-select lanelets --cmake-args -DCMAKE_BUILD_TYPE=Release \
+      -Dsemvecnet_DIR="${WATONOMOUS_INSTALL}/semvecnet/lib/cmake/semvecnet" \
+      -DONNXRUNTIME_ROOT="${WATONOMOUS_INSTALL}/onnxruntime_gpu_vendor"
+
 ################################ Deploy ################################
 FROM build AS deploy
 
@@ -106,22 +121,19 @@ RUN if [ ! -f "/opt/ros/${ROS_DISTRO}/share/lanelet2_core/cmake/lanelet2_coreCon
     fi
 COPY docker/config/wato_entrypoint.sh ${WATONOMOUS_INSTALL}/wato_entrypoint.sh
 COPY src/perception/lanelets /tmp/lanelets
+COPY docker/config/build_semvecnet_sdk.sh /tmp/build_semvecnet_sdk.sh
 RUN --mount=type=bind,from=semvecnet_source,target=/tmp/semvecnet \
     source "/opt/ros/${ROS_DISTRO}/setup.bash" && \
     source "${ISAAC_ROS_INSTALL}/local_setup.bash" && \
     source "${WATONOMOUS_INSTALL}/local_setup.bash" && \
     gpu_ort="${WATONOMOUS_INSTALL}/onnxruntime_gpu_vendor" && \
     sdk="${WATONOMOUS_INSTALL}/semvecnet" && \
-    cmake -S /tmp/semvecnet -B /tmp/semvecnet-build \
-      -DCMAKE_CUDA_ARCHITECTURES="${CUDASM}" -DCMAKE_INSTALL_PREFIX="${sdk}" \
-      -DONNXRUNTIME_ROOT="${gpu_ort}" -DCMAKE_INSTALL_RPATH="${gpu_ort}/lib" -DBUILD_TESTING=OFF && \
-    cmake --build /tmp/semvecnet-build --parallel 4 && \
-    cmake --install /tmp/semvecnet-build && \
+    CUDASM="${CUDASM}" bash /tmp/build_semvecnet_sdk.sh /tmp/semvecnet && \
     colcon --log-base /tmp/lanelets-log build --base-paths /tmp/lanelets \
       --build-base /tmp/lanelets-build --install-base "${WATONOMOUS_INSTALL}/lanelets_overlay" \
       --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
       -Dsemvecnet_DIR="${sdk}/lib/cmake/semvecnet" -DONNXRUNTIME_ROOT="${gpu_ort}" && \
-    rm -rf /tmp/semvecnet-build /tmp/lanelets /tmp/lanelets-build /tmp/lanelets-log
+    rm -rf /tmp/build_semvecnet_sdk.sh /tmp/lanelets /tmp/lanelets-build /tmp/lanelets-log
 COPY src/perception/perception_bringup/launch/perception.launch.yaml \
     ${WATONOMOUS_INSTALL}/perception_bringup/share/perception_bringup/launch/perception.launch.yaml
 COPY src/perception/perception_bringup/config/perception_bringup.yaml \
