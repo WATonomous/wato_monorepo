@@ -14,12 +14,13 @@
 
 #pragma once
 
+#include <lanelet2_core/primitives/Lanelet.h>
+
 #include <array>
 #include <cstdint>
 #include <vector>
 
 #include <geometry_msgs/msg/transform_stamped.hpp>
-#include <lanelet2_core/primitives/Lanelet.h>
 #include <lanelet_msgs/msg/lanelet.hpp>
 #include <opencv2/core/mat.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
@@ -63,8 +64,10 @@ public:
   // Packs finite x/y/z/intensity/time_lag records as IEEE binary16 bits, limited to max_points.
   std::vector<std::uint16_t> processLidar(const sensor_msgs::msg::PointCloud2 & cloud) const;
   static CameraCalibration computeCameraCalibration(
-    const sensor_msgs::msg::CameraInfo & info, const geometry_msgs::msg::TransformStamped & lidar_to_camera,
-    int input_width, int input_height);
+    const sensor_msgs::msg::CameraInfo & info,
+    const geometry_msgs::msg::TransformStamped & lidar_to_camera,
+    int input_width,
+    int input_height);
   static Matrix4 flattenTransform(const geometry_msgs::msg::TransformStamped & transform);
 
   // SemVecNet model frame (origin at the lidar, x right, y forward) -> rear axle frame.
@@ -86,6 +89,9 @@ public:
     }
     return ego_points;
   }
+
+  // Rear axle point -> map frame, using only the ego heading and position (flat ground).
+  static lanelet::BasicPoint3d toMap(float forward, float left, const Matrix4 & ego_to_map);
 
   static lanelet_msgs::msg::Lanelet toLaneletMsg(const lanelet::ConstLanelet & lanelet);
 

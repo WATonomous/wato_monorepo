@@ -27,6 +27,10 @@ launch:
   - arg:
       name: use_sim_time
       default: "false"
+  # Publishes map -> base_footprint from odometry only when nothing else does.
+  - arg:
+      name: odom_tf_fallback
+      default: "true"
   - arg:
       name: params_file
       default: $(find-pkg-share lanelets)/config/params.yaml
@@ -55,3 +59,13 @@ launch:
           to: $(var polyline_markers_topic)
         - from: output_semvecnet_preview
           to: $(var semvecnet_preview_topic)
+
+  - node:
+      if: $(var odom_tf_fallback)
+      pkg: lanelets
+      exec: odom_to_map_tf.py
+      name: odom_to_map_tf
+      output: screen
+      param:
+        - name: use_sim_time
+          value: $(var use_sim_time)

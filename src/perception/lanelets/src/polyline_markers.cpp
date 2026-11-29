@@ -1,13 +1,25 @@
 // Copyright (c) 2025-present WATonomous. All rights reserved.
+//
 // Licensed under the Apache License, Version 2.0 (the "License");
-// http://www.apache.org/licenses/LICENSE-2.0
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
-#include "polyline_markers.hpp"
+#include "lanelets/polyline_markers.hpp"
 
-#include <cmath>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 #include <opencv2/imgproc.hpp>
+
 #include <semvecnet/base-config.hpp>
 
 namespace wato::perception::lanelets
@@ -20,6 +32,7 @@ struct Style
   const char * ns;
   int r, g, b;
 };
+
 constexpr Style kStyles[] = {
   {"divider", 255, 165, 0},
   {"pedestrian_crossing", 0, 80, 255},
@@ -49,10 +62,6 @@ visualization_msgs::msg::MarkerArray makePolylineMarkers(
   clear.header = map_header;
   clear.action = Marker::DELETEALL;
 
-  // Invert the ego-centric crop using the same planar heading as SemVecNet's renderer.
-  const auto yaw = std::atan2(ego_to_map[4], ego_to_map[5]);
-  const auto cos_yaw = std::cos(yaw);
-  const auto sin_yaw = std::sin(yaw);
   for (const auto & polyline : polylines) {
     const auto & style = styleFor(polyline.label);
     auto & marker = out.markers.emplace_back();
@@ -69,12 +78,11 @@ visualization_msgs::msg::MarkerArray makePolylineMarkers(
     marker.color.a = 1.0f;
     marker.points.reserve(polyline.points.size());
     for (const auto & ego : LaneletsCore::toRearAxlePoints(polyline.points)) {
-      const auto forward = ego[0];
-      const auto left = ego[1];
+      const auto map = LaneletsCore::toMap(ego[0], ego[1], ego_to_map);
       auto & point = marker.points.emplace_back();
-      point.x = ego_to_map[3] + cos_yaw * forward - sin_yaw * left;
-      point.y = ego_to_map[7] + sin_yaw * forward + cos_yaw * left;
-      point.z = ego_to_map[11];
+      point.x = map.x();
+      point.y = map.y();
+      point.z = map.z();
     }
   }
   return out;
@@ -129,7 +137,12 @@ cv::Mat renderSemVecNetPreview(
   for (int i = 0; i < 4; ++i) {
     const auto & style = styleFor(i);
     const int x = i * image.cols / 4 + 8;
-    cv::line(image, {x, h + header + 15}, {x + 20, h + header + 15}, {double(style.b), double(style.g), double(style.r)}, 2);
+    cv::line(
+      image,
+      {x, h + header + 15},
+      {x + 20, h + header + 15},
+      {static_cast<double>(style.b), static_cast<double>(style.g), static_cast<double>(style.r)},
+      2);
     title(style.ns, x + 26, h + header + 20);
   }
   return image;

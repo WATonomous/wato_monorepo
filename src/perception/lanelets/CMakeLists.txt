@@ -41,6 +41,7 @@ find_package(OpenCV REQUIRED COMPONENTS core imgcodecs imgproc)
 find_package(semvecnet REQUIRED CONFIG)
 
 add_library(${PROJECT_NAME}_node SHARED
+  src/generate_lanelets.cpp
   src/lanelets_core.cpp
   src/lanelets_node.cpp
   src/polyline_markers.cpp
@@ -104,6 +105,11 @@ install(
 )
 
 install(
+  PROGRAMS scripts/odom_to_map_tf.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+install(
   DIRECTORY launch config
   DESTINATION share/${PROJECT_NAME}
 )
@@ -124,9 +130,12 @@ if(BUILD_TESTING)
   if(TARGET test_lanelets_core)
     target_link_libraries(test_lanelets_core ${PROJECT_NAME}_node)
   endif()
+  ament_add_gtest(test_generate_lanelets test/test_generate_lanelets.cpp)
+  if(TARGET test_generate_lanelets)
+    target_link_libraries(test_generate_lanelets ${PROJECT_NAME}_node semvecnet::semvecnet_core)
+  endif()
   ament_add_gtest(test_polyline_markers test/test_polyline_markers.cpp)
   if(TARGET test_polyline_markers)
-    target_include_directories(test_polyline_markers PRIVATE src)
     target_link_libraries(test_polyline_markers ${PROJECT_NAME}_node ${std_msgs_TARGETS} semvecnet::semvecnet_core)
   endif()
 endif()

@@ -101,10 +101,8 @@ TEST(LaneletsCore, ComputesInputImageIntrinsicsAndRowMajorTransform)
 
 TEST(LaneletsCore, ConvertsLanelet2GeometryToRosMessage)
 {
-  const lanelet::LineString3d left(
-    10, {lanelet::Point3d(1, 0.0, 2.0, 1.0), lanelet::Point3d(2, 10.0, 2.0, 1.0)});
-  const lanelet::LineString3d right(
-    11, {lanelet::Point3d(3, 0.0, -2.0, 1.0), lanelet::Point3d(4, 10.0, -2.0, 1.0)});
+  const lanelet::LineString3d left(10, {lanelet::Point3d(1, 0.0, 2.0, 1.0), lanelet::Point3d(2, 10.0, 2.0, 1.0)});
+  const lanelet::LineString3d right(11, {lanelet::Point3d(3, 0.0, -2.0, 1.0), lanelet::Point3d(4, 10.0, -2.0, 1.0)});
   const lanelet::Lanelet detected(12, left, right);
   const auto msg = LaneletsCore::toLaneletMsg(detected);
 

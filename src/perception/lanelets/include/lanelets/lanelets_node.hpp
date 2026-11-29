@@ -14,6 +14,8 @@
 
 #pragma once
 
+#include <lanelet2_core/primitives/Lanelet.h>
+
 #include <array>
 #include <memory>
 #include <string>
@@ -22,7 +24,6 @@
 #include <deep_msgs/msg/multi_camera_info.hpp>
 #include <deep_msgs/msg/multi_image.hpp>
 #include <deep_msgs/msg/multi_image_compressed.hpp>
-#include <lanelet2_core/primitives/Lanelet.h>
 #include <lanelet_msgs/msg/map_visualization.hpp>
 #include <message_filters/subscriber.hpp>
 #include <message_filters/sync_policies/approximate_time.hpp>
@@ -38,10 +39,6 @@
 namespace semvecnet
 {
 class SemVecNet;
-namespace postprocessing
-{
-struct Polyline;
-}  // namespace postprocessing
 }  // namespace semvecnet
 
 namespace wato::perception::lanelets
@@ -68,16 +65,13 @@ private:
   void syncedCompressedCallback(
     const MultiImageCompressed::ConstSharedPtr & images, const PointCloud::ConstSharedPtr & cloud);
   void processFrame(std::vector<cv::Mat> & rgb_images, const PointCloud & cloud);
-  // std::vector<Polyline> is semvecnet::Polylines. Return geometry in map_frame_.
-  lanelet::Lanelets generateLanelets(
-    const std::vector<semvecnet::postprocessing::Polyline> & polylines, const std::array<float, 16> & ego_to_map);
   void publishLanelets(const lanelet::Lanelets & lanelets, const rclcpp::Time & stamp);
 
   std::unique_ptr<LaneletsCore> core_;
   std::unique_ptr<semvecnet::SemVecNet> semvecnet_;
   std::vector<std::string> camera_names_;
   // Returns false if this frame arrives sooner than 1/processing_rate_hz after the last accepted one.
-  bool acceptFrame(const builtin_interfaces::msg::Time &stamp);
+  bool acceptFrame(const builtin_interfaces::msg::Time & stamp);
   double min_period_s_{0.0};
   bool has_last_stamp_{false};
   rclcpp::Time last_accepted_stamp_{0, 0, RCL_ROS_TIME};

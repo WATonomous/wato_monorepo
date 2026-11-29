@@ -12,14 +12,15 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Bag-testing tool: broadcast map -> base_footprint TF from recorded odometry.
+"""Fallback map -> base_footprint TF from odometry, for runs without localization.
 
-For replaying bags without localization. Do not run it alongside anything else
-that publishes the map frame.
+Waits for startup_wait_sec of odometry, and stays quiet if anyone else is
+publishing the map frame or a parent for the root frame. It also stops if one
+appears later. A jump in odometry time (new or looped bag) starts detection over.
 
 The odometry child frame (the IMU/GNSS frame) already has a parent in the robot
 TF tree, so the transform is moved to the tree's root frame before broadcasting.
-Map translations are relative to the first pose received, which keeps them small
+Map translations are relative to the first pose used, which keeps them small
 enough for the float32 transforms used by SemVecNet.
 """
 
@@ -29,9 +30,10 @@ from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
-from tf2_ros import Buffer, TransformBroadcaster, TransformException, TransformListener
+from tf2_msgs.msg import TFMessage
+from tf2_ros import Buffer, TransformBroadcaster, TransformException
 
 
 def to_matrix(translation, rotation):
@@ -90,11 +92,22 @@ class OdomToMapTf(Node):
         self.map_frame = self.declare_parameter("map_frame", "map").value
         self.root_frame = self.declare_parameter("root_frame", "base_footprint").value
 
-        self.child_from_root = {}
-        self.origin = None
+        self.startup_wait_ns = int(
+            self.declare_parameter("startup_wait_sec", 5.0).value * 1e9
+        )
+
+        self.last_stamp_ns = None
+        self.reset()
+        # Holds static transforms only, so replaying an older bag can't upset it.
         self.tf_buffer = Buffer()
-        self.tf_listener = TransformListener(self.tf_buffer, self)
         self.broadcaster = TransformBroadcaster(self)
+        self.create_subscription(TFMessage, "/tf", self.on_tf, 100)
+        self.create_subscription(
+            TFMessage,
+            "/tf_static",
+            self.on_tf_static,
+            QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
         self.create_subscription(
             Odometry, odom_topic, self.on_odom, qos_profile_sensor_data
         )
@@ -102,7 +115,49 @@ class OdomToMapTf(Node):
             f"Waiting for {odom_topic} to broadcast {self.map_frame} -> {self.root_frame}"
         )
 
+    def reset(self):
+        self.child_from_root = {}
+        self.first_stamp_ns = None
+        self.origin = None
+        self.localization_seen = False
+
+    def on_tf_static(self, msg):
+        for transform in msg.transforms:
+            self.tf_buffer.set_transform_static(transform, "tf_static")
+        self.on_tf(msg)
+
+    def on_tf(self, msg):
+        if self.localization_seen:
+            return
+        for transform in msg.transforms:
+            parent = transform.header.frame_id.lstrip("/")
+            child = transform.child_frame_id.lstrip("/")
+            # This node only sends map -> root, so these links come from others.
+            from_map = parent == self.map_frame and child != self.root_frame
+            moves_root = child == self.root_frame and parent != self.map_frame
+            if from_map or moves_root:
+                self.localization_seen = True
+                self.get_logger().info(
+                    f"Found {parent} -> {child} from another source; not broadcasting"
+                )
+                return
+
     def on_odom(self, msg):
+        stamp_ns = Time.from_msg(msg.header.stamp).nanoseconds
+        if self.last_stamp_ns is not None:
+            step_ns = stamp_ns - self.last_stamp_ns
+            if step_ns < -1e9 or step_ns > 60e9:
+                self.get_logger().info("Odometry time jumped; checking TF again")
+                self.reset()
+        self.last_stamp_ns = stamp_ns
+        if self.first_stamp_ns is None:
+            self.first_stamp_ns = stamp_ns
+        if (
+            self.localization_seen
+            or stamp_ns - self.first_stamp_ns < self.startup_wait_ns
+        ):
+            return
+
         child = msg.child_frame_id.lstrip("/")
         pose = msg.pose.pose
         q = pose.orientation
