@@ -34,9 +34,13 @@ services:
         MODULE_SOURCE: "${PERCEPTION_IMAGE:?}:source_${TAG}"
         MODULE_DEPS: "${PERCEPTION_IMAGE:?}:deps_${TAG}"
         CUDASM: "${CUDASM:-89}"
+        COLCON_SKIP_PACKAGES: lanelets
+      additional_contexts:
+        # Keep the pinned commit in sync with perception_bringup in docker-compose.yaml.
+        semvecnet_source: "${SEMVECNET_SOURCE_DIR:-https://github.com/WATonomous/wato-SemVecNet.git#49d6310173c303a81497fc3387feebaa47f75cc2:CUDA-SemVecNet}"
       cache_from:
         - type=registry,ref=${PERCEPTION_IMAGE:?}:ci_cache_test
-      target: build
+      target: test_semvecnet
     image: "${PERCEPTION_IMAGE:?}:test_${TAG}"
     runtime: runc
     ipc: host
