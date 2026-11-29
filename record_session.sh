@@ -25,8 +25,9 @@
 #   ./record_session.sh record                    record until Ctrl+C (can be run again for each take)
 #   ./record_session.sh down                      stop everything and the containers
 #
-# Only the sensor topics in the pano_cameras_lidar_cc recording profile are recorded; BEVFusion,
-# tracking, world modeling and prediction outputs are not. /tf is recorded, so with --wm it also
+# Only the topics in the pano_cameras_lidar_cc recording profile are recorded: the sensors plus the
+# controller-debug topics (/action, steering chain, odometry); BEVFusion, tracking and prediction
+# outputs are not. /tf is recorded, so with --wm it also
 # carries the map -> odom -> base_footprint transforms that eidos_transform broadcasts.
 #
 # Bags go to $BAG_DIRECTORY (default /mnt/data/bags).
