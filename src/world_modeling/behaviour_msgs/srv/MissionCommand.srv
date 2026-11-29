@@ -1,0 +1,20 @@
+uint8 SUBMIT_GOAL=0
+uint8 CONFIRM=1
+uint8 CANCEL_PREVIEW=2
+uint8 STOP=3
+uint8 RESET=4
+uint8 CANCEL_ACTIVE_ROUTE=5
+
+string command_id
+uint8 command
+# Required for every command except Stop. Stale UI state cannot authorize motion.
+string session
+uint64 epoch
+string candidate_id
+builtin_interfaces/Time observed_state_stamp
+geometry_msgs/PointStamped goal
+---
+bool accepted
+bool completed
+string reason
+uint64 state_version

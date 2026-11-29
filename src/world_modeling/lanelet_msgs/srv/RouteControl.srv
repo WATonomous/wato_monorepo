@@ -1,0 +1,16 @@
+# Establish ownership on backend restart, fence obsolete work, or clean up after verified hold.
+uint8 ACQUIRE=0
+uint8 INVALIDATE=1
+uint8 CLEAR=2
+uint8 QUERY=3
+uint8 operation
+string session
+uint64 epoch
+uint64 request_id
+uint64 expected_revision
+---
+bool success
+string reason
+uint64 route_revision
+uint64 map_revision
+string committed_candidate_id

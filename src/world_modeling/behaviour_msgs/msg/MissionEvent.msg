@@ -1,0 +1,12 @@
+std_msgs/Header header
+uint64 sequence
+string session
+uint64 epoch
+uint64 state_version
+uint8 previous_phase
+uint8 phase
+string reason
+string candidate_id
+uint64 route_revision
+string command_id
+IntersectionDecision decision

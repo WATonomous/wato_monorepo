@@ -35,6 +35,7 @@
 #include "world_model/interfaces/services/get_objects_by_lanelet_service.hpp"
 #include "world_model/interfaces/services/get_world_objects_enriched_service.hpp"
 #include "world_model/interfaces/services/reg_elem_service.hpp"
+#include "world_model/interfaces/services/route_transaction_service.hpp"
 #include "world_model/interfaces/services/set_route_service.hpp"
 #include "world_model/interfaces/services/shortest_route_service.hpp"
 
@@ -119,6 +120,7 @@ void WorldModelNode::createInterfaces()
 
   // Services
   interfaces_.push_back(std::make_unique<SetRouteService>(this, lanelet_handler_.get(), tf_buffer_.get()));
+  interfaces_.push_back(std::make_unique<RouteTransactionService>(this, lanelet_handler_.get(), tf_buffer_.get()));
 
   interfaces_.push_back(std::make_unique<ShortestRouteService>(this, lanelet_handler_.get(), tf_buffer_.get()));
 

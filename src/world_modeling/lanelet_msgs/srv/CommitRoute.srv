@@ -1,0 +1,9 @@
+string session
+uint64 epoch
+uint64 request_id
+string candidate_id
+uint64 base_revision
+---
+bool success
+string reason
+uint64 route_revision

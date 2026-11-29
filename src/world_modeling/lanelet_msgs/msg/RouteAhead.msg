@@ -3,6 +3,10 @@
 
 std_msgs/Header header
 
+# Revision of the committed route and loaded map. A preview never changes these.
+uint64 route_revision
+uint64 map_revision
+
 # Lanelet IDs in route traversal order
 int64[] ids
 

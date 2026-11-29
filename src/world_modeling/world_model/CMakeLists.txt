@@ -32,6 +32,7 @@ find_package(geometry_msgs REQUIRED)
 find_package(vision_msgs REQUIRED)
 find_package(lanelet_msgs REQUIRED)
 find_package(world_model_msgs REQUIRED)
+find_package(behaviour_msgs REQUIRED)
 find_package(lanelet2_core REQUIRED)
 find_package(lanelet2_io REQUIRED)
 find_package(lanelet2_projection REQUIRED)
@@ -41,6 +42,7 @@ find_package(lanelet2_traffic_rules REQUIRED)
 add_library(${PROJECT_NAME}_lib SHARED
   src/map_projector.cpp
   src/lanelet_handler.cpp
+  src/route_transaction.cpp
   src/world_model_node.cpp
 )
 
@@ -57,6 +59,7 @@ target_link_libraries(${PROJECT_NAME}_lib
     tf2_ros::tf2_ros
     ${geometry_msgs_TARGETS}
     ${world_model_msgs_TARGETS}
+    ${behaviour_msgs_TARGETS}
     ${lanelet_msgs_TARGETS}
     lanelet2_core::lanelet2_core
     lanelet2_io::lanelet2_io
@@ -73,6 +76,7 @@ add_executable(world_model_node
   src/map_projector.cpp
   src/world_model_node.cpp
   src/lanelet_handler.cpp
+  src/route_transaction.cpp
 )
 
 target_include_directories(world_model_node PRIVATE include)
@@ -89,6 +93,7 @@ target_link_libraries(world_model_node
     ${lanelet_msgs_TARGETS}
 
     ${world_model_msgs_TARGETS}
+    ${behaviour_msgs_TARGETS}
     lanelet2_core::lanelet2_core
     lanelet2_io::lanelet2_io
     lanelet2_projection::lanelet2_projection
@@ -132,6 +137,16 @@ if(BUILD_TESTING)
     test/test_map_projector.cpp
     LIBRARIES
       ${PROJECT_NAME}_lib
+  )
+
+  add_wato_test(test_route_transaction
+    test/test_route_transaction.cpp
+    LIBRARIES
+      ${PROJECT_NAME}_lib
+      ${lanelet_msgs_TARGETS}
+  )
+  target_compile_definitions(test_route_transaction PRIVATE
+    WORLD_MODEL_TEST_OSM="${CMAKE_CURRENT_SOURCE_DIR}/test/data/map_projection.osm"
   )
 endif()
 

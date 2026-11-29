@@ -1,0 +1,27 @@
+-- Found rclcpp: 28.1.23 (/opt/ros/jazzy/share/rclcpp/cmake)
+-- Found rosidl_generator_c: 4.6.10 (/opt/ros/jazzy/share/rosidl_generator_c/cmake)
+-- Found rosidl_generator_cpp: 4.6.10 (/opt/ros/jazzy/share/rosidl_generator_cpp/cmake)
+-- Using all available rosidl_typesupport_c: rosidl_typesupport_fastrtps_c;rosidl_typesupport_introspection_c
+-- Using all available rosidl_typesupport_cpp: rosidl_typesupport_fastrtps_cpp;rosidl_typesupport_introspection_cpp
+-- Found rmw_implementation_cmake: 7.3.4 (/opt/ros/jazzy/share/rmw_implementation_cmake/cmake)
+-- Found rmw_fastrtps_cpp: 8.4.5 (/opt/ros/jazzy/share/rmw_fastrtps_cpp/cmake)
+-- Using RMW implementation 'rmw_fastrtps_cpp' as default
+-- Found behaviortree_cpp: 4.11.0 (/opt/ros/jazzy/share/behaviortree_cpp/cmake)
+-- Found behaviortree_ros2: 0.3.0 (/ws/install/behaviortree_ros2_vendor/opt/behaviortree_ros2_vendor/share/behaviortree_ros2/cmake)
+-- Found tf2_geometry_msgs: 0.36.23 (/opt/ros/jazzy/share/tf2_geometry_msgs/cmake)
+-- Found eigen3_cmake_module: 0.3.1 (/opt/ros/jazzy/share/eigen3_cmake_module/cmake)
+-- Ensuring Eigen3 include directory is part of orocos-kdl CMake target
+-- Found world_model_msgs: 0.1.0 (/ws/install/world_model_msgs/share/world_model_msgs/cmake)
+-- Found nav_msgs: 5.3.8 (/opt/ros/jazzy/share/nav_msgs/cmake)
+-- Configuring done (0.7s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/eve-baseline-build
+[ 50%] Building CXX object CMakeFiles/baseline_replay.dir/baseline_replay.cpp.o
+[100%] Linking CXX executable baseline_replay
+[100%] Built target baseline_replay
+FUTURE_STOP: ego_lanelet=101 selected_approach=102 group=214 expected_line=602 lookup_using_current_lanelet=missing lookup_using_selected_approach=602
+SHARED_STOP: selected_approach=102 expected_line=602 serialized_both_for_102=true selected_line=601 selected_x=-30
+SIGNAL_CONFLICT: group=214 cross_way=401 cross_colour=green ego_way=402 ego_colour=red returned=green detection_stamp=1 freshness_checked=false
+STALE_SIGNAL: group=214 source_stamp=1 array_republish_stamp=100 returned=green
+ASSOCIATION_JITTER: active_approach=102 current_lanelet=103 geometric_progress=0 reported_passed=true
+Baseline defects reproduced from production headers; this is a fixture, not a field replay.

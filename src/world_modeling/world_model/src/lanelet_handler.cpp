@@ -57,6 +57,16 @@ bool LaneletHandler::loadMap(
     traffic_rules_ = std::move(traffic_rules);
     routing_graph_ = std::move(routing_graph);
     map_ = std::move(map);
+    {
+      std::lock_guard<std::mutex> lock(route_mutex_);
+      ++map_revision_;
+      ++route_revision_;
+      active_route_.clear();
+      goal_lanelet_id_ = -1;
+      route_candidate_.reset();
+      candidate_lanelets_.clear();
+      committed_candidate_id_.clear();
+    }
 
     return true;
   } catch (const std::exception & e) {
@@ -313,6 +323,8 @@ bool LaneletHandler::setActiveRoute(int64_t from_id, int64_t to_id)
     active_route_.push_back(ll);
   }
   goal_lanelet_id_ = to_id;
+  ++route_revision_;
+  committed_candidate_id_.clear();
 
   return true;
 }
@@ -328,6 +340,8 @@ void LaneletHandler::clearActiveRoute()
   std::lock_guard<std::mutex> lock(route_mutex_);
   active_route_.clear();
   goal_lanelet_id_ = -1;
+  ++route_revision_;
+  committed_candidate_id_.clear();
 }
 
 int64_t LaneletHandler::getGoalLaneletId() const
@@ -421,6 +435,8 @@ lanelet_msgs::msg::RouteAhead LaneletHandler::getRouteAhead(
   std::vector<lanelet::ConstLanelet> active_route_snapshot;
   {
     std::lock_guard<std::mutex> lock(route_mutex_);
+    msg.route_revision = route_revision_;
+    msg.map_revision = map_revision_;
     if (active_route_.empty()) {
       return msg;
     }

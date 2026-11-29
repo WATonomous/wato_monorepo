@@ -1,0 +1,252 @@
+Starting >>> lanelet_msgs
+Starting >>> behaviortree_ros2_vendor
+Starting >>> behaviour_msgs
+Starting >>> costmap_msgs
+Finished <<< behaviortree_ros2_vendor [0.38s]
+Finished <<< behaviour_msgs [0.48s]
+Finished <<< costmap_msgs [0.50s]
+Finished <<< lanelet_msgs [0.53s]
+Starting >>> world_model_msgs
+Finished <<< world_model_msgs [0.39s]
+
+Summary: 5 packages finished [1.01s]
+Starting >>> wato_test
+Starting >>> behaviour
+Finished <<< wato_test [0.15s]
+Starting >>> world_model
+Finished <<< behaviour [6.17s]
+--- stderr: world_model
+In file included from /repo/src/world_modeling/world_model/include/world_model/world_model_node.hpp:28,
+                 from /repo/src/world_modeling/world_model/src/world_model_node.cpp:15:
+/repo/src/world_modeling/world_model/include/world_model/world_model_writer.hpp: In constructor ‘world_model::WorldModelWriter::WorldModelWriter(rclcpp_lifecycle::LifecycleNode*, world_model::WorldState*, const world_model::LaneletHandler*, tf2_ros::Buffer*)’:
+/repo/src/world_modeling/world_model/include/world_model/world_model_writer.hpp:207:20: warning: ‘world_model::WorldModelWriter::permanence_’ will be initialized after [-Wreorder]
+  207 |   EntityPermanence permanence_;
+      |                    ^~~~~~~~~~~
+/repo/src/world_modeling/world_model/include/world_model/world_model_writer.hpp:205:19: warning:   ‘world_model::EntityPopulator world_model::WorldModelWriter::populator_’ [-Wreorder]
+  205 |   EntityPopulator populator_;
+      |                   ^~~~~~~~~~
+/repo/src/world_modeling/world_model/include/world_model/world_model_writer.hpp:44:3: warning:   when initialized here [-Wreorder]
+   44 |   WorldModelWriter(
+      |   ^~~~~~~~~~~~~~~~
+In file included from /repo/src/world_modeling/world_model/include/world_model/world_model_node.hpp:28,
+                 from /repo/src/world_modeling/world_model/src/world_model_node.cpp:15:
+/repo/src/world_modeling/world_model/include/world_model/world_model_writer.hpp: In constructor ‘world_model::WorldModelWriter::WorldModelWriter(rclcpp_lifecycle::LifecycleNode*, world_model::WorldState*, const world_model::LaneletHandler*, tf2_ros::Buffer*)’:
+/repo/src/world_modeling/world_model/include/world_model/world_model_writer.hpp:207:20: warning: ‘world_model::WorldModelWriter::permanence_’ will be initialized after [-Wreorder]
+  207 |   EntityPermanence permanence_;
+      |                    ^~~~~~~~~~~
+/repo/src/world_modeling/world_model/include/world_model/world_model_writer.hpp:205:19: warning:   ‘world_model::EntityPopulator world_model::WorldModelWriter::populator_’ [-Wreorder]
+  205 |   EntityPopulator populator_;
+      |                   ^~~~~~~~~~
+/repo/src/world_modeling/world_model/include/world_model/world_model_writer.hpp:44:3: warning:   when initialized here [-Wreorder]
+   44 |   WorldModelWriter(
+      |   ^~~~~~~~~~~~~~~~
+---
+Finished <<< world_model [30.1s]
+
+Summary: 3 packages finished [30.3s]
+  1 package had stderr output: world_model
+Starting >>> behaviour
+Starting >>> world_model
+UpdateCTestConfiguration  from :/ws/build/behaviour/CTestConfiguration.ini
+Parse Config file:/ws/build/behaviour/CTestConfiguration.ini
+   Site: minirig
+   Build name: (empty)
+ Add coverage exclude regular expressions.
+Create new tag: 20261129-1407 - Experimental
+UpdateCTestConfiguration  from :/ws/build/behaviour/CTestConfiguration.ini
+Parse Config file:/ws/build/behaviour/CTestConfiguration.ini
+Test project /ws/build/behaviour
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: test_behaviour_core
+
+1: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_test/cmake/run_test.py" "/ws/build/behaviour/test_results/behaviour/test_behaviour_core.gtest.xml" "--package-name" "behaviour" "--output-file" "/ws/build/behaviour/ament_cmake_gtest/test_behaviour_core.txt" "--command" "/ws/build/behaviour/test_behaviour_core" "--gtest_output=xml:/ws/build/behaviour/test_results/behaviour/test_behaviour_core.gtest.xml"
+1: Working Directory: /ws/build/behaviour
+1: Test timeout computed to be: 60
+UpdateCTestConfiguration  from :/ws/build/world_model/CTestConfiguration.ini
+Parse Config file:/ws/build/world_model/CTestConfiguration.ini
+   Site: minirig
+   Build name: (empty)
+ Add coverage exclude regular expressions.
+Create new tag: 20261129-1407 - Experimental
+UpdateCTestConfiguration  from :/ws/build/world_model/CTestConfiguration.ini
+Parse Config file:/ws/build/world_model/CTestConfiguration.ini
+Test project /ws/build/world_model
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: test_world_model
+
+1: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_ros/cmake/run_test_isolated.py" "/ws/build/world_model/test_results/world_model/test_world_model.xml" "--package-name" "world_model" "--generate-result-on-success" "--env" "CATCH_CONFIG_CONSOLE_WIDTH=120" "NO_COLOR=1" "--command" "/ws/build/world_model/test_world_model" "-r" "junit" "-o" "test_results/world_model/test_world_model_output.xml"
+1: Working Directory: /ws/build/world_model
+1: Environment variable modifications:
+1:  ROS_DOMAIN_ID=unset:
+1: Test timeout computed to be: 60
+1: -- run_test.py: invoking following command in '/ws/build/behaviour':
+1:  - /ws/build/behaviour/test_behaviour_core --gtest_output=xml:/ws/build/behaviour/test_results/behaviour/test_behaviour_core.gtest.xml
+1: Running main() from /opt/ros/jazzy/src/gtest_vendor/src/gtest_main.cc
+1: [==========] Running 27 tests from 2 test suites.
+1: [----------] Global test environment set-up.
+1: [----------] 24 tests from Mission
+1: [ RUN      ] Mission.RestartRequiresPhysicalStandstillHoldAndCleanup
+1: [       OK ] Mission.RestartRequiresPhysicalStandstillHoldAndCleanup (0 ms)
+1: [ RUN      ] Mission.HoldCommandWithoutMotionFeedbackCannotFinishStartup
+1: [       OK ] Mission.HoldCommandWithoutMotionFeedbackCannotFinishStartup (0 ms)
+1: [ RUN      ] Mission.ReplacedGoalRejectsLateReplyAndOldConfirmation
+1: [       OK ] Mission.ReplacedGoalRejectsLateReplyAndOldConfirmation (0 ms)
+1: [ RUN      ] Mission.ReplacingDisplayedCandidateClearsGeometryIdentityImmediately
+1: [       OK ] Mission.ReplacingDisplayedCandidateClearsGeometryIdentityImmediately (0 ms)
+1: [ RUN      ] Mission.CancelInvalidatesPendingReplyAndClearsPreview
+1: [       OK ] Mission.CancelInvalidatesPendingReplyAndClearsPreview (0 ms)
+1: [ RUN      ] Mission.SolveFailureClearsPendingGoal
+1: [       OK ] Mission.SolveFailureClearsPendingGoal (0 ms)
+1: [ RUN      ] Mission.ConfirmWaitsForExactAcknowledgmentAndNewRevisionGuidance
+1: [       OK ] Mission.ConfirmWaitsForExactAcknowledgmentAndNewRevisionGuidance (0 ms)
+1: [ RUN      ] Mission.StopRacingConfirmCannotRestartMotion
+1: [       OK ] Mission.StopRacingConfirmCannotRestartMotion (0 ms)
+1: [ RUN      ] Mission.StopBeforeConfirmRejectsConfirm
+1: [       OK ] Mission.StopBeforeConfirmRejectsConfirm (0 ms)
+1: [ RUN      ] Mission.StopDuringStartupPreventsAutomaticStandby
+1: [       OK ] Mission.StopDuringStartupPreventsAutomaticStandby (0 ms)
+1: [ RUN      ] Mission.StopDuringResetInvalidatesCleanupCompletion
+1: [       OK ] Mission.StopDuringResetInvalidatesCleanupCompletion (0 ms)
+1: [ RUN      ] Mission.LostCommitAcknowledgmentHoldsAndRequiresExplicitReset
+1: [       OK ] Mission.LostCommitAcknowledgmentHoldsAndRequiresExplicitReset (0 ms)
+1: [ RUN      ] Mission.RejectedCandidateGetsReplacementAndFreshApproval
+1: [       OK ] Mission.RejectedCandidateGetsReplacementAndFreshApproval (0 ms)
+1: [ RUN      ] Mission.RerouteUsesOldGuidanceAndCommitsAtVerifiedHandoff
+1: [       OK ] Mission.RerouteUsesOldGuidanceAndCommitsAtVerifiedHandoff (0 ms)
+1: [ RUN      ] Mission.RerouteHoldsWhenOldGuidanceExpires
+1: [       OK ] Mission.RerouteHoldsWhenOldGuidanceExpires (0 ms)
+1: [ RUN      ] Mission.FailedRerouteOnlyKeepsVerifiedUsableRoute
+1: [       OK ] Mission.FailedRerouteOnlyKeepsVerifiedUsableRoute (0 ms)
+1: [ RUN      ] Mission.VerifiedRouteLossStartsReroutingWhileHeld
+1: [       OK ] Mission.VerifiedRouteLossStartsReroutingWhileHeld (0 ms)
+1: [ RUN      ] Mission.CancelActiveRouteStopsWithoutClearingLiveRoute
+1: [       OK ] Mission.CancelActiveRouteStopsWithoutClearingLiveRoute (0 ms)
+1: [ RUN      ] Mission.CancelRerouteRetainsLiveRouteOnlyIfUsable
+1: [       OK ] Mission.CancelRerouteRetainsLiveRouteOnlyIfUsable (0 ms)
+1: [ RUN      ] Mission.ArrivalRequiresFreshPostHoldStandstill
+1: [       OK ] Mission.ArrivalRequiresFreshPostHoldStandstill (0 ms)
+1: [ RUN      ] Mission.TerminalMissionNeedsExplicitResetAndCleanup
+1: [       OK ] Mission.TerminalMissionNeedsExplicitResetAndCleanup (0 ms)
+1: [ RUN      ] Mission.CleanupFailureRemainsHeldAndRetryable
+1: [       OK ] Mission.CleanupFailureRemainsHeldAndRetryable (0 ms)
+1: [ RUN      ] Mission.OldEpochMotionCannotCompleteStop
+1: [       OK ] Mission.OldEpochMotionCannotCompleteStop (0 ms)
+1: [ RUN      ] Mission.ClockRewindInvalidatesPriorWorkAndHolds
+1: [       OK ] Mission.ClockRewindInvalidatesPriorWorkAndHolds (0 ms)
+1: [----------] 24 tests from Mission (0 ms total)
+1:
+1: [----------] 3 tests from Standstill
+1: [ RUN      ] Standstill.RepeatedSampleDoesNotAdvanceDwell
+1: [       OK ] Standstill.RepeatedSampleDoesNotAdvanceDwell (0 ms)
+1: [ RUN      ] Standstill.MotionExcursionInvalidAndOutOfOrderDataResetDwell
+1: [       OK ] Standstill.MotionExcursionInvalidAndOutOfOrderDataResetDwell (0 ms)
+1: [ RUN      ] Standstill.DataGapAndFreshnessExpiryResetDwell
+1: [       OK ] Standstill.DataGapAndFreshnessExpiryResetDwell (0 ms)
+1: [----------] 3 tests from Standstill (0 ms total)
+1:
+1: [----------] Global test environment tear-down
+1: Running with ROS_DOMAIN_ID 1
+1: -- run_test.py: extra environment variables:
+1:  - CATCH_CONFIG_CONSOLE_WIDTH=120
+1:  - NO_COLOR=1
+1: -- run_test.py: invoking following command in '/ws/build/world_model':
+1:  - /ws/build/world_model/test_world_model -r junit -o test_results/world_model/test_world_model_output.xml
+1: [==========] 27 tests from 2 test suites ran. (0 ms total)
+1: [  PASSED  ] 27 tests.
+1: -- run_test.py: return code 0
+1: -- run_test.py: inject classname prefix into gtest result file '/ws/build/behaviour/test_results/behaviour/test_behaviour_core.gtest.xml'
+1: -- run_test.py: verify result file '/ws/build/behaviour/test_results/behaviour/test_behaviour_core.gtest.xml'
+1/1 Test #1: test_behaviour_core ..............   Passed    0.06 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Label Time Summary:
+gtest    =   0.06 sec*proc (1 test)
+
+Total Test time (real) =   0.06 sec
+Finished <<< behaviour [0.09s]
+1: [ERROR] [1795961259.059084367] [lanelet_handler]: Map load exception: projector_type must be 'utm' or 'local_cartesian'
+1: [INFO] [1795961259.099171339] [world_objects_subscriber]: Created subscriber on topic: world_objects
+1: [INFO] [1795961259.104509177] [world_objects_subscriber]: Created subscriber on topic: world_objects
+1: -- run_test.py: return code 0
+1: -- run_test.py: generate result file '/ws/build/world_model/test_results/world_model/test_world_model.xml' with successful test
+1/3 Test #1: test_world_model .................   Passed    0.30 sec
+test 2
+    Start 2: test_map_projector
+
+2: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_ros/cmake/run_test_isolated.py" "/ws/build/world_model/test_results/world_model/test_map_projector.xml" "--package-name" "world_model" "--generate-result-on-success" "--env" "CATCH_CONFIG_CONSOLE_WIDTH=120" "NO_COLOR=1" "--command" "/ws/build/world_model/test_map_projector" "-r" "junit" "-o" "test_results/world_model/test_map_projector_output.xml"
+2: Working Directory: /ws/build/world_model
+2: Environment variable modifications:
+2:  ROS_DOMAIN_ID=unset:
+2: Test timeout computed to be: 60
+2: Running with ROS_DOMAIN_ID 1
+2: -- run_test.py: extra environment variables:
+2:  - CATCH_CONFIG_CONSOLE_WIDTH=120
+2:  - NO_COLOR=1
+2: -- run_test.py: invoking following command in '/ws/build/world_model':
+2:  - /ws/build/world_model/test_map_projector -r junit -o test_results/world_model/test_map_projector_output.xml
+2: -- run_test.py: return code 0
+2: -- run_test.py: generate result file '/ws/build/world_model/test_results/world_model/test_map_projector.xml' with successful test
+2/3 Test #2: test_map_projector ...............   Passed    0.08 sec
+test 3
+    Start 3: test_route_transaction
+
+3: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_ros/cmake/run_test_isolated.py" "/ws/build/world_model/test_results/world_model/test_route_transaction.xml" "--package-name" "world_model" "--generate-result-on-success" "--env" "CATCH_CONFIG_CONSOLE_WIDTH=120" "NO_COLOR=1" "--command" "/ws/build/world_model/test_route_transaction" "-r" "junit" "-o" "test_results/world_model/test_route_transaction_output.xml"
+3: Working Directory: /ws/build/world_model
+3: Environment variable modifications:
+3:  ROS_DOMAIN_ID=unset:
+3: Test timeout computed to be: 60
+3: Running with ROS_DOMAIN_ID 1
+3: -- run_test.py: extra environment variables:
+3:  - CATCH_CONFIG_CONSOLE_WIDTH=120
+3:  - NO_COLOR=1
+3: -- run_test.py: invoking following command in '/ws/build/world_model':
+3:  - /ws/build/world_model/test_route_transaction -r junit -o test_results/world_model/test_route_transaction_output.xml
+3: -- run_test.py: return code 0
+3: -- run_test.py: generate result file '/ws/build/world_model/test_results/world_model/test_route_transaction.xml' with successful test
+3/3 Test #3: test_route_transaction ...........   Passed    0.08 sec
+
+100% tests passed, 0 tests failed out of 3
+
+Total Test time (real) =   0.46 sec
+Finished <<< world_model [0.49s]
+
+Summary: 2 packages finished [0.63s]
+Summary: 262 tests, 0 errors, 0 failures, 0 skipped
+-- Found rclcpp: 28.1.23 (/opt/ros/jazzy/share/rclcpp/cmake)
+-- Found rosidl_generator_c: 4.6.10 (/opt/ros/jazzy/share/rosidl_generator_c/cmake)
+-- Found rosidl_generator_cpp: 4.6.10 (/opt/ros/jazzy/share/rosidl_generator_cpp/cmake)
+-- Using all available rosidl_typesupport_c: rosidl_typesupport_fastrtps_c;rosidl_typesupport_introspection_c
+-- Using all available rosidl_typesupport_cpp: rosidl_typesupport_fastrtps_cpp;rosidl_typesupport_introspection_cpp
+-- Found rmw_implementation_cmake: 7.3.4 (/opt/ros/jazzy/share/rmw_implementation_cmake/cmake)
+-- Found rmw_fastrtps_cpp: 8.4.5 (/opt/ros/jazzy/share/rmw_fastrtps_cpp/cmake)
+-- Using RMW implementation 'rmw_fastrtps_cpp' as default
+-- Found behaviortree_cpp: 4.11.0 (/opt/ros/jazzy/share/behaviortree_cpp/cmake)
+-- Found behaviortree_ros2: 0.3.0 (/ws/install/behaviortree_ros2_vendor/opt/behaviortree_ros2_vendor/share/behaviortree_ros2/cmake)
+-- Found tf2_geometry_msgs: 0.36.23 (/opt/ros/jazzy/share/tf2_geometry_msgs/cmake)
+-- Found eigen3_cmake_module: 0.3.1 (/opt/ros/jazzy/share/eigen3_cmake_module/cmake)
+-- Ensuring Eigen3 include directory is part of orocos-kdl CMake target
+-- Found world_model_msgs: 0.1.0 (/ws/install/world_model_msgs/share/world_model_msgs/cmake)
+-- Found nav_msgs: 5.3.8 (/opt/ros/jazzy/share/nav_msgs/cmake)
+-- Configuring done (0.7s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/eve-baseline-build
+[100%] Built target baseline_replay
+FUTURE_STOP: ego_lanelet=101 selected_approach=102 group=214 expected_line=602 lookup_using_current_lanelet=missing lookup_using_selected_approach=602
+SHARED_STOP: selected_approach=102 expected_line=602 serialized_both_for_102=true selected_line=601 selected_x=-30
+SIGNAL_CONFLICT: group=214 cross_way=401 cross_colour=green ego_way=402 ego_colour=red returned=green detection_stamp=1 freshness_checked=false
+STALE_SIGNAL: group=214 source_stamp=1 array_republish_stamp=100 returned=green
+ASSOCIATION_JITTER: active_approach=102 current_lanelet=103 geometric_progress=0 reported_passed=true
+Baseline defects reproduced from production headers; this is a fixture, not a field replay.

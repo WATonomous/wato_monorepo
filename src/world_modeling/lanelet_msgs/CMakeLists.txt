@@ -34,9 +34,13 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/CurrentLaneContext.msg"
   "msg/MapVisualization.msg"
   "msg/RouteAhead.msg"
+  "msg/RouteCandidate.msg"
   "srv/GetShortestRoute.srv"
   "srv/GetLaneletsByRegElem.srv"
   "srv/SetRoute.srv"
+  "srv/PrepareRoute.srv"
+  "srv/CommitRoute.srv"
+  "srv/RouteControl.srv"
   "srv/GetLaneletAhead.srv"
   DEPENDENCIES geometry_msgs std_msgs
 )

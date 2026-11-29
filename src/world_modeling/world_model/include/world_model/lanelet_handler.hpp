@@ -25,6 +25,7 @@
 #include <mutex>
 #include <optional>
 #include <queue>
+#include <set>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -34,8 +35,11 @@
 #include "lanelet_msgs/msg/lanelet_ahead.hpp"
 #include "lanelet_msgs/msg/regulatory_element.hpp"
 #include "lanelet_msgs/msg/route_ahead.hpp"
+#include "lanelet_msgs/srv/commit_route.hpp"
 #include "lanelet_msgs/srv/get_lanelets_by_reg_elem.hpp"
 #include "lanelet_msgs/srv/get_shortest_route.hpp"
+#include "lanelet_msgs/srv/prepare_route.hpp"
+#include "lanelet_msgs/srv/route_control.hpp"
 #include "world_model/map_projector.hpp"
 
 namespace world_model
@@ -159,6 +163,14 @@ public:
    * @return true if route was computed and cached successfully
    */
   bool setActiveRoute(int64_t from_id, int64_t to_id);
+
+  // Mission route transactions. All writes are fenced by session, epoch and request.
+  lanelet_msgs::srv::RouteControl::Response controlRoute(const lanelet_msgs::srv::RouteControl::Request & request);
+  lanelet_msgs::srv::PrepareRoute::Response prepareRoute(
+    const lanelet_msgs::srv::PrepareRoute::Request & request, int64_t start_lanelet_id, int64_t goal_lanelet_id);
+  lanelet_msgs::srv::CommitRoute::Response commitRoute(
+    const lanelet_msgs::srv::CommitRoute::Request & request, int64_t current_lanelet_id);
+  uint64_t routeRevision() const;
 
   /**
    * @brief Check if an active route is cached.
@@ -324,6 +336,16 @@ private:
   mutable std::mutex route_mutex_;
   std::vector<lanelet::ConstLanelet> active_route_;
   int64_t goal_lanelet_id_ = -1;
+  uint64_t route_revision_{0};
+  uint64_t map_revision_{0};
+  std::string route_session_;
+  uint64_t route_epoch_{0};
+  uint64_t route_request_{0};
+  std::set<std::string> retired_route_sessions_;
+  std::optional<lanelet_msgs::msg::RouteCandidate> route_candidate_;
+  std::vector<lanelet::ConstLanelet> candidate_lanelets_;
+  std::string committed_candidate_id_;
+  bool matchesRouteOwner(const std::string & session, uint64_t epoch, uint64_t request) const;
 
   /**
    * @brief Populate lanelet type, intersection flag, and speed limit fields.

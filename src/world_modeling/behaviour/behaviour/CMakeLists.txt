@@ -50,6 +50,7 @@ find_package(tf2_geometry_msgs REQUIRED)
 add_library(${PROJECT_NAME}_lib SHARED
   src/behaviour_node.cpp
   src/behaviour_tree.cpp
+  src/mission/behaviour_core.cpp
 )
 
 target_include_directories(${PROJECT_NAME}_lib
@@ -138,13 +139,12 @@ endif()
 # ══════════════════════════════════════════════════════════════════════
 
 if(BUILD_TESTING)
-  # TODO(wato): add behaviour unit testing
-  # find_package(wato_test REQUIRED)
-  # add_wato_test(test_behaviour
-  #   test/test_behaviour.cpp
-  #   LIBRARIES
-  #     ${PROJECT_NAME}_lib
-  # )
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_behaviour_core
+    test/test_behaviour_core.cpp
+    src/mission/behaviour_core.cpp
+  )
+  target_include_directories(test_behaviour_core PRIVATE include)
 endif()
 
 ament_package()
