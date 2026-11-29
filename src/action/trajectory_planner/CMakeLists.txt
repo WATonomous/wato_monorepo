@@ -34,6 +34,7 @@ find_package(wato_lifecycle_manager REQUIRED)
 
 # Component Library
 add_library(${PROJECT_NAME}_component SHARED
+  src/distance_field.cpp
   src/trajectory_core.cpp
   src/trajectory_planner_node.cpp
 )
@@ -98,6 +99,12 @@ if(BUILD_TESTING)
 
   add_wato_test(test_trajectory_core
     test/test_trajectory_core.cpp
+    LIBRARIES
+      ${PROJECT_NAME}_component
+  )
+
+  add_wato_test(test_elastic_band
+    test/test_elastic_band.cpp
     LIBRARIES
       ${PROJECT_NAME}_component
   )
