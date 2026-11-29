@@ -77,10 +77,16 @@ private:
   void gpsCallback(const sensor_msgs::msg::NavSatFix::SharedPtr msg);
 
   /**
-   * @brief Downsample and buffer the latest LiDAR scan for GICP alignment.
+   * @brief Buffer the latest LiDAR scan, unprocessed.
    * @param msg Incoming PointCloud2 message.
    */
   void lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+
+  /**
+   * @brief Convert the buffered scan to the body frame and preprocess it for GICP.
+   * @return The scan, or nullptr if there is none yet or the lidar TF is not available.
+   */
+  small_gicp::PointCloud::Ptr latestScan();
 
   /**
    * @brief Extract roll/pitch from IMU orientation for gravity-aligned initial guess.
@@ -97,7 +103,7 @@ private:
   std::deque<sensor_msgs::msg::NavSatFix> gps_queue_;
   std::mutex gps_lock_;
 
-  small_gicp::PointCloud::Ptr latest_scan_;
+  sensor_msgs::msg::PointCloud2::SharedPtr latest_msg_;
   std::mutex scan_lock_;
 
   double latest_imu_roll_ = 0.0;

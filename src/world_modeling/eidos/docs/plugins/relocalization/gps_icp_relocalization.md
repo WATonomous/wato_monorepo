@@ -28,7 +28,8 @@ Combines GPS and GICP to relocalize against a prior map. Subscribes to live GPS,
 ## Notes
 
 - Requires a prior map with both saved point clouds and a `gps_factor/utm_to_map` global entry.
-- LiDAR scans are transformed to body frame using the `base_link` to `lidar_frame` TF (resolved once on first scan).
+- Only the newest LiDAR message is kept. `tryRelocalize()` converts and downsamples it when it needs it, so the plugin costs next to nothing in mapping mode and once tracking.
+- LiDAR scans are transformed to body frame using the `base_link` to `lidar_frame` TF (resolved once, when the first scan is processed).
 - IMU orientation is transformed to body frame using the `base_link` to `imu_frame` TF (resolved once on first message).
 - The inlier ratio must exceed 0.3 for the relocalization to be accepted.
 - On successful relocalization, the `utm_to_map` offset is refined using the precise GICP pose and re-persisted to MapManager.

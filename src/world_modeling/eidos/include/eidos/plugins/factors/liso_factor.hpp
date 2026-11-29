@@ -16,9 +16,11 @@
 
 #include <gtsam/geometry/Pose3.h>
 #include <gtsam/inference/Symbol.h>
+#include <gtsam/linear/NoiseModel.h>
 #include <pcl/point_cloud.h>
 
 #include <atomic>
+#include <cstdint>
 #include <deque>
 #include <Eigen/Core>
 #include <Eigen/Geometry>
@@ -54,9 +56,22 @@ namespace eidos
  *
  * Does NOT broadcast TF — eidos_transform reads poses lock-free.
  *
+ * The GICP initial guess is dead-reckoned from the last match: the IMU's rotation, and travel along
+ * base_link +x at the filtered forward speed, changed by the IMU's forward acceleration when that is
+ * gravity-compensated. It must not assume the vehicle held still: at 10 Hz and 12 m/s consecutive
+ * scans are 1.2 m apart, and one skipped scan makes it more than the default
+ * max_correspondence_distance. It keeps dead-reckoning for as long as no scan matches, so a match
+ * after a lidar outage starts from where the vehicle went.
+ *
+ * Re-acquiring (reacquire.gap > 0): when a scan fails to match and nothing has matched for
+ * reacquire.gap seconds, LISO gives up on the submap of the place of the last match. That scan
+ * becomes a new state at the dead-reckoned pose, tied to the previous LISO state by a BetweenFactor
+ * whose sigma grows with the gap, and the submap restarts from it alone.
+ *
  * Threading:
  * - LiDAR callback: GICP matching, writes lock-free poses, caches factors.
- * - IMU callback: warmup detection + gyro integration for initial guess.
+ * - IMU callback (own callback group, so samples keep arriving while a scan is matched): warmup
+ *   detection, buffers base-frame gyro + forward accel for the initial guess.
  * - SLAM loop: reads produceFactor() (lock-free via AtomicSlot).
  * - Submap rebuild: synchronous in lidarCallback (fixed window, fast).
  */
@@ -100,7 +115,7 @@ public:
   void onTrackingBegin(const gtsam::Pose3 & initial_pose) override;
 
   /**
-   * @brief Re-anchor GICP initial guess and optionally rebuild submap after ISAM2 correction.
+   * @brief Rebuild the submap after an ISAM2 update and move the tracking poses with it.
    * @param optimized_values Full optimized GTSAM values after ISAM2 update.
    * @param graph_corrected Whether a significant correction (loop closure or GPS) occurred.
    */
@@ -114,13 +129,69 @@ private:
   void lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
 
   /**
-   * @brief Process incoming IMU: warmup stationarity detection and gyro integration.
+   * @brief Process incoming IMU: warmup stationarity detection, then buffer it for dead-reckoning.
    * @param msg Incoming IMU message.
    */
   void imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg);
 
-  /// @brief Rebuild the submap from recent keyframes (SLAM mode).
-  void rebuildSubmap();
+  /// Body motion between two times, dead-reckoned from the buffered IMU samples.
+  struct Motion
+  {
+    gtsam::Pose3 delta;  ///< pose at t1 in the body frame at t0
+    double speed;  ///< forward speed at t1 (m/s)
+  };
+
+  /**
+   * @brief Dead-reckon from t0 to t1 with the buffered gyro and forward acceleration.
+   *
+   * Travel is along base_link +x only. Past the newest sample, and across gaps between samples longer
+   * than kMaxImuStep, rotation rate and acceleration are taken as zero.
+   *
+   * @param t0 Start time (the last match).
+   * @param t1 End time (the scan to guess).
+   * @param speed Forward speed at t0 (m/s).
+   */
+  Motion predictMotion(double t0, double t1, double speed) const;
+
+  /**
+   * @brief Start over from a scan that did not match after a gap (see reacquire.gap).
+   *
+   * The scan is cached as a new state at the dead-reckoned pose, with a BetweenFactor to the previous
+   * LISO state whose sigma grows with the gap. Scans are skipped until that state is optimized and
+   * the submap is rebuilt from it alone.
+   */
+  void reacquire(
+    const small_gicp::PointCloud::Ptr & scan,
+    const pcl::PointCloud<PointType>::Ptr & pcl_cloud,
+    double scan_time,
+    const gtsam::Pose3 & pose,
+    double speed,
+    double gap);
+
+  /**
+   * @brief Rebuild the submap from recent keyframes (SLAM mode) and install it.
+   * @param correction See installSubmap(). It is applied even if no new submap can be built.
+   */
+  void rebuildSubmap(const gtsam::Pose3 & correction = gtsam::Pose3());
+
+  /**
+   * @brief Swap in a new submap together with the map-frame correction that goes with it.
+   *
+   * Both change under submap_mtx_, so the LiDAR thread never matches a guess from before a graph
+   * correction against a submap from after it. The correction is also applied to a cached,
+   * not yet consumed match.
+   *
+   * @param submap New submap, or nullptr to keep the current one.
+   * @param tree KD-tree of the new submap.
+   * @param correction How far optimization moved the newest LISO state, as a map-frame transform.
+   */
+  void installSubmap(
+    const small_gicp::PointCloud::Ptr & submap,
+    const std::shared_ptr<small_gicp::KdTree<small_gicp::PointCloud>> & tree,
+    const gtsam::Pose3 & correction);
+
+  /// @brief Move the LiDAR thread's poses by any pending correction. Call with submap_mtx_ held.
+  void applyPendingCorrection();
 
   /**
    * @brief Rebuild the submap from prior map keyframes near the given position (localization mode).
@@ -163,23 +234,31 @@ private:
   rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::Odometry>::SharedPtr odom_incremental_pub_;
   rclcpp_lifecycle::LifecyclePublisher<sensor_msgs::msg::PointCloud2>::SharedPtr submap_pub_;
 
-  // ---- Last match tracking (for GICP initial guess) ----
+  // ---- Last match tracking (for GICP initial guess), owned by the LiDAR thread while tracking ----
   gtsam::Pose3 last_matched_pose_;
   bool has_last_match_ = false;
+  double last_match_time_ = 0.0;  ///< scan stamp of last_matched_pose_ (or of the re-acquired scan)
+  double forward_speed_ = 0.0;  ///< m/s along base_link +x at last_match_time_, filtered over matches
+  bool has_forward_speed_ = false;  ///< false until a second scan matched: the first measurement is taken whole
 
   // ---- IMU buffer + warmup ----
-  std::deque<sensor_msgs::msg::Imu> imu_buffer_;
-  std::mutex imu_mtx_;
-  Eigen::Vector3d gyro_delta_rpy_{0, 0, 0};
-  std::mutex gyro_mtx_;
-  double last_gyro_time_ = 0.0;
-  bool gyro_tracking_active_ = false;
-  Eigen::Matrix3d R_base_imu_ = Eigen::Matrix3d::Identity();
-  bool has_imu_tf_ = false;
+  struct ImuSample
+  {
+    double t;
+    Eigen::Vector3d gyro;  ///< base frame (rad/s)
+    double accel_x;  ///< base_link +x specific force (m/s^2)
+  };
+  std::deque<ImuSample> imu_buffer_;  ///< time-ordered, kImuBufferSeconds long
+  mutable std::mutex imu_mtx_;
+  rclcpp::CallbackGroup::SharedPtr imu_callback_group_;
+  Eigen::Matrix3d R_base_imu_ = Eigen::Matrix3d::Identity();  ///< IMU thread only
+  bool has_imu_tf_ = false;  ///< IMU thread only
   std::atomic<bool> imu_warmup_complete_{false};
+  std::atomic<bool> use_accel_{false};  ///< the IMU's acceleration is gravity-compensated (seen at warmup)
   int imu_warmup_count_ = 0;
   int imu_warmup_samples_ = 200;
   double imu_stationary_gyr_threshold_ = 0.005;
+  double warmup_accel_norm_sum_ = 0.0;
   Eigen::Vector4d warmup_quat_sum_{0, 0, 0, 0};
   bool warmup_quat_hemisphere_set_ = false;
   Eigen::Quaterniond warmup_quat_reference_;
@@ -191,11 +270,11 @@ private:
   bool has_prev_incremental_ = false;
   double prev_odom_time_ = 0.0;
 
-  // ---- Pending correction for incremental odometry ----
-  // Written by onOptimizationComplete (SLAM thread), consumed by lidarCallback (sensor thread).
-  gtsam::Pose3 pending_incremental_correction_;
-  std::atomic<bool> has_pending_incremental_correction_{false};
-  std::mutex incremental_correction_mtx_;
+  // ---- Pending map-frame correction from SLAM optimization ----
+  // Written by installSubmap (SLAM thread), consumed by applyPendingCorrection (LiDAR thread).
+  gtsam::Pose3 pending_correction_;
+  bool has_pending_correction_ = false;
+  std::mutex correction_mtx_;
 
   // ---- Factor tracking ----
   gtsam::Point3 last_factor_position_ = gtsam::Point3(0, 0, 0);
@@ -203,6 +282,14 @@ private:
   gtsam::Key prev_liso_key_ = 0;
   gtsam::Pose3 prev_liso_pose_;
   bool has_prev_liso_ = false;
+
+  // ---- Re-acquiring after a gap (reacquire.gap > 0) ----
+  bool cached_reacquire_ = false;  ///< guarded by result_mtx_: the cached result is a re-acquired scan
+  gtsam::SharedNoiseModel reacquire_noise_;  ///< guarded by result_mtx_: its BetweenFactor's noise
+  std::atomic<bool> reacquire_pending_{false};  ///< until its state is optimized and the submap rebuilt
+  gtsam::Key reacquire_key_ = 0;  ///< SLAM thread: that state
+  std::uint64_t segment_start_index_ = 0;  ///< SLAM thread: submaps only use states from this index on
+  std::size_t reacquisitions_ = 0;  ///< LiDAR thread
 
   // ---- Localization submap ----
   Eigen::Vector3f submap_center_{0, 0, 0};
@@ -236,6 +323,9 @@ private:
   std::string map_frame_ = "map";
   std::string odom_frame_ = "odom";
   std::string base_link_frame_ = "base_link";
+  double reacquire_gap_ = 1.0;  ///< s without a match before an unmatched scan starts over (0: never)
+  std::vector<double> reacquire_sigma_ = {0.02, 1.0};  ///< [rot rad, trans m] of the re-acquired BetweenFactor
+  std::vector<double> reacquire_sigma_per_s_ = {0.01, 1.0};  ///< added per s of gap
 };
 
 }  // namespace eidos

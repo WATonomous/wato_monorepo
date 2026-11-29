@@ -122,6 +122,21 @@ void GpsIcpRelocalization::gpsCallback(const sensor_msgs::msg::NavSatFix::Shared
 
 void GpsIcpRelocalization::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
+  // Only keep the newest scan. Preprocessing every one costs several cores with a dense lidar, and
+  // tryRelocalize() is the only reader: it never runs without a prior map or once tracking.
+  std::lock_guard<std::mutex> lock(scan_lock_);
+  latest_msg_ = msg;
+}
+
+small_gicp::PointCloud::Ptr GpsIcpRelocalization::latestScan()
+{
+  sensor_msgs::msg::PointCloud2::SharedPtr msg;
+  {
+    std::lock_guard<std::mutex> lock(scan_lock_);
+    msg = latest_msg_;
+  }
+  if (!msg) return nullptr;
+
   // Resolve base_link ← lidar TF (once)
   if (!has_lidar_tf_) {
     try {
@@ -133,23 +148,20 @@ void GpsIcpRelocalization::lidarCallback(const sensor_msgs::msg::PointCloud2::Sh
       T_base_lidar_.linear() = Eigen::Quaterniond(r.w, r.x, r.y, r.z).toRotationMatrix();
       has_lidar_tf_ = true;
     } catch (const tf2::TransformException &) {
-      return;
+      return nullptr;
     }
   }
 
   // Convert to small_gicp and transform to body frame
   auto raw = fromRosMsg(*msg);
-  if (!raw || raw->empty()) return;
+  if (!raw || raw->empty()) return nullptr;
 
   for (size_t i = 0; i < raw->size(); i++) {
     Eigen::Vector4d & pt = raw->point(i);
     pt.head<3>() = T_base_lidar_ * pt.head<3>();
   }
 
-  auto [ds, tree] = small_gicp::preprocess_points(*raw, scan_ds_resolution_, num_neighbors_, num_threads_);
-
-  std::lock_guard<std::mutex> lock(scan_lock_);
-  latest_scan_ = ds;
+  return small_gicp::preprocess_points(*raw, scan_ds_resolution_, num_neighbors_, num_threads_).first;
 }
 
 void GpsIcpRelocalization::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
@@ -221,15 +233,10 @@ std::optional<RelocalizationResult> GpsIcpRelocalization::tryRelocalize(  // NOL
   }
 
   // 2. Get latest live LiDAR scan
-  small_gicp::PointCloud::Ptr live_scan;
-  {
-    std::lock_guard<std::mutex> lock(scan_lock_);
-    if (!latest_scan_ || latest_scan_->empty()) {
-      RCLCPP_INFO_THROTTLE(
-        node_->get_logger(), *node_->get_clock(), 5000, "[%s] waiting for LiDAR scan", name_.c_str());
-      return std::nullopt;
-    }
-    live_scan = latest_scan_;
+  const small_gicp::PointCloud::Ptr live_scan = latestScan();
+  if (!live_scan || live_scan->empty()) {
+    RCLCPP_INFO_THROTTLE(node_->get_logger(), *node_->get_clock(), 5000, "[%s] waiting for LiDAR scan", name_.c_str());
+    return std::nullopt;
   }
 
   // 3. Convert GPS to map frame using saved utm_to_map offset
