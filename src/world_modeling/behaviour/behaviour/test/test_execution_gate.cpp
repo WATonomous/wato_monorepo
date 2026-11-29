@@ -18,6 +18,7 @@
 #include <string>
 
 #include "behaviour_msgs/execution_gate.hpp"
+#include "behaviour_msgs/execution_intent.hpp"
 
 namespace
 {
@@ -41,22 +42,22 @@ TEST(ExecutionGate, RestartMustReconcileHoldBeforeAnActuatorAcceptsMotion)
 {
   Gate gate(true);
   EXPECT_FALSE(gate.update(authority(false), kNow));
-  EXPECT_FALSE(gate.permits("backend", 1, 2, 1, kNow, kNow));
+  EXPECT_FALSE(gate.permits("backend", 1, 2, 0, 1, kNow, kNow));
   EXPECT_TRUE(gate.update(authority(), kNow));
-  EXPECT_FALSE(gate.permits("backend", 1, 2, 1, kNow, kNow));
+  EXPECT_FALSE(gate.permits("backend", 1, 2, 0, 1, kNow, kNow));
   EXPECT_TRUE(gate.update(authority(false, 1, 2), kNow));
-  EXPECT_TRUE(gate.permits("backend", 1, 2, 2, kNow, kNow));
+  EXPECT_TRUE(gate.permits("backend", 1, 2, 0, 2, kNow, kNow));
 }
 
 TEST(ExecutionGate, StopEpochRejectsLateCommandsAndTrajectories)
 {
   Gate gate;
   gate.update(authority(false), kNow);
-  EXPECT_TRUE(gate.permits("backend", 1, 2, 1, kNow, kNow));
+  EXPECT_TRUE(gate.permits("backend", 1, 2, 0, 1, kNow, kNow));
   gate.update(authority(true, 2, 2), kNow);
-  EXPECT_FALSE(gate.permits("backend", 1, 2, 1, kNow, kNow));
+  EXPECT_FALSE(gate.permits("backend", 1, 2, 0, 1, kNow, kNow));
   EXPECT_FALSE(gate.update(authority(false, 1, 3), kNow));
-  EXPECT_FALSE(gate.permits("backend", 2, 2, 2, kNow, kNow));
+  EXPECT_FALSE(gate.permits("backend", 2, 2, 0, 2, kNow, kNow));
 }
 
 TEST(ExecutionGate, ReleaseRequiresNewPathEvenIfOldTrajectoryIsStillFresh)
@@ -65,13 +66,13 @@ TEST(ExecutionGate, ReleaseRequiresNewPathEvenIfOldTrajectoryIsStillFresh)
   gate.update(authority(false), kNow);
   gate.update(authority(true, 1, 2), kNow);
   gate.update(authority(false, 1, 3), kNow);
-  EXPECT_FALSE(gate.permits("backend", 1, 2, 1, kNow, kNow));
-  EXPECT_TRUE(gate.permits("backend", 1, 2, 3, kNow, kNow));
+  EXPECT_FALSE(gate.permits("backend", 1, 2, 0, 1, kNow, kNow));
+  EXPECT_TRUE(gate.permits("backend", 1, 2, 0, 3, kNow, kNow));
   auto revised = authority(false, 1, 4);
   revised.route_revision = 3;
   gate.update(revised, kNow);
-  EXPECT_FALSE(gate.permits("backend", 1, 2, 3, kNow, kNow));
-  EXPECT_FALSE(gate.permits("backend", 1, 3, 3, kNow, kNow));
+  EXPECT_FALSE(gate.permits("backend", 1, 2, 0, 3, kNow, kNow));
+  EXPECT_FALSE(gate.permits("backend", 1, 3, 0, 3, kNow, kNow));
 }
 
 TEST(ExecutionGate, ReplayedOldGreenAndReceiptWatchdogCannotRefreshAuthority)
@@ -82,7 +83,7 @@ TEST(ExecutionGate, ReplayedOldGreenAndReceiptWatchdogCannotRefreshAuthority)
   EXPECT_FALSE(gate.live(kNow + 600000000LL, received));
   EXPECT_FALSE(gate.live(kNow, received + std::chrono::seconds(1)));
   EXPECT_FALSE(gate.update(authority(false), kNow, received + std::chrono::seconds(1)));
-  EXPECT_FALSE(gate.permits("backend", 1, 2, 1, kNow - 2000000000LL, kNow, received));
+  EXPECT_FALSE(gate.permits("backend", 1, 2, 0, 1, kNow - 2000000000LL, kNow, received));
 }
 
 TEST(ExecutionGate, RestartRetiresPriorSessionAndRejectsUnownedOrFutureSequences)
@@ -96,9 +97,9 @@ TEST(ExecutionGate, RestartRetiresPriorSessionAndRejectsUnownedOrFutureSequences
   restarted.hold = false;
   ++restarted.sequence;
   gate.update(restarted, kNow);
-  EXPECT_FALSE(gate.permits("backend", 1, 2, 2, kNow, kNow));
-  EXPECT_FALSE(gate.permits("new-backend", 1, 2, 3, kNow, kNow));
-  EXPECT_TRUE(gate.permits("new-backend", 1, 2, 2, kNow, kNow));
+  EXPECT_FALSE(gate.permits("backend", 1, 2, 0, 2, kNow, kNow));
+  EXPECT_FALSE(gate.permits("new-backend", 1, 2, 0, 3, kNow, kNow));
+  EXPECT_TRUE(gate.permits("new-backend", 1, 2, 0, 2, kNow, kNow));
 }
 
 TEST(ExecutionGate, PausedSourceClockCannotBeRefreshedByNewReceiptOrSequence)
@@ -119,11 +120,82 @@ TEST(ExecutionGate, RestartAfterClockRewindCanReconcileFreshHold)
   restarted.session = "restarted-after-clock-reset";
   restarted.header.stamp.sec = 1;
   EXPECT_TRUE(gate.update(restarted, 1000000000LL));
-  EXPECT_FALSE(gate.permits(restarted.session, 1, 2, 1, 1000000000LL, 1000000000LL));
+  EXPECT_FALSE(gate.permits(restarted.session, 1, 2, 0, 1, 1000000000LL, 1000000000LL));
   restarted.hold = false;
   ++restarted.sequence;
   gate.update(restarted, 1000000000LL);
-  EXPECT_TRUE(gate.permits(restarted.session, 1, 2, 2, 1000000000LL, 1000000000LL));
+  EXPECT_TRUE(gate.permits(restarted.session, 1, 2, 0, 2, 1000000000LL, 1000000000LL));
   EXPECT_FALSE(gate.update(authority(false, 1, 3), 1000000000LL));
+}
+
+TEST(ExecutionGate, EveryConstraintChangeRequiresTheMatchingNewPathGeneration)
+{
+  Gate gate;
+  gate.update(authority(false), kNow);
+  EXPECT_TRUE(gate.permits("backend", 1, 2, 0, 1, kNow, kNow));
+  auto stop = authority(false, 1, 2);
+  stop.constraint_generation = 1;
+  stop.constraint.active = true;
+  EXPECT_TRUE(gate.update(stop, kNow));
+  EXPECT_FALSE(gate.permits("backend", 1, 2, 0, 2, kNow, kNow));
+  EXPECT_FALSE(gate.permits("backend", 1, 2, 1, 1, kNow, kNow));
+  EXPECT_TRUE(gate.permits("backend", 1, 2, 1, 2, kNow, kNow));
+  auto release = authority(false, 1, 3);
+  release.constraint_generation = 2;
+  EXPECT_TRUE(gate.update(release, kNow));
+  EXPECT_FALSE(gate.permits("backend", 1, 2, 1, 3, kNow, kNow));
+  EXPECT_TRUE(gate.permits("backend", 1, 2, 2, 3, kNow, kNow));
+  EXPECT_FALSE(gate.update(stop, kNow));
+  stop.sequence = 100;
+  EXPECT_FALSE(gate.update(stop, kNow));  // A new heartbeat cannot roll back a constraint generation.
+}
+
+TEST(ExecutionIntent, AssociationJitterCannotChooseAnUnrelatedMovement)
+{
+  auto value = authority(false);
+  value.route_lanelet_ids = {101, 102, 103};
+  behaviour_msgs::msg::ExecuteBehaviour command;
+  command.behaviour = "follow lane";
+  command.preferred_lanelet_ids = {201, 202};
+  behaviour_msgs::authorizeIntent(value, command);
+  EXPECT_EQ(command.behaviour, "follow route");
+  EXPECT_EQ(command.preferred_lanelet_ids, value.route_lanelet_ids);
+  EXPECT_FALSE(behaviour_msgs::pathMatchesIntent(value, command, {101, 201}));
+  EXPECT_TRUE(behaviour_msgs::pathMatchesIntent(value, command, {102, 103}));
+}
+
+TEST(ExecutionIntent, ExplicitSafeLaneChangeAndVerifiedDetourRemainAvailable)
+{
+  auto value = authority(false);
+  value.route_lanelet_ids = {101, 102, 103};
+  value.detour_lanelet_ids = {201, 202};
+  behaviour_msgs::msg::ExecuteBehaviour command;
+  command.behaviour = "lane change right";
+  command.preferred_lanelet_ids = {102, 103, 999};
+  behaviour_msgs::authorizeIntent(value, command);
+  EXPECT_EQ(command.behaviour, "lane change right");
+  EXPECT_EQ(command.preferred_lanelet_ids, (std::vector<int64_t>{102, 103}));
+  EXPECT_TRUE(behaviour_msgs::pathMatchesIntent(value, command, {102, 103}));
+  command.behaviour = "overtake: follow lane";
+  command.preferred_lanelet_ids = {201, 202};
+  behaviour_msgs::authorizeIntent(value, command);
+  EXPECT_TRUE(behaviour_msgs::pathMatchesIntent(value, command, {201, 202}));
+  value.detour_lanelet_ids.clear();
+  EXPECT_FALSE(behaviour_msgs::pathMatchesIntent(value, command, {201, 202}));
+  behaviour_msgs::authorizeIntent(value, command);
+  EXPECT_EQ(command.behaviour, "follow route");
+}
+
+TEST(ExecutionIntent, OldGraphCannotUseRouteIdsInTheWrongTraversalOrder)
+{
+  auto value = authority(false);
+  value.route_lanelet_ids = {101, 102, 103, 201};
+  behaviour_msgs::msg::ExecuteBehaviour command;
+  command.behaviour = "follow route";
+  EXPECT_FALSE(behaviour_msgs::pathMatchesIntent(value, command, {101, 201}));
+  value.hold = true;
+  command.preferred_lanelet_ids = {101};
+  behaviour_msgs::authorizeIntent(value, command);
+  EXPECT_EQ(command.behaviour, "standby");
 }
 }  // namespace

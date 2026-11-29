@@ -252,6 +252,7 @@ void PurePursuitNode::trajectoryCallback(const wato_trajectory_msgs::msg::Trajec
         msg->session,
         msg->epoch,
         msg->route_revision,
+        msg->constraint_generation,
         msg->sequence,
         behaviour_msgs::ExecutionGate::stamp(msg->header.stamp),
         now().nanoseconds()))
@@ -298,6 +299,7 @@ void PurePursuitNode::bt_callback(const behaviour_msgs::msg::ExecuteBehaviour::C
         msg->session,
         msg->epoch,
         msg->route_revision,
+        msg->constraint_generation,
         msg->sequence,
         behaviour_msgs::ExecutionGate::stamp(msg->header.stamp),
         now().nanoseconds()))
@@ -316,6 +318,8 @@ bool PurePursuitNode::buildPathInReferenceFrame(
   geometry_msgs::msg::TransformStamped tf;
   try {
     tf = tf_buffer_->lookupTransform(rear_axle_frame_, traj.header.frame_id, tf2::TimePointZero);
+    const auto source = behaviour_msgs::ExecutionGate::stamp(tf.header.stamp);
+    if (source != 0 && !behaviour_msgs::ExecutionGate::fresh(source, now().nanoseconds())) return false;
   } catch (const tf2::TransformException & ex) {
     RCLCPP_WARN_THROTTLE(
       get_logger(), *get_clock(), 2000, "Cannot transform trajectory to %s: %s", rear_axle_frame_.c_str(), ex.what());
@@ -374,14 +378,14 @@ void PurePursuitNode::publishStandby()
   wato_trajectory_msgs::msg::ControllerStatus status;
   status.header.stamp = now();
   status.header.frame_id = rear_axle_frame_;
-  status.commanded_speed = standby_speed_;
+  status.commanded_speed = 0;
   status.commanded_steering = invert_steering_ ? -standby_steering_ : standby_steering_;
   status.disengaged = false;
-  status.reason = "idle";
+  status.reason = execution_reason_;
   status_pub_->publish(status);
 
   // Reset command-shaping state so re-engagement starts smoothly from standby.
-  prev_speed_cmd_ = standby_speed_;
+  prev_speed_cmd_ = 0;
   prev_steering_cmd_ = standby_steering_;
   last_control_time_ = status.header.stamp;
   have_last_control_ = true;
@@ -389,15 +393,27 @@ void PurePursuitNode::publishStandby()
 
 void PurePursuitNode::controlCallback()
 {
+  execution_valid_ = false;
+  execution_reason_ = "WAITING_FOR_VALID_TRAJECTORY";
   if (
     !latest_trajectory_ || !execution_gate_.permits(
                              latest_trajectory_->session,
                              latest_trajectory_->epoch,
                              latest_trajectory_->route_revision,
+                             latest_trajectory_->constraint_generation,
                              latest_trajectory_->sequence,
                              behaviour_msgs::ExecutionGate::stamp(latest_trajectory_->header.stamp),
                              now().nanoseconds()))
   {
+    publishStandby();
+    return;
+  }
+  if (
+    !latest_trajectory_->valid ||
+    (execution_gate_.authority()->constraint.active && !latest_trajectory_->constraint_applied))
+  {
+    execution_reason_ =
+      latest_trajectory_->planning_reason.empty() ? "INVALID_PLANNED_TRAJECTORY" : latest_trajectory_->planning_reason;
     publishStandby();
     return;
   }
@@ -417,6 +433,7 @@ void PurePursuitNode::controlCallback()
   std::vector<math::Vec2> path;
   std::vector<double> speeds;
   if (!buildPathInReferenceFrame(traj, path, speeds) || path.size() < 2) {
+    execution_reason_ = "TRAJECTORY_TF_UNAVAILABLE";
     publishStandby();  // cannot evaluate this cycle: hold safe
     return;
   }
@@ -527,6 +544,9 @@ void PurePursuitNode::controlCallback()
   idle_msg.data = false;
   idle_pub_->publish(idle_msg);
 
+  execution_valid_ = look.found;
+  execution_reason_ = look.found ? "TRACKING_VALID_TRAJECTORY" : "NO_LOOKAHEAD_POINT";
+  if (!execution_valid_) speed = 0;
   publishAckermannMsg(base_frame_, speed, steering, invert_steering_);
 
   wato_trajectory_msgs::msg::ControllerStatus status;
@@ -552,8 +572,14 @@ void PurePursuitNode::controlCallback()
 void PurePursuitNode::publishAckermannMsg(
   std::string frame_id, double speed, double steering_angle, bool invert_steering)
 {
-  if (!execution_gate_.live(now().nanoseconds()) || execution_gate_.authority()->hold) {
+  if (!execution_valid_ || !execution_gate_.live(now().nanoseconds()) || execution_gate_.authority()->hold) {
     speed = 0.0;
+  }
+  if (!std::isfinite(speed) || !std::isfinite(steering_angle)) {
+    speed = 0;
+    steering_angle = 0;
+    execution_valid_ = false;
+    execution_reason_ = "INVALID_CONTROL_OUTPUT";
   }
   ackermann_msgs::msg::AckermannDriveStamped cmd;
   cmd.header.stamp = now();
@@ -577,6 +603,17 @@ void PurePursuitNode::publishAckermannMsg(
   feedback.ready = execution_gate_.live(now().nanoseconds());
   feedback.held = std::isfinite(speed) && std::abs(speed) < 1e-6;
   feedback.commanded_speed = speed;
+  feedback.reason = execution_reason_;
+  if (accepted) {
+    feedback.constraint_generation = accepted->constraint_generation;
+    feedback.constraint_applied =
+      feedback.ready &&
+      (accepted->hold ||
+       (execution_valid_ && latest_trajectory_ && latest_trajectory_->valid && latest_trajectory_->constraint_applied &&
+        latest_trajectory_->constraint_generation == accepted->constraint_generation));
+    if (accepted->hold) feedback.reason = "AUTHORITY_HOLD";
+  }
+  if (latest_trajectory_) feedback.trajectory_sequence = latest_trajectory_->sequence;
   feedback_pub_->publish(feedback);
 }
 

@@ -18,9 +18,11 @@ from carla_common.transforms import (
     quaternion_to_euler,
     carla_to_ros_position,
     carla_to_ros_rotation,
+    carla_velocity_to_ros_body,
 )
 from carla_common.carla_utils import (
     connect_carla,
+    ros_to_carla_steering,
     find_ego_vehicle,
 )
 
@@ -29,6 +31,8 @@ __all__ = [
     "quaternion_to_euler",
     "carla_to_ros_position",
     "carla_to_ros_rotation",
+    "carla_velocity_to_ros_body",
     "connect_carla",
+    "ros_to_carla_steering",
     "find_ego_vehicle",
 ]

@@ -118,7 +118,8 @@ private:
       // Populate lanelet_ahead from entity's cached lanelet_id
       if (entity.lanelet_id.has_value()) {
         double heading = extractYaw(entity.pose().orientation);
-        obj.lanelet_ahead = lanelet_->getLaneletAhead(entity.pose().position, heading, radius_m_, entity.lanelet_id);
+        obj.lanelet_ahead =
+          lanelet_->getLaneletAhead(entity.pose().position, heading, radius_m_, entity.lanelet_id, 0.1, 15.0, false);
       }
 
       // Populate historical path from detection history

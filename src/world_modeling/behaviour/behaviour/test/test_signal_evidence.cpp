@@ -145,5 +145,26 @@ TEST(SignalEvidence, OldSiblingHeadAndContradictoryDetectionsRemainBlockers)
   cross.regulatory_element.id = cross.signal_association.regulatory_id = 999;
   EXPECT_EQ(evaluate({cross}).reason, Decision::SIGNAL_MISSING);
 }
+
+TEST(SignalEvidence, AmbiguousGoverningCandidateCannotBeMaskedByAnotherGreen)
+{
+  auto uncertain = signal(402, "red");
+  uncertain.signal_association.status = uncertain.signal_association.AMBIGUOUS;
+  uncertain.signal_association.way_id = uncertain.matched_way_id = 0;
+  uncertain.signal_association.regulatory_id = uncertain.regulatory_element.id = 0;
+  uncertain.signal_association.candidate_way_id = 402;
+  uncertain.signal_association.candidate_regulatory_id = 214;
+  uncertain.signal_association.competing_way_id = 999;
+  uncertain.signal_association.competing_regulatory_id = 215;
+  const auto result = evaluate({signal(401, "green"), uncertain});
+  EXPECT_EQ(result.reason, Decision::SIGNAL_ASSOCIATION_INVALID);
+  ASSERT_EQ(result.signal_observations.size(), 2u);
+  EXPECT_TRUE(result.signal_observations[1].governing);
+  EXPECT_EQ(result.signal_observations[1].source_header, uncertain.detection.header);
+  EXPECT_EQ(result.signal_observations[1].source_to_map, uncertain.signal_association.source_to_map);
+  EXPECT_EQ(result.signal_observations[1].candidate_way_id, 402);
+  EXPECT_TRUE(result.hold);
+}
+
 }  // namespace
 }  // namespace behaviour::intersection

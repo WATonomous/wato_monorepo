@@ -47,7 +47,8 @@ void appendWorldObjects(
       if (entity.lanelet_id) {
         const auto & q = entity.map_pose->pose.orientation;
         const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
-        object.lanelet_ahead = map.getLaneletAhead(entity.map_pose->pose.position, yaw, radius_m, entity.lanelet_id);
+        object.lanelet_ahead =
+          map.getLaneletAhead(entity.map_pose->pose.position, yaw, radius_m, entity.lanelet_id, 0.1, 15.0, false);
         object.lanelet_ahead.header = entity.map_pose->header;
       }
     }

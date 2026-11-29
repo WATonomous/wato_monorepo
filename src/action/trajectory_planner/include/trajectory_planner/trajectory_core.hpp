@@ -26,16 +26,16 @@ namespace trajectory_planner
 
 struct TrajectoryConfig
 {
-  double stop_distance;
-  double max_speed;
-  double max_tangential_accel;
-  double max_emergency_accel;
-  double max_lateral_accel;
-  double interpolation_resolution;
-  double footprint_x_min;  // rear extent (m)
-  double footprint_y_min;  // right extent (m)
-  double footprint_x_max;  // front extent (m)
-  double footprint_y_max;  // left extent (m)
+  double stop_distance{2.0};
+  double max_speed{20.0};
+  double max_tangential_accel{2.0};
+  double max_emergency_accel{5.0};
+  double max_lateral_accel{2.0};
+  double interpolation_resolution{0.1};
+  double footprint_x_min{-0.5};  // rear extent (m)
+  double footprint_y_min{-1.2};  // right extent (m)
+  double footprint_x_max{3.5};  // front extent (m)
+  double footprint_y_max{1.2};  // left extent (m)
 };
 
 class TrajectoryCore
@@ -56,7 +56,8 @@ public:
     const nav_msgs::msg::Path & path,
     const nav_msgs::msg::OccupancyGrid & costmap,
     double limit_speed,
-    double current_speed = 0.0);
+    double current_speed = 0.0,
+    std::optional<double> mapped_stop_arc = std::nullopt);
 
   /**
    * @brief Finds the distance to the first lethal obstacle along the path.

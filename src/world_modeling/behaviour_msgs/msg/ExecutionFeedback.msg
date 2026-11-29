@@ -6,3 +6,7 @@ uint64 route_revision
 bool held
 float64 commanded_speed
 bool ready
+uint64 constraint_generation
+uint64 trajectory_sequence
+bool constraint_applied
+string reason

@@ -22,6 +22,7 @@
 #include <behaviortree_ros2/bt_topic_pub_node.hpp>
 
 #include "behaviour/utils/ports.hpp"
+#include "behaviour_msgs/execution_intent.hpp"
 #include "behaviour_msgs/msg/execute_behaviour.hpp"
 #include "behaviour_msgs/msg/execution_authority.hpp"
 
@@ -73,9 +74,12 @@ public:
     msg.epoch = authority->epoch;
     msg.route_revision = authority->route_revision;
     msg.sequence = authority->sequence;
+    msg.constraint_generation = authority->constraint_generation;
     msg.behaviour = authority->hold ? "standby" : behaviour.value();
     msg.preferred_lanelet_ids =
       preferred_lanelet_ids.has_value() ? preferred_lanelet_ids.value() : std::vector<int64_t>{};
+
+    behaviour_msgs::authorizeIntent(*authority, msg);
 
     RCLCPP_DEBUG(node_->get_logger(), "[%s] Publishing behaviour: %s", name().c_str(), msg.behaviour.c_str());
     RCLCPP_DEBUG(

@@ -29,11 +29,14 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/ExecuteBehaviour.msg"
   "msg/SpeedBehaviour.msg"
   "msg/IntersectionDecision.msg"
+  "msg/SignalObservation.msg"
   "msg/MissionState.msg"
   "msg/MissionEvent.msg"
   "msg/ExecutionAuthority.msg"
   "msg/ExecutionFeedback.msg"
   "msg/AuthorizedPath.msg"
+  "msg/MotionConstraint.msg"
+  "msg/PlanningFeedback.msg"
   "srv/MissionCommand.srv"
   DEPENDENCIES std_msgs geometry_msgs builtin_interfaces nav_msgs
 )

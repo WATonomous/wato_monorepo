@@ -67,13 +67,16 @@ public:
         reset = true;
       } else if (
         incoming.epoch < authority_->epoch ||
-        (incoming.epoch == authority_->epoch &&
-         (incoming.sequence <= authority_->sequence || stamp(incoming.header.stamp) < stamp(authority_->header.stamp))))
+        (incoming.epoch == authority_->epoch && (incoming.sequence <= authority_->sequence ||
+                                                 incoming.constraint_generation < authority_->constraint_generation ||
+                                                 incoming.route_revision < authority_->route_revision ||
+                                                 stamp(incoming.header.stamp) < stamp(authority_->header.stamp))))
       {
         return false;
       }
       reset = reset || incoming.epoch != authority_->epoch || incoming.route_revision != authority_->route_revision ||
-              (authority_->hold && !incoming.hold);
+              (authority_->hold && !incoming.hold) ||
+              incoming.constraint_generation != authority_->constraint_generation;
     }
     if (!authority_ && require_initial_hold_ && !incoming.hold) {
       return false;  // Restart must first reconcile hold, even if a moving heartbeat is latched.
@@ -103,14 +106,15 @@ public:
     const std::string & session,
     uint64_t epoch,
     uint64_t revision,
+    uint64_t constraint_generation,
     uint64_t sequence,
     int64_t source,
     int64_t now,
     Steady::time_point received = Steady::now()) const
   {
     return live(now, received) && !authority_->hold && session == authority_->session && epoch == authority_->epoch &&
-           revision == authority_->route_revision && sequence >= minimum_sequence_ &&
-           sequence <= authority_->sequence && fresh(source, now, 1000000000LL);
+           revision == authority_->route_revision && constraint_generation == authority_->constraint_generation &&
+           sequence >= minimum_sequence_ && sequence <= authority_->sequence && fresh(source, now, 1000000000LL);
   }
 
   const std::optional<msg::ExecutionAuthority> & authority() const

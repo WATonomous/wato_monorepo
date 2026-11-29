@@ -17,11 +17,13 @@
 
 #include <behaviortree_cpp/condition_node.h>
 
-#include <chrono>
 #include <cmath>
-#include <optional>
+#include <cstdint>
+#include <memory>
 #include <string>
+#include <utility>
 
+#include "behaviour/mission/behaviour_core.hpp"
 #include "behaviour/nodes/bt_logger_base.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 
@@ -34,9 +36,14 @@ namespace behaviour
 class EgoStoppedForDurationCondition : public BT::ConditionNode, protected BTLoggerBase
 {
 public:
-  EgoStoppedForDurationCondition(const std::string & name, const BT::NodeConfig & config, const rclcpp::Logger & logger)
+  EgoStoppedForDurationCondition(
+    const std::string & name,
+    const BT::NodeConfig & config,
+    const rclcpp::Logger & logger,
+    rclcpp::Clock::SharedPtr clock)
   : BT::ConditionNode(name, config)
   , BTLoggerBase(logger)
+  , clock_(std::move(clock))
   {}
 
   static BT::PortsList providedPorts()
@@ -72,33 +79,35 @@ public:
       return BT::NodeStatus::FAILURE;
     }
 
-    const double speed = std::hypot(ego_odom->twist.twist.linear.x, ego_odom->twist.twist.linear.y);
-    if (speed > *threshold_velocity) {
+    if (*duration_msec < 0 || !std::isfinite(*threshold_velocity) || *threshold_velocity < 0) {
       resetStopTimer();
       return BT::NodeStatus::FAILURE;
     }
-
-    const auto now = std::chrono::steady_clock::now();
-    if (!stop_start_time_) {
-      stop_start_time_ = now;
-      return BT::NodeStatus::FAILURE;
+    if (!tracker_ || duration_ != *duration_msec || threshold_ != *threshold_velocity) {
+      duration_ = *duration_msec;
+      threshold_ = *threshold_velocity;
+      tracker_ =
+        std::make_unique<mission::StandstillTracker>(static_cast<int64_t>(duration_) * 1000000, 500000000, threshold_);
     }
-
-    const auto stopped_for = std::chrono::duration_cast<std::chrono::milliseconds>(now - *stop_start_time_);
-    if (stopped_for.count() < *duration_msec) {
-      return BT::NodeStatus::FAILURE;
-    }
-
-    return BT::NodeStatus::SUCCESS;
+    const auto & source = ego_odom->header.stamp;
+    const int64_t stamp = source.sec >= 0 && source.nanosec < 1000000000
+                            ? static_cast<int64_t>(source.sec) * 1000000000 + source.nanosec
+                            : 0;
+    const double speed = std::hypot(ego_odom->twist.twist.linear.x, ego_odom->twist.twist.linear.y);
+    return tracker_->observe(stamp, clock_->now().nanoseconds(), speed, true) ? BT::NodeStatus::SUCCESS
+                                                                              : BT::NodeStatus::FAILURE;
   }
 
 private:
   void resetStopTimer()
   {
-    stop_start_time_.reset();
+    if (tracker_) tracker_->reset();
   }
 
-  std::optional<std::chrono::steady_clock::time_point> stop_start_time_;
+  rclcpp::Clock::SharedPtr clock_;
+  std::unique_ptr<mission::StandstillTracker> tracker_;
+  int duration_{0};
+  double threshold_{0};
 };
 }  // namespace behaviour
 

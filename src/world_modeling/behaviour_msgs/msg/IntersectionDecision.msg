@@ -22,6 +22,17 @@ uint16 ENTERED=20
 uint16 PASSED=21
 uint16 YIELD=22
 uint16 SIGNAL_YELLOW=23
+uint16 MISSION_HOLD=24
+uint16 CONTROL_AMBIGUOUS=25
+uint16 PROJECTION_INVALID=26
+uint16 CONTROL_OVERRUN=27
+uint16 RIGHT_OF_WAY_MISSING=28
+uint16 STOP_COMPLETE=29
+
+uint8 CONTROL_NONE=0
+uint8 CONTROL_SIGNAL=1
+uint8 CONTROL_STOP=2
+uint8 CONTROL_YIELD=3
 
 std_msgs/Header header
 uint16 reason
@@ -43,3 +54,11 @@ string[] detection_ids
 builtin_interfaces/Time[] observation_stamps
 string[] observation_frames
 string[] observed_colours
+bool entered
+float64 stop_dwell_s
+builtin_interfaces/Time occupancy_stamp
+string[] blocker_ids
+uint64 constraint_generation
+string planning_reason
+string execution_reason
+SignalObservation[] signal_observations

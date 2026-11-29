@@ -44,6 +44,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=2000)
+    parser.add_argument("--ready-timeout", type=float, default=240.0)
     parser.add_argument("--output", default="/tmp/eve-carla-probe.json")
     parser.add_argument(
         "--bbox-module",
@@ -52,7 +53,7 @@ def main():
     args = parser.parse_args()
     client = carla.Client(args.host, args.port)
     client.set_timeout(2)
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + args.ready_timeout
     while True:
         try:
             server_version = client.get_server_version()
@@ -60,7 +61,7 @@ def main():
         except RuntimeError:
             if time.monotonic() >= deadline:
                 raise RuntimeError(
-                    f"CARLA at {args.host}:{args.port} did not become ready within 60 s"
+                    f"CARLA at {args.host}:{args.port} did not become ready within {args.ready_timeout:g} s"
                 )
             time.sleep(0.2)
     client.set_timeout(15)

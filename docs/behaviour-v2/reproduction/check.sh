@@ -16,6 +16,7 @@
 set -eo pipefail
 source /opt/ros/jazzy/setup.bash
 cd /ws
+export CMAKE_BUILD_PARALLEL_LEVEL=2
 
 colcon build --base-paths \
   /repo/src/world_modeling/lanelet_msgs \
@@ -26,7 +27,7 @@ colcon build --base-paths \
   /repo/src/action/lattice_planning_msgs \
   /repo/src/action/osqp_eigen_vendor \
   /repo/src/world_modeling/behaviour/behaviortree_ros2_vendor \
-  --cmake-args -DBUILD_TESTING=OFF
+  --parallel-workers 2 --cmake-args -DBUILD_TESTING=OFF
 source /ws/install/setup.bash
 
 colcon build --base-paths \
@@ -41,8 +42,10 @@ colcon build --base-paths \
   /repo/src/action/ackermann_pure_pursuit \
   /repo/src/action/mpc_controller \
   /repo/src/simulation/carla_ros_bridge/carla_common \
+  /repo/src/simulation/carla_ros_bridge/carla_localization \
+  /repo/src/simulation/carla_ros_bridge/carla_control \
   /repo/src/simulation/carla_ros_bridge/carla_perception \
-  --cmake-args -DBUILD_TESTING=ON
+  --parallel-workers 2 --cmake-args -DBUILD_TESTING=ON
 source /ws/install/setup.bash
 colcon test --base-paths \
   /repo/src/world_modeling/world_model \
@@ -53,12 +56,23 @@ colcon test --base-paths \
   --event-handlers console_direct+ --return-code-on-test-failure
 colcon test-result --verbose
 ROS_DOMAIN_ID=149 python3 -m pytest -q -o cache_dir=/tmp/eve-perception-pytest \
-  /repo/src/simulation/carla_ros_bridge/carla_perception/tests
+  /repo/src/simulation/carla_ros_bridge/carla_perception/tests \
+  /repo/src/simulation/carla_ros_bridge/carla_common/tests \
+  /repo/src/simulation/carla_ros_bridge/carla_control/tests
 
 ROS_DOMAIN_ID=146 QT_QPA_PLATFORM=offscreen python3 /repo/docs/behaviour-v2/reproduction/operator_demo.py \
   --check-delayed-cleanup
 ROS_DOMAIN_ID=146 QT_QPA_PLATFORM=offscreen python3 /repo/docs/behaviour-v2/reproduction/operator_demo.py \
   --controller mpc --output /tmp/eve-operator-demo-mpc
+
+for controller in pure_pursuit mpc; do
+  ROS_DOMAIN_ID=148 QT_QPA_PLATFORM=offscreen python3 /repo/docs/behaviour-v2/reproduction/intersection_demo.py \
+    --controller "$controller" --output "/tmp/eve-intersection-$controller-signal"
+  ROS_DOMAIN_ID=148 QT_QPA_PLATFORM=offscreen python3 /repo/docs/behaviour-v2/reproduction/intersection_demo.py \
+    --controller "$controller" --stop-sign --output "/tmp/eve-intersection-$controller-stop"
+  ROS_DOMAIN_ID=148 QT_QPA_PLATFORM=offscreen python3 /repo/docs/behaviour-v2/reproduction/intersection_demo.py \
+    --controller "$controller" --yield-sign --output "/tmp/eve-intersection-$controller-yield"
+done
 
 # Compile the diagnosis fixture against the original production headers, even
 # after the implementation removes or changes those interfaces.

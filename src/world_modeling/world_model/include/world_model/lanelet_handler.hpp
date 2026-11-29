@@ -123,12 +123,14 @@ public:
    * @param previous_lanelet_id Optional hint: last known lanelet for BFS neighbor search
    * @return Lanelet ID if found
    */
+  // Disable ego route preference when associating other traffic participants.
   std::optional<int64_t> findCurrentLaneletId(
     const geometry_msgs::msg::Point & point,
     double heading_rad,
     double route_priority_threshold_m = 0.1,
     double heading_search_radius_m = 15.0,
-    std::optional<int64_t> previous_lanelet_id = std::nullopt) const;
+    std::optional<int64_t> previous_lanelet_id = std::nullopt,
+    bool use_ego_route = true) const;
 
   /**
    * @brief Retrieve a lanelet by its unique ID.
@@ -252,7 +254,8 @@ public:
     double radius_m,
     std::optional<int64_t> previous_lanelet_id = std::nullopt,
     double route_priority_threshold_m = 10.0,
-    double heading_search_radius_m = 15.0) const;
+    double heading_search_radius_m = 15.0,
+    bool use_ego_route = true) const;
 
   /// Result of matching a point to a traffic light map element.
   struct TrafficLightMatch

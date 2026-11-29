@@ -115,3 +115,18 @@ def carla_to_ros_rotation(
         -math.radians(pitch_deg),
         -math.radians(yaw_deg),
     )
+
+
+def carla_velocity_to_ros_body(velocity, forward, right, up):
+    """Express CARLA world velocity in the ROS vehicle child frame.
+
+    Each argument is an xyz tuple; the three basis vectors come from the ego
+    transform. Odometry.twist is in child_frame_id, unlike its map-frame pose.
+    """
+
+    def dot(a, b):
+        return sum(x * y for x, y in zip(a, b))
+
+    return carla_to_ros_position(
+        dot(velocity, forward), dot(velocity, right), dot(velocity, up)
+    )

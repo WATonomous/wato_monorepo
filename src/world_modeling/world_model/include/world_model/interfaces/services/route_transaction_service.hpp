@@ -20,6 +20,7 @@
 #include <cmath>
 #include <memory>
 #include <optional>
+#include <string>
 
 #include "behaviour_msgs/msg/execution_feedback.hpp"
 #include "lanelet_msgs/srv/commit_route.hpp"
@@ -47,14 +48,19 @@ public:
       [this](
         const lanelet_msgs::srv::PrepareRoute::Request::SharedPtr request,
         lanelet_msgs::srv::PrepareRoute::Response::SharedPtr response) {
-        const auto start = currentLanelet();
+        std::string pose_reason;
+        const auto start = currentLanelet(&pose_reason);
+        if (!start) {
+          response->reason = pose_reason;
+          return;
+        }
         const auto goal = handler_->findNearestLanelet(request->goal);
         if (
-          !start || !goal || !std::isfinite(request->goal.x) || !std::isfinite(request->goal.y) ||
+          !goal || !std::isfinite(request->goal.x) || !std::isfinite(request->goal.y) ||
           !std::isfinite(request->goal.z) ||
           lanelet::geometry::distance2d(*goal, lanelet::BasicPoint2d(request->goal.x, request->goal.y)) > 5.0)
         {
-          response->reason = "pose_or_goal_invalid";
+          response->reason = "goal_invalid_or_off_map";
           return;
         }
         *response = handler_->prepareRoute(*request, *start, goal->id());
@@ -98,10 +104,11 @@ private:
     return source.nanoseconds() > 0 && age.nanoseconds() >= 0 && age.seconds() <= 0.5;
   }
 
-  std::optional<int64_t> currentLanelet() const
+  std::optional<int64_t> currentLanelet(std::string * reason = nullptr) const
   {
     const auto pose = ego_.getEgoPose();
     if (!pose || !fresh(pose->header.stamp)) {
+      if (reason) *reason = !pose ? "ego_pose_unavailable" : "ego_pose_stale_or_future";
       return std::nullopt;
     }
     const auto & q = pose->pose.orientation;
@@ -113,6 +120,7 @@ private:
       std::abs(norm_sq - 1.0) > 0.01 || !nearest ||
       lanelet::geometry::distance2d(*nearest, lanelet::BasicPoint2d(p.x, p.y)) > 5.0)
     {
+      if (reason) *reason = "ego_pose_invalid_or_off_map";
       return std::nullopt;
     }
     const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));

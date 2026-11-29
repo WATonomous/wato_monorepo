@@ -250,7 +250,7 @@
 
     # Solver
     dt_min: 0.5               # [0.1 - 2.0] seconds — maximum dt per step when speed is near zero. Prevents division-by-zero in dt calculation.
-    max_solver_iterations: 200 # [50 - 500] — OSQP iteration cap. Raise if solver returns OSQP_MAX_ITER_REACHED.
+    max_solver_iterations: 1000 # [50 - 2000] — OSQP iteration cap. Raise if solver returns OSQP_MAX_ITER_REACHED.
     solver_eps_abs: 0.001     # [1e-4 - 1e-2] — absolute convergence tolerance. Lower = more precise, slower.
     solver_eps_rel: 0.001     # [1e-4 - 1e-2] — relative convergence tolerance.
     warm_start: true          # reuse previous solution as initial guess — always keep true.

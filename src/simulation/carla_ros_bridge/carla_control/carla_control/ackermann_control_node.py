@@ -20,7 +20,7 @@ from rclpy.time import Time
 from rcl_interfaces.msg import ParameterDescriptor
 from ackermann_msgs.msg import AckermannDriveStamped
 
-from carla_common import connect_carla, find_ego_vehicle
+from carla_common import connect_carla, find_ego_vehicle, ros_to_carla_steering
 
 import carla
 
@@ -140,11 +140,7 @@ class AckermannControlNode(LifecycleNode):
         # Stop vehicle
         if self.ego_vehicle:
             try:
-                control = carla.VehicleControl()
-                control.throttle = 0.0
-                control.brake = 1.0
-                control.steer = 0.0
-                self.ego_vehicle.apply_control(control)
+                self._apply_stop_control()
             except Exception as e:
                 self.get_logger().error(f"Failed to stop vehicle: {e}")
 
@@ -194,10 +190,16 @@ class AckermannControlNode(LifecycleNode):
 
         try:
             cmd = self.last_command
+            # A zero-speed hold must apply the existing brake path immediately.
+            # CARLA's speed PID can otherwise coast (and even keep throttle on)
+            # while settling to zero, despite the consumer reporting held.
+            if abs(cmd.speed) < 1e-6:
+                self._apply_stop_control()
+                return
 
-            # Use CARLA's Ackermann control - direct mapping
+            # Convert the ROS lateral axis to CARLA's vehicle convention.
             ackermann = carla.VehicleAckermannControl()
-            ackermann.steer = cmd.steering_angle
+            ackermann.steer = ros_to_carla_steering(cmd.steering_angle)
             ackermann.steer_speed = cmd.steering_angle_velocity
             ackermann.speed = cmd.speed
             ackermann.acceleration = cmd.acceleration
@@ -215,7 +217,14 @@ class AckermannControlNode(LifecycleNode):
             control.throttle = 0.0
             control.brake = 1.0
             control.steer = 0.0
-            self.ego_vehicle.apply_control(control)
+            # The client's sticky direct-control cache is separate from its
+            # Ackermann state. Repeating the initial brake can skip its RPC
+            # after driving. A batch command always reaches the server.
+            responses = self.carla_client.apply_batch_sync(
+                [carla.command.ApplyVehicleControl(self.ego_vehicle.id, control)]
+            )
+            if responses and responses[0].error:
+                raise RuntimeError(responses[0].error)
         except Exception as e:
             self.get_logger().error(f"Error applying stop control: {e}")
 

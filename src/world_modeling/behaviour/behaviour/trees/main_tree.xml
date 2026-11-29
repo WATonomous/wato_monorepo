@@ -1,19 +1,15 @@
 <root BTCPP_format="4" main_tree_to_execute="MainTree">
-  <include path="subtrees/intersection/root.xml" />
   <include path="subtrees/lane_navigation/root.xml" />
   <BehaviorTree ID="MainTree">
     <ReactiveSequence name="Mission dispatch">
       <MissionWork />
-      <ParallelAll max_failures="-1">
-        <ReactiveFallback name="Mission branch">
-          <ReactiveSequence name="Navigate authorized mission">
-            <MissionNavigable />
-            <SubTree ID="LaneNavigationSubTree" _autoremap="true" />
-          </ReactiveSequence>
-          <ExecuteBehaviour behaviour="standby" authority="{@execution_authority}" topic_name="execute_behaviour" />
-        </ReactiveFallback>
-        <SubTree ID="IntersectionSubTree" />
-      </ParallelAll>
+      <ReactiveFallback name="Mission branch">
+        <ReactiveSequence name="Navigate authorized mission">
+          <MissionNavigable />
+          <SubTree ID="LaneNavigationSubTree" _autoremap="true" />
+        </ReactiveSequence>
+        <ExecuteBehaviour behaviour="standby" authority="{@execution_authority}" topic_name="execute_behaviour" />
+      </ReactiveFallback>
     </ReactiveSequence>
   </BehaviorTree>
 </root>

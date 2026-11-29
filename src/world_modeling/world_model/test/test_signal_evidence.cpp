@@ -358,3 +358,71 @@ TEST_CASE("Shared stop relations serialize only geometrically relevant lanelet a
     CHECK(target.line->id == (approach == 102 ? 602 : 601));
   }
 }
+
+TEST_CASE("World actors do not inherit the ego committed-route lane preference", "[actor_route_bias]")
+{
+  world_model::LaneletHandler map;
+  world_model::MapConfig config;
+  config.origin_lat = 45.5017;
+  config.origin_lon = -73.5673;
+  config.origin_alt = 298.0;
+  REQUIRE(map.loadMap(WORLD_MODEL_STOP_OSM, config));
+  REQUIRE(map.setActiveRoute(101, 102));
+  const auto ego = map.toLaneletMsg(*map.getLaneletById(102));
+  const auto other = map.toLaneletMsg(*map.getLaneletById(202));
+  auto midpoint = [](const auto & lane) {
+    auto point = lane.centerline.front();
+    point.x = (point.x + lane.centerline.back().x) / 2;
+    point.y = (point.y + lane.centerline.back().y) / 2;
+    return point;
+  };
+  const auto on_ego = midpoint(ego);
+  auto on_other = midpoint(other);
+  const double dx = on_ego.x - on_other.x, dy = on_ego.y - on_other.y, size = std::hypot(dx, dy);
+  on_other.x += 1.4 * dx / size;
+  on_other.y += 1.4 * dy / size;
+  world_model_msgs::msg::WorldObject object;
+  object.detection.id = "other-approach-car";
+  object.detection.header.frame_id = "map";
+  object.detection.header.stamp.sec = 10;
+  object.detection.bbox.center.position = on_other;
+  const double yaw = std::atan2(
+    other.centerline.back().y - other.centerline.front().y, other.centerline.back().x - other.centerline.front().x);
+  object.detection.bbox.center.orientation.z = std::sin(yaw / 2);
+  object.detection.bbox.center.orientation.w = std::cos(yaw / 2);
+  auto clock = std::make_shared<rclcpp::Clock>(RCL_ROS_TIME);
+  tf2_ros::Buffer transforms(clock);
+  world_model::LaneletEnricher enricher(&map, &transforms, "map");
+  world_model::EntityPopulator populator;
+  std::unordered_map<std::string, world_model::Car> cars;
+  const std::vector<const world_model_msgs::msg::WorldObject *> input{&object};
+  populator.populate(cars, input, object.detection.header);
+  enricher.enrich(cars, enricher.prepare(input, object.detection.header));
+  REQUIRE(cars.at(object.detection.id).lanelet_id);
+  CHECK(*cars.at(object.detection.id).lanelet_id == 202);
+  world_model::WorldState state;
+  state.buffer<world_model::Car>().upsert(object.detection.id, cars.at(object.detection.id), [](auto &) {});
+  const auto snapshot = world_model::collectWorldObjects(world_model::WorldStateReader(&state), map, 30);
+  REQUIRE(snapshot.size() == 1);
+  CHECK(snapshot[0].lanelet_ahead.current_lanelet_id == 202);
+}
+
+TEST_CASE("All-way stop serialization retains every yielding approach", "[all_way_stop]")
+{
+  world_model::LaneletHandler map;
+  world_model::MapConfig config;
+  config.origin_lat = 45.5017;
+  config.origin_lon = -73.5673;
+  config.origin_alt = 298.0;
+  REQUIRE(map.loadMap(WORLD_MODEL_ALL_STOP_OSM, config));
+  const auto lane = map.getLaneletById(102);
+  REQUIRE(lane);
+  const auto serialized = map.toLaneletMsg(*lane);
+  REQUIRE(serialized.regulatory_elements.size() == 1);
+  const auto & control = serialized.regulatory_elements.front();
+  CHECK(control.subtype == "all_way_stop");
+  CHECK_THAT(control.yield_lanelet_ids, Catch::Matchers::UnorderedEquals(std::vector<int64_t>{102, 202}));
+  const auto selected = lanelet_msgs::geometry::resolveStopLine(serialized.centerline, control);
+  REQUIRE(selected.status == lanelet_msgs::geometry::StopLineStatus::Valid);
+  CHECK(selected.line->id == 602);
+}

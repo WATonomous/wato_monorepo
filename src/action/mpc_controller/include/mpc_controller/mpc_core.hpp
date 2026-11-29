@@ -19,6 +19,7 @@
 #include <Eigen/Dense>
 #include <Eigen/Sparse>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "mpc_controller/bicycle_model.hpp"
@@ -134,19 +135,20 @@ struct ReferencePoint
 struct MpcSolution
 {
   // Optimal steering command (rad)
-  double steering_angle;
+  double steering_angle{0};
 
   // Optimal acceleration command (m/s^2)
-  double acceleration;
+  double acceleration{0};
 
   // Target speed after applying acceleration (m/s)
-  double target_speed;
+  double target_speed{0};
 
   // Whether the QP solver found a valid solution
-  bool solved;
+  bool solved{false};
 
   // Predicted state trajectory over the horizon
   std::vector<StateVec> predicted_states;
+  std::string reason;
 };
 
 /**
@@ -212,6 +214,11 @@ private:
   BicycleModel model_;
 
   // ---- OSQP solver state ----
+  // OsqpEigen retains pointers to these vectors when it rebuilds a workspace
+  // after a sparsity change. They must outlive the solver, including updates.
+  Eigen::VectorXd qp_gradient_;
+  Eigen::VectorXd qp_lower_;
+  Eigen::VectorXd qp_upper_;
   std::unique_ptr<OsqpEigen::Solver> solver_;
 
   // Whether the solver has been initialized with a QP

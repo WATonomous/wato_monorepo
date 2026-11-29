@@ -158,6 +158,7 @@ if(BUILD_TESTING)
   target_compile_definitions(test_signal_evidence PRIVATE
     WORLD_MODEL_SIGNAL_OSM="${CMAKE_CURRENT_SOURCE_DIR}/test/data/signal_association.osm"
     WORLD_MODEL_STOP_OSM="${CMAKE_CURRENT_SOURCE_DIR}/test/data/shared_stop.osm"
+    WORLD_MODEL_ALL_STOP_OSM="${CMAKE_CURRENT_SOURCE_DIR}/test/data/all_way_stop.osm"
   )
 endif()
 

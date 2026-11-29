@@ -40,7 +40,7 @@ namespace behaviour
    *
    * Assumptions:
    * - Occupancy area names match world-model configuration.
-   * - Area occupancy response is recent enough for lane-change gating.
+   * - The occupancy subscriber verifies source freshness before each tick.
    */
 class SafeLaneChangeCondition : public BT::ConditionNode, protected BTLoggerBase
 {
@@ -102,7 +102,10 @@ public:
     }
 
     for (const auto & area_name : configured_areas) {
-      if (utils::area_occupancy::isAreaOccupiedByLaneTrackedObject(*area_infos, area_name)) {
+      if (
+        !utils::area_occupancy::getAreaByName(*area_infos, area_name) ||
+        utils::area_occupancy::isAreaOccupied(*area_infos, area_name))
+      {
         RCLCPP_DEBUG_STREAM(
           logger(),
           "Not safe (lane-tracked object in area=" << area_name << ", transition=" << types::toString(*transition)

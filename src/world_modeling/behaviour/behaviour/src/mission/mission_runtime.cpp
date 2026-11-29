@@ -89,6 +89,34 @@ void BehaviourNode::init_mission()
     "/behaviour/events", rclcpp::QoS(200).transient_local().reliable());
   authority_pub_ = create_publisher<behaviour_msgs::msg::ExecutionAuthority>("/behaviour/authority", state_qos);
   stop_pub_ = create_publisher<behaviour_msgs::msg::ExecuteBehaviour>("execute_behaviour", 10);
+  intersection::Config intersection_config;
+  intersection_config.map_frame = map_frame_;
+  intersection_config.front_offset_m = get_parameter("bt.front_offset_m").as_double();
+  intersection_config.vehicle_length_m = get_parameter("bt.vehicle_length_m").as_double();
+  intersection_config.lookahead_m = intersection_lookahead_m_;
+  intersection_config.stop_speed_mps = ego_stopped_velocity_threshold_;
+  intersection_config.stop_near_line_m = stop_sign_ego_stop_line_threshold_m_;
+  intersection_config.colour_index = traffic_light_state_hypothesis_index_;
+  intersection_config.actor_index = world_objects_hypothesis_index_;
+  intersection_core_ = std::make_unique<intersection::IntersectionCore>(intersection_config);
+  world_objects_sub_ = create_subscription<world_model_msgs::msg::WorldObjectArray>(
+    "/world_modeling/world_objects_enriched",
+    10,
+    [this](world_model_msgs::msg::WorldObjectArray::ConstSharedPtr objects) {
+      if (
+        !world_objects_ ||
+        behaviour_msgs::ExecutionGate::stamp(objects->header.stamp) >=
+          behaviour_msgs::ExecutionGate::stamp(world_objects_->header.stamp) ||
+        !fresh(world_objects_->header.stamp))
+        world_objects_ = objects;
+    });
+  planning_feedback_sub_ = create_subscription<behaviour_msgs::msg::PlanningFeedback>(
+    "/behaviour/planning_feedback", 10, [this](behaviour_msgs::msg::PlanningFeedback::ConstSharedPtr feedback) {
+      if (
+        feedback->session == core_->state().token.session && feedback->epoch == core_->state().token.epoch &&
+        fresh(feedback->header.stamp))
+        planning_feedback_ = feedback;
+    });
   feedback_sub_ = create_subscription<behaviour_msgs::msg::ExecutionFeedback>(
     "/behaviour/execution_feedback", 10, [this](behaviour_msgs::msg::ExecutionFeedback::ConstSharedPtr feedback) {
       if (
@@ -422,7 +450,7 @@ void BehaviourNode::update_mission_observations()
     state.route_revision,
     behaviour_msgs::ExecutionGate::stamp(route_ahead_->header.stamp),
     usable,
-    held || (usable && shared_prefix)});
+    held || (usable && shared_prefix && !intersection_core_->crossing())});
 }
 
 bool BehaviourNode::mission_navigable() const
@@ -434,6 +462,7 @@ bool BehaviourNode::mission_navigable() const
 
 void BehaviourNode::publish_authority()
 {
+  update_intersection();
   authority_ = std::make_shared<behaviour_msgs::msg::ExecutionAuthority>();
   const auto & state = core_->state();
   authority_->header.stamp = now();
@@ -441,7 +470,12 @@ void BehaviourNode::publish_authority()
   authority_->epoch = state.token.epoch;
   authority_->route_revision = state.route_revision;
   authority_->sequence = ++authority_sequence_;
-  authority_->hold = state.hold || handoff_hold_;
+  authority_->hold = state.hold || handoff_hold_ || intersection_result_.hard_hold;
+  authority_->constraint_generation = constraint_generation_;
+  authority_->constraint = intersection_result_.constraint;
+  authority_->constraint.header.stamp = authority_->header.stamp;
+  authority_->route_lanelet_ids = intersection_result_.route_lanelet_ids;
+  authority_->detour_lanelet_ids = intersection_result_.detour_lanelet_ids;
   authority_pub_->publish(*authority_);
   if (tree_) tree_->updateBlackboard("execution_authority", authority_);
   if (authority_->hold) {
@@ -451,6 +485,7 @@ void BehaviourNode::publish_authority()
     stop.epoch = authority_->epoch;
     stop.route_revision = authority_->route_revision;
     stop.sequence = authority_->sequence;
+    stop.constraint_generation = authority_->constraint_generation;
     stop.behaviour = "standby";
     stop_pub_->publish(stop);
   }
@@ -490,7 +525,30 @@ void BehaviourNode::publish_mission()
   snapshot.reason_code = static_cast<uint16_t>(state.reason);
   snapshot.reason = mission::toString(state.reason);
   snapshot.action = handoff_hold_ ? "Hold for route handoff" : state.hold ? "Hold" : "Follow committed route";
-  snapshot.hold = state.hold || handoff_hold_;
+  snapshot.hold = state.hold || handoff_hold_ || intersection_result_.hard_hold || intersection_result_.decision.hold;
+  snapshot.decision = intersection_result_.decision;
+  snapshot.decision.header = snapshot.header;
+  snapshot.decision.constraint_generation = constraint_generation_;
+  if (!state.hold && !handoff_hold_ && snapshot.decision.reason != behaviour_msgs::msg::IntersectionDecision::NONE)
+    snapshot.action = snapshot.decision.action;
+  const auto matches = [&](const auto & feedback) {
+    return feedback && fresh(feedback->header.stamp) && feedback->session == state.token.session &&
+           feedback->epoch == state.token.epoch && feedback->route_revision == state.route_revision &&
+           feedback->constraint_generation == constraint_generation_;
+  };
+  snapshot.decision.planning_reason =
+    matches(planning_feedback_) ? planning_feedback_->reason : "NO_FRESH_PLANNER_FEEDBACK";
+  snapshot.decision.execution_reason =
+    matches(execution_feedback_) ? execution_feedback_->reason : "NO_FRESH_EXECUTION_FEEDBACK";
+  snapshot.decision.constraint_applied = matches(execution_feedback_) && execution_feedback_->constraint_applied;
+  if (state.hold || handoff_hold_) {
+    snapshot.decision.reason = behaviour_msgs::msg::IntersectionDecision::MISSION_HOLD;
+    snapshot.decision.action = snapshot.action;
+    snapshot.decision.explanation = snapshot.reason;
+    snapshot.decision.waiting_for = state.phase == mission::Phase::Stopped || state.phase == mission::Phase::GoalReached
+                                      ? "Explicit Reset"
+                                      : "Mission hold and cleanup completion";
+  }
   snapshot.route_revision = state.route_revision;
   snapshot.has_destination = state.destination.has_value();
   if (state.destination) snapshot.destination = point(*state.destination);
@@ -524,7 +582,14 @@ void BehaviourNode::publish_mission()
   material << snapshot.epoch << ':' << static_cast<int>(snapshot.phase) << ':' << snapshot.reason << ':'
            << snapshot.hold << ':' << snapshot.route_revision << ':' << snapshot.candidate_id << ':'
            << snapshot.command_id << ':' << snapshot.command_accepted << ':' << snapshot.command_completed << ':'
-           << snapshot.command_reason;
+           << snapshot.command_reason << ':' << snapshot.decision.reason << ':' << snapshot.decision.regulatory_id
+           << ':' << snapshot.decision.approach_lanelet_id << ':' << snapshot.decision.stop_line_id << ':'
+           << snapshot.decision.entered << ':' << snapshot.decision.constraint_applied << ':'
+           << snapshot.decision.planning_reason << ':' << snapshot.decision.execution_reason;
+  for (const auto & id : snapshot.decision.blocker_ids) material << ':' << id;
+  for (const auto & evidence : snapshot.decision.signal_observations)
+    material << ':' << evidence.detection_id << ':' << static_cast<int>(evidence.association_status) << ':'
+             << evidence.way_id << ':' << evidence.regulatory_id << ':' << evidence.colour;
   if (material.str() != material_state_) {
     material_state_ = material.str();
     behaviour_msgs::msg::MissionEvent event;
@@ -540,6 +605,9 @@ void BehaviourNode::publish_mission()
     event.candidate_id = snapshot.candidate_id;
     event.route_revision = snapshot.route_revision;
     event.command_id = snapshot.command_id;
+    event.decision = snapshot.decision;
+    if (snapshot.command_accepted || snapshot.command_id.empty())
+      event.reason = intersection::reasonName(snapshot.decision.reason);
     mission_event_pub_->publish(event);
     last_phase_ = snapshot.phase;
   }

@@ -1,0 +1,50 @@
+{
+  "header": {
+    "stamp": {
+      "sec": 14919,
+      "nanosec": 246391512
+    },
+    "frame_id": "map"
+  },
+  "reason": 14,
+  "action": "Hold before stop line",
+  "explanation": "Mapped stop requires fresh standstill and applied hold evidence at the line",
+  "waiting_for": "One second of advancing standstill samples",
+  "hold": true,
+  "constraint_applied": true,
+  "evidence_valid": false,
+  "control_kind": 2,
+  "regulatory_id": 216,
+  "approach_lanelet_id": 102,
+  "movement_lanelet_id": 103,
+  "stop_line_id": 602,
+  "stop_line": [
+    {
+      "x": -25.626611739746295,
+      "y": 63.01150127220899,
+      "z": 0.0
+    },
+    {
+      "x": -25.59015848103445,
+      "y": 66.51131440978497,
+      "z": 0.0
+    }
+  ],
+  "signed_distance_m": 1.6109076707964505,
+  "signal_way_ids": [],
+  "detection_ids": [],
+  "observation_stamps": [],
+  "observation_frames": [],
+  "observed_colours": [],
+  "entered": false,
+  "stop_dwell_s": 0.0,
+  "occupancy_stamp": {
+    "sec": 0,
+    "nanosec": 0
+  },
+  "blocker_ids": [],
+  "constraint_generation": 1,
+  "planning_reason": "READY",
+  "execution_reason": "TRACKING_VALID_TRAJECTORY",
+  "signal_observations": []
+}

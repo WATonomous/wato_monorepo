@@ -83,7 +83,7 @@ MpcControllerNode::MpcControllerNode(const rclcpp::NodeOptions & options)
 
   // Solver params
   declare_parameter("dt_min", 0.5);
-  declare_parameter("max_solver_iterations", 200);
+  declare_parameter("max_solver_iterations", 1000);
   declare_parameter("solver_eps_abs", 0.001);
   declare_parameter("solver_eps_rel", 0.001);
   declare_parameter("warm_start", true);
@@ -244,6 +244,7 @@ void MpcControllerNode::trajectory_callback(const wato_trajectory_msgs::msg::Tra
         msg->session,
         msg->epoch,
         msg->route_revision,
+        msg->constraint_generation,
         msg->sequence,
         behaviour_msgs::ExecutionGate::stamp(msg->header.stamp),
         now().nanoseconds()))
@@ -265,6 +266,7 @@ void MpcControllerNode::bt_callback(const behaviour_msgs::msg::ExecuteBehaviour:
         msg->session,
         msg->epoch,
         msg->route_revision,
+        msg->constraint_generation,
         msg->sequence,
         behaviour_msgs::ExecutionGate::stamp(msg->header.stamp),
         now().nanoseconds()))
@@ -275,6 +277,8 @@ void MpcControllerNode::bt_callback(const behaviour_msgs::msg::ExecuteBehaviour:
 
 void MpcControllerNode::control_callback()
 {
+  execution_valid_ = false;
+  execution_reason_ = "WAITING_FOR_VALID_TRAJECTORY";
   std_msgs::msg::Bool idle_msg;
 
   // Idle checks (same logic as pure pursuit)
@@ -283,6 +287,7 @@ void MpcControllerNode::control_callback()
                    latest_trajectory_->session,
                    latest_trajectory_->epoch,
                    latest_trajectory_->route_revision,
+                   latest_trajectory_->constraint_generation,
                    latest_trajectory_->sequence,
                    behaviour_msgs::ExecutionGate::stamp(latest_trajectory_->header.stamp),
                    now().nanoseconds()) ||
@@ -296,6 +301,15 @@ void MpcControllerNode::control_callback()
     return;
   }
 
+  if (
+    !latest_trajectory_->valid ||
+    (execution_gate_.authority()->constraint.active && !latest_trajectory_->constraint_applied))
+  {
+    execution_reason_ =
+      latest_trajectory_->planning_reason.empty() ? "INVALID_PLANNED_TRAJECTORY" : latest_trajectory_->planning_reason;
+    publish_ackermann(base_frame_, 0, standby_steering_);
+    return;
+  }
   idle_msg.data = false;
   idle_pub_->publish(idle_msg);
 
@@ -303,6 +317,15 @@ void MpcControllerNode::control_callback()
   StateVec current_state;
   try {
     auto tf = tf_buffer_->lookupTransform("map", base_frame_, tf2::TimePointZero);
+    const auto source = behaviour_msgs::ExecutionGate::stamp(tf.header.stamp);
+    if (
+      (source != 0 && !behaviour_msgs::ExecutionGate::fresh(source, now().nanoseconds())) ||
+      !std::isfinite(current_speed_))
+    {
+      execution_reason_ = "VEHICLE_POSE_OR_SPEED_STALE";
+      publish_ackermann(base_frame_, 0, standby_steering_);
+      return;
+    }
     current_state(0) = tf.transform.translation.x;
     current_state(1) = tf.transform.translation.y;
     const auto & q = tf.transform.rotation;
@@ -316,6 +339,8 @@ void MpcControllerNode::control_callback()
       "Cannot get vehicle pose from TF (map -> %s): %s",
       base_frame_.c_str(),
       ex.what());
+    execution_reason_ = "VEHICLE_TF_UNAVAILABLE";
+    publish_ackermann(base_frame_, 0, standby_steering_);
     return;
   }
 
@@ -330,11 +355,14 @@ void MpcControllerNode::control_callback()
   auto solution = core_->solve(current_state, reference, prev_steering_, prev_accel_);
 
   if (solution.solved) {
+    execution_valid_ = true;
+    execution_reason_ = "TRACKING_VALID_TRAJECTORY";
     prev_steering_ = solution.steering_angle;
     prev_accel_ = solution.acceleration;
 
     double speed = solution.target_speed;
-    if (speed <= 0.0) speed = 0.0;
+    if (speed <= 0.0 || (execution_gate_.authority()->constraint.active && speed < 0.05 && current_speed_ < 0.1))
+      speed = 0.0;
 
     publish_ackermann(base_frame_, speed, solution.steering_angle);
 
@@ -343,14 +371,22 @@ void MpcControllerNode::control_callback()
       publish_predicted_path(solution.predicted_states);
     }
   } else {
-    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000, "MPC solver failed, holding previous command");
-    publish_ackermann(base_frame_, std::max(0.0, current_speed_ + prev_accel_ * 0.05), prev_steering_);
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000, "MPC solver failed, requesting hold");
+    execution_reason_ = "MPC_SOLVE_FAILED: " + solution.reason;
+    prev_accel_ = 0;
+    publish_ackermann(base_frame_, 0, prev_steering_);
   }
 }
 
 void MpcControllerNode::publish_ackermann(const std::string & frame_id, double speed, double steering_angle)
 {
-  if (!execution_gate_.live(now().nanoseconds()) || execution_gate_.authority()->hold) speed = 0.0;
+  if (!execution_valid_ || !execution_gate_.live(now().nanoseconds()) || execution_gate_.authority()->hold) speed = 0.0;
+  if (!std::isfinite(speed) || !std::isfinite(steering_angle)) {
+    speed = 0;
+    steering_angle = 0;
+    execution_valid_ = false;
+    execution_reason_ = "INVALID_CONTROL_OUTPUT";
+  }
   ackermann_msgs::msg::AckermannDriveStamped cmd;
   cmd.header.stamp = now();
   cmd.header.frame_id = frame_id;
@@ -372,6 +408,17 @@ void MpcControllerNode::publish_ackermann(const std::string & frame_id, double s
   feedback.ready = execution_gate_.live(now().nanoseconds());
   feedback.held = std::isfinite(speed) && std::abs(speed) < 1e-6;
   feedback.commanded_speed = speed;
+  feedback.reason = execution_reason_;
+  if (accepted) {
+    feedback.constraint_generation = accepted->constraint_generation;
+    feedback.constraint_applied =
+      feedback.ready &&
+      (accepted->hold ||
+       (execution_valid_ && latest_trajectory_ && latest_trajectory_->valid && latest_trajectory_->constraint_applied &&
+        latest_trajectory_->constraint_generation == accepted->constraint_generation));
+    if (accepted->hold) feedback.reason = "AUTHORITY_HOLD";
+  }
+  if (latest_trajectory_) feedback.trajectory_sequence = latest_trajectory_->sequence;
   feedback_pub_->publish(feedback);
 }
 

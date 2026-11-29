@@ -109,7 +109,7 @@ MpcSolution MpcCore::solve(
   double prev_steering,
   double prev_accel)
 {
-  MpcSolution result{0.0, 0.0, 0.0, false, {}};
+  MpcSolution result;
   if (reference.size() < 2) {
     return result;
   }
@@ -165,7 +165,8 @@ MpcSolution MpcCore::solve_qp(
   P_triplets.reserve(n_vars);
 
   // Gradient q
-  Eigen::VectorXd q = Eigen::VectorXd::Zero(n_vars);
+  qp_gradient_.setZero(n_vars);
+  auto & q = qp_gradient_;
 
   // State cost
   for (int k = 0; k <= N; ++k) {
@@ -240,8 +241,10 @@ MpcSolution MpcCore::solve_qp(
   // Build constraint matrix A, lower/upper bounds
   std::vector<Eigen::Triplet<double>> A_triplets;
   A_triplets.reserve(n_eq * (nx + nu) + n_speed + n_actuator * 2 + n_rate * 2);
-  Eigen::VectorXd lower = Eigen::VectorXd::Zero(n_constraints);
-  Eigen::VectorXd upper = Eigen::VectorXd::Zero(n_constraints);
+  qp_lower_.setZero(n_constraints);
+  qp_upper_.setZero(n_constraints);
+  auto & lower = qp_lower_;
+  auto & upper = qp_upper_;
 
   int row = 0;
 
@@ -353,6 +356,7 @@ MpcSolution MpcCore::solve_qp(
   bool needs_reinit = !solver_initialized_ || prev_N_ != N;
 
   if (needs_reinit) {
+    has_prev_solution_ = false;
     solver_ = std::make_unique<OsqpEigen::Solver>();
     solver_->settings()->setVerbosity(false);
     solver_->settings()->setMaxIteration(config_.max_solver_iterations);
@@ -370,15 +374,25 @@ MpcSolution MpcCore::solve_qp(
     solver_->data()->setUpperBound(upper);
 
     if (!solver_->initSolver()) {
+      result.reason = "INITIALIZATION_FAILED";
       return result;
     }
     solver_initialized_ = true;
     prev_N_ = N;
   } else {
-    solver_->updateHessianMatrix(P);
-    solver_->updateGradient(q);
-    solver_->updateLinearConstraintsMatrix(A_mat);
-    solver_->updateBounds(lower, upper);
+    // A sparse update may rebuild OSQP using Data's borrowed vectors. Refresh
+    // every pointer before that update and check its result before reuse.
+    solver_->data()->setGradient(q);
+    solver_->data()->setLowerBound(lower);
+    solver_->data()->setUpperBound(upper);
+    if (
+      !solver_->updateHessianMatrix(P) || !solver_->updateGradient(q) ||
+      !solver_->updateLinearConstraintsMatrix(A_mat) || !solver_->updateBounds(lower, upper))
+    {
+      solver_initialized_ = has_prev_solution_ = false;
+      result.reason = "WORKSPACE_UPDATE_FAILED";
+      return result;
+    }
 
     if (has_prev_solution_ && config_.warm_start) {
       // Shift previous solution forward for warm-start
@@ -404,11 +418,14 @@ MpcSolution MpcCore::solve_qp(
 
   auto status = solver_->solveProblem();
   if (status != OsqpEigen::ErrorExitFlag::NoError) {
+    solver_initialized_ = has_prev_solution_ = false;
+    result.reason = "SOLVER_ERROR";
     return result;
   }
 
   auto osqp_status = solver_->workspace()->info->status_val;
   if (osqp_status != 1 && osqp_status != 2) {  // OSQP_SOLVED or OSQP_SOLVED_INACCURATE
+    result.reason = solver_->workspace()->info->status;
     return result;
   }
 

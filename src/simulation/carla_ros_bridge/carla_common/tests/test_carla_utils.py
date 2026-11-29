@@ -161,3 +161,11 @@ class TestFindEgoVehicle:
             result = carla_utils.find_ego_vehicle(mock_world, "ego_vehicle")
 
             assert result is None
+
+
+def test_steering_reflects_the_same_axis_as_yaw():
+    from carla_common.carla_utils import ros_to_carla_steering
+
+    assert ros_to_carla_steering(0.25) == -0.25
+    assert ros_to_carla_steering(-0.25) == 0.25
+    assert ros_to_carla_steering(0.0) == 0.0

@@ -1,0 +1,8 @@
+Starting >>> world_model
+[Processing: world_model]
+Finished <<< world_model [51.0s]
+
+Summary: 1 package finished [51.1s]
+Filters: [actor_route_bias]
+RNG seed: 1148450316
+All tests passed (6 assertions in 1 test case)

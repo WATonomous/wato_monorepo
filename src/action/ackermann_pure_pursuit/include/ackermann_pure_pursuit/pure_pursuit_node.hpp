@@ -141,6 +141,8 @@ private:
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::TimerBase::SharedPtr control_timer_;
 
+  bool execution_valid_{false};
+  std::string execution_reason_{"WAITING_FOR_AUTHORITY"};
   behaviour_msgs::ExecutionGate execution_gate_{true};
   behaviour_msgs::msg::ExecutionAuthority::ConstSharedPtr incoming_authority_;
   rclcpp::Subscription<behaviour_msgs::msg::ExecutionAuthority>::SharedPtr authority_sub_;

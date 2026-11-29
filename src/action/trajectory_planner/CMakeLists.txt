@@ -47,6 +47,8 @@ target_include_directories(${PROJECT_NAME}_component
 target_link_libraries(${PROJECT_NAME}_component
   PUBLIC
     ${nav_msgs_TARGETS}
+    ${behaviour_msgs_TARGETS}
+    ${lanelet_msgs_TARGETS}
     ${wato_trajectory_msgs_TARGETS}
   PRIVATE
     rclcpp::rclcpp

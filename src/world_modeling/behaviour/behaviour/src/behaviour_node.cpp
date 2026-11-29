@@ -52,6 +52,8 @@ BehaviourNode::BehaviourNode(const rclcpp::NodeOptions & options)
   this->declare_parameter("bt.stop_sign_ego_stop_line_threshold_m", 3.0);
   this->declare_parameter("bt.ego_stopped_velocity_threshold", 0.1);
   this->declare_parameter("bt.intersection_lookahead_m", 100.0);
+  this->declare_parameter("bt.front_offset_m", 3.5);
+  this->declare_parameter("bt.vehicle_length_m", 4.8);
   this->declare_parameter("bt.goal_reached_mode", "lanelet");
   this->declare_parameter("bt.goal_reached_threshold_m", 1.0);
   this->declare_parameter("service_timeout_ms", 6000);
@@ -269,6 +271,7 @@ void BehaviourNode::tick_tree_callback()
       rebuild_pending_ = false;
       rebuild_tree();
     }
+    update_intersection();
     update_mission_observations();
     publish_authority();
     tree_->tick();

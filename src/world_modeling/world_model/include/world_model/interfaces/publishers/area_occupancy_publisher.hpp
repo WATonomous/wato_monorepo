@@ -113,7 +113,7 @@ private:
     }
 
     world_model_msgs::msg::AreaOccupancy msg;
-    msg.header.stamp = node_->get_clock()->now();
+    msg.header.stamp = world_state_.objectSourceStamp();
     msg.header.frame_id = area_frame_;
 
     // For each area, check which objects are inside
@@ -154,18 +154,21 @@ private:
   void checkEntitiesInArea(const DetectionArea & area, world_model_msgs::msg::AreaOccupancyInfo & area_info)
   {
     world_state_.buffer<EntityType>().forEachConst([&](const EntityType & entity) {
-      if (entity.empty()) {
+      if (entity.empty()) return;
+      const auto source = rclcpp::Time(entity.detection().header.stamp, node_->get_clock()->get_clock_type());
+      const auto age = (node_->get_clock()->now() - source).seconds();
+      if (!entity.map_pose || source.nanoseconds() <= 0 || age < 0 || age > 0.5) {
+        area_info.header.stamp = builtin_interfaces::msg::Time();
         return;
       }
 
       // Transform entity pose from map frame to area frame for containment check
       geometry_msgs::msg::Point area_pos;
       if (map_frame_ == area_frame_) {
-        area_pos = entity.pose().position;
+        area_pos = entity.map_pose->pose.position;
       } else {
         geometry_msgs::msg::PoseStamped pose_in;
-        pose_in.header = entity.detection().header;
-        pose_in.pose = entity.pose();
+        pose_in = *entity.map_pose;
         geometry_msgs::msg::PoseStamped pose_out;
         tf2::doTransform(pose_in, pose_out, cached_tf_);
         area_pos = pose_out.pose.position;
@@ -175,16 +178,17 @@ private:
         area_info.is_occupied = true;
 
         world_model_msgs::msg::WorldObject obj;
-        obj.header.stamp = node_->get_clock()->now();
-        obj.header.frame_id = entity.frameId();
+        obj.header = entity.detection().header;
+        obj.map_pose = *entity.map_pose;
+        obj.map_pose_valid = true;
         obj.detection = entity.detection();
         obj.predictions = entity.predictions;
 
         // Populate lanelet_ahead from entity's cached lanelet_id
         if (entity.lanelet_id.has_value()) {
-          double heading = extractYaw(entity.pose().orientation);
-          obj.lanelet_ahead =
-            lanelet_handler_->getLaneletAhead(entity.pose().position, heading, radius_m_, entity.lanelet_id);
+          double heading = extractYaw(entity.map_pose->pose.orientation);
+          obj.lanelet_ahead = lanelet_handler_->getLaneletAhead(
+            entity.map_pose->pose.position, heading, radius_m_, entity.lanelet_id, 0.1, 15.0, false);
         }
 
         for (const auto & det : entity.history) {

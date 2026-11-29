@@ -1,0 +1,10 @@
+[ 71%] Built target world_model_lib
+[ 85%] Building CXX object CMakeFiles/test_signal_evidence.dir/test/test_signal_evidence.cpp.o
+[100%] Linking CXX executable test_signal_evidence
+[100%] Built target test_signal_evidence
+Filters: [actor_route_bias]
+RNG seed: 1666659888
+/repo/src/world_modeling/world_model/test/test_signal_evidence.cpp:397: failed: *cars.at(object.detection.id).lanelet_id==202 for: 102 == 202
+/repo/src/world_modeling/world_model/test/test_signal_evidence.cpp:402: failed: snapshot[0].lanelet_ahead.current_lanelet_id==202 for: 102 == 202
+test cases: 1 | 1 failed
+assertions: 6 | 4 passed | 2 failed

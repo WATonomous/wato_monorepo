@@ -1,0 +1,52 @@
+{
+  "header": {
+    "stamp": {
+      "sec": 14922,
+      "nanosec": 996391568
+    },
+    "frame_id": "map"
+  },
+  "reason": 17,
+  "action": "Hold before stop line",
+  "explanation": "Priority traffic or an occupied crossing blocks this movement",
+  "waiting_for": "Intersection permission and fresh occupancy evidence",
+  "hold": true,
+  "constraint_applied": true,
+  "evidence_valid": true,
+  "control_kind": 2,
+  "regulatory_id": 216,
+  "approach_lanelet_id": 102,
+  "movement_lanelet_id": 103,
+  "stop_line_id": 602,
+  "stop_line": [
+    {
+      "x": -25.626611739746295,
+      "y": 63.01150127220899,
+      "z": 0.0
+    },
+    {
+      "x": -25.59015848103445,
+      "y": 66.51131440978497,
+      "z": 0.0
+    }
+  ],
+  "signed_distance_m": 0.409636315564633,
+  "signal_way_ids": [],
+  "detection_ids": [],
+  "observation_stamps": [],
+  "observation_frames": [],
+  "observed_colours": [],
+  "entered": false,
+  "stop_dwell_s": 1.0,
+  "occupancy_stamp": {
+    "sec": 14922,
+    "nanosec": 846391566
+  },
+  "blocker_ids": [
+    "0"
+  ],
+  "constraint_generation": 1,
+  "planning_reason": "READY",
+  "execution_reason": "TRACKING_VALID_TRAJECTORY",
+  "signal_observations": []
+}

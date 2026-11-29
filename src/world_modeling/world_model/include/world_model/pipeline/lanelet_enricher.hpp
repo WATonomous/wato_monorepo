@@ -175,7 +175,7 @@ private:
     const auto & q = pose.orientation;
     const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
     entity.lanelet_id = lanelet_->findCurrentLaneletId(
-      pose.position, yaw, route_priority_threshold_m_, heading_search_radius_m_, entity.lanelet_id);
+      pose.position, yaw, route_priority_threshold_m_, heading_search_radius_m_, entity.lanelet_id, false);
   }
 
   void enrich(Car & entity, const TransformEvidence &) const

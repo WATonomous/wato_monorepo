@@ -1,0 +1,27 @@
+[
+  {
+    "case": "Real stack stops at selected future line",
+    "controller": "mpc",
+    "stop_sign": true,
+    "yield_sign": false,
+    "ego_x": 32.50779825351365,
+    "front_x": 36.00779825351365,
+    "line": 602,
+    "generation": 1
+  },
+  {
+    "case": "Priority car blocks after mandatory stop dwell or at a yield",
+    "blockers": [
+      "priority-car"
+    ]
+  },
+  {
+    "case": "Signal loss after verified entry does not add a target behind; exit clears context",
+    "ego_x": 59.053941462599134
+  },
+  {
+    "case": "Operator Stop",
+    "ego_x": 63.70259173375645,
+    "speed": 0.0
+  }
+]

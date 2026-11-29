@@ -27,6 +27,7 @@ from carla_common import (
     euler_to_quaternion,
     carla_to_ros_position,
     carla_to_ros_rotation,
+    carla_velocity_to_ros_body,
 )
 
 
@@ -242,8 +243,17 @@ class LocalizationNode(LifecycleNode):
             # Publish Odometry
             carla_vel = self.ego_vehicle.get_velocity()  # carla.Vector3D (m/s)
 
-            # Convert CARLA axes to ROS axes:
-            vx, vy, vz = carla_to_ros_position(carla_vel.x, carla_vel.y, carla_vel.z)
+            # Odometry twist is in its vehicle child frame. Publishing world x
+            # here made westbound forward motion appear to be reverse motion.
+            def xyz(vector):
+                return (vector.x, vector.y, vector.z)
+
+            vx, vy, vz = carla_velocity_to_ros_body(
+                xyz(carla_vel),
+                xyz(carla_transform.get_forward_vector()),
+                xyz(carla_transform.get_right_vector()),
+                xyz(carla_transform.get_up_vector()),
+            )
 
             odom = Odometry()
             odom.header.stamp = now

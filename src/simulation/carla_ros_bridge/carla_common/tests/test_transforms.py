@@ -151,3 +151,22 @@ class TestCarlaToRosRotation:
         assert abs(roll - math.pi / 2) < 1e-10
         assert abs(pitch + math.pi / 2) < 1e-10
         assert abs(yaw + math.pi / 2) < 1e-10
+
+
+def test_body_velocity_is_independent_of_world_heading():
+    from carla_common.transforms import carla_velocity_to_ros_body
+
+    up = (0, 0, 1)
+    assert carla_velocity_to_ros_body((5, 0, 0), (1, 0, 0), (0, 1, 0), up) == (5, 0, 0)
+    assert carla_velocity_to_ros_body((-5, 0, 0), (-1, 0, 0), (0, -1, 0), up) == (
+        5,
+        0,
+        0,
+    )
+    assert carla_velocity_to_ros_body((0, 5, 0), (0, 1, 0), (-1, 0, 0), up) == (5, 0, 0)
+    assert carla_velocity_to_ros_body((0, -5, 0), (0, 1, 0), (-1, 0, 0), up) == (
+        -5,
+        0,
+        0,
+    )
+    assert carla_velocity_to_ros_body((0, 1, 0), (1, 0, 0), (0, 1, 0), up) == (0, -1, 0)

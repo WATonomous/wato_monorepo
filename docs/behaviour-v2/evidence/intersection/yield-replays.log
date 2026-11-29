@@ -1,0 +1,116 @@
+QStandardPaths: XDG_RUNTIME_DIR not set, defaulting to '/tmp/runtime-root'
+This plugin does not support propagateSizeHints()
+{"step": "Lifecycle world_modeling/world_model", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition world_modeling/world_model 1", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle world_modeling/world_model", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition world_modeling/world_model 3", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle pure_pursuit_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition pure_pursuit_node 1", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle pure_pursuit_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition pure_pursuit_node 3", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle lattice_planning_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition lattice_planning_node 1", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle lattice_planning_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition lattice_planning_node 3", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle trajectory_planner_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition trajectory_planner_node 1", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle trajectory_planner_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition trajectory_planner_node 3", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+This plugin does not support propagateSizeHints()
+{"step": "Reconciliation hold", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": 24}
+{"step": "Submit available", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": 24}
+{"step": "Preview visible", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": 24}
+{"step": "Authorized moving approach", "x": 3.008503766163768, "front": 6.508503766163768, "speed": 0.1401983737014234, "reason": 17}
+{"step": "Applied stop before mapped line", "x": 33.05876591662103, "front": 36.55876591662103, "speed": 0.0, "reason": 17}
+{"step": "Fresh right of way waits for priority traffic", "x": 33.05876591662103, "front": 36.55876591662103, "speed": 0.0, "reason": 17}
+{"step": "Pedestrian blocks permissive movement", "x": 33.05876591662103, "front": 36.55876591662103, "speed": 0.0, "reason": 18}
+{"step": "Fresh permission and clear crossing release", "x": 33.07623868157371, "front": 36.57623868157371, "speed": 0.20995198376476765, "reason": 22}
+{"step": "Geometric entry verified", "x": 34.596597051121805, "front": 38.096597051121805, "speed": 2.149038689211011, "reason": 20}
+{"step": "Verified exit clears context", "x": 59.034969669207854, "front": 62.534969669207854, "speed": 5.0, "reason": 1}
+{"step": "Stop available", "x": 59.1872765646781, "front": 62.6872765646781, "speed": 5.0, "reason": 1}
+{"step": "Operator Stop completes with fresh physical standstill", "x": 63.71397111508242, "front": 67.21397111508242, "speed": 0.0, "reason": 24}
+[
+  {
+    "case": "Real stack stops at selected future line",
+    "controller": "pure_pursuit",
+    "stop_sign": false,
+    "yield_sign": true,
+    "ego_x": 33.05876591662103,
+    "front_x": 36.55876591662103,
+    "line": 602,
+    "generation": 1
+  },
+  {
+    "case": "Priority car blocks after mandatory stop dwell or at a yield",
+    "blockers": [
+      "priority-car"
+    ]
+  },
+  {
+    "case": "Signal loss after verified entry does not add a target behind; exit clears context",
+    "ego_x": 59.034969669207854
+  },
+  {
+    "case": "Operator Stop",
+    "ego_x": 63.71397111508242,
+    "speed": 0.0
+  }
+]
+QStandardPaths: XDG_RUNTIME_DIR not set, defaulting to '/tmp/runtime-root'
+This plugin does not support propagateSizeHints()
+{"step": "Lifecycle world_modeling/world_model", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition world_modeling/world_model 1", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle world_modeling/world_model", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition world_modeling/world_model 3", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle mpc_controller_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition mpc_controller_node 1", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle mpc_controller_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition mpc_controller_node 3", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle lattice_planning_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition lattice_planning_node 1", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle lattice_planning_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition lattice_planning_node 3", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle trajectory_planner_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition trajectory_planner_node 1", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle trajectory_planner_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition trajectory_planner_node 3", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+This plugin does not support propagateSizeHints()
+{"step": "Reconciliation hold", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": 24}
+{"step": "Submit available", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": 24}
+{"step": "Preview visible", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": 24}
+{"step": "Authorized moving approach", "x": 3.0057849717819316, "front": 6.505784971781932, "speed": 0.12420048797503114, "reason": 17}
+{"step": "Applied stop before mapped line", "x": 32.56167881390166, "front": 36.06167881390166, "speed": 0.0, "reason": 17}
+{"step": "Fresh right of way waits for priority traffic", "x": 32.56167881390166, "front": 36.06167881390166, "speed": 0.0, "reason": 17}
+{"step": "Pedestrian blocks permissive movement", "x": 32.56167881390166, "front": 36.06167881390166, "speed": 0.0, "reason": 18}
+{"step": "Fresh permission and clear crossing release", "x": 32.581481363262576, "front": 36.081481363262576, "speed": 0.25166567182168365, "reason": 22}
+{"step": "Geometric entry verified", "x": 34.6924727261615, "front": 38.1924727261615, "speed": 2.8881406015716493, "reason": 20}
+{"step": "Verified exit clears context", "x": 59.06535930822745, "front": 62.56535930822745, "speed": 4.986599922180176, "reason": 1}
+{"step": "Stop available", "x": 59.21987116713046, "front": 62.71987116713046, "speed": 4.976943492889404, "reason": 1}
+{"step": "Operator Stop completes with fresh physical standstill", "x": 63.56467592704734, "front": 67.06467592704735, "speed": 0.0, "reason": 24}
+[
+  {
+    "case": "Real stack stops at selected future line",
+    "controller": "mpc",
+    "stop_sign": false,
+    "yield_sign": true,
+    "ego_x": 32.56167881390166,
+    "front_x": 36.06167881390166,
+    "line": 602,
+    "generation": 1
+  },
+  {
+    "case": "Priority car blocks after mandatory stop dwell or at a yield",
+    "blockers": [
+      "priority-car"
+    ]
+  },
+  {
+    "case": "Signal loss after verified entry does not add a target behind; exit clears context",
+    "ego_x": 59.06535930822745
+  },
+  {
+    "case": "Operator Stop",
+    "ego_x": 63.56467592704734,
+    "speed": 0.0
+  }
+]

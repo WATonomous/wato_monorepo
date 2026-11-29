@@ -91,6 +91,7 @@ def main():
     processes = []
     records = []
     ego_x = [3.0]
+    ego_speed = [0.0]
     commands = []
     trajectories = []
     telemetry = {
@@ -175,6 +176,7 @@ def main():
         odom.child_frame_id = "base_link"
         odom.pose.pose.position.x = ego_x[0]
         odom.pose.pose.position.y = -1.5
+        odom.twist.twist.linear.x = ego_speed[0]
         odom.pose.pose.orientation.w = 1.0
         odom_pub.publish(odom)
         grid = OccupancyGrid()
@@ -473,6 +475,7 @@ def main():
             "Authorized motion through the existing stack",
         )
         old_trajectory = trajectories[-1]
+        assert old_trajectory.valid and old_trajectory.constraint_applied
         records.append(
             {
                 "case": "Exact candidate committed",
@@ -505,10 +508,13 @@ def main():
         )
         previous_revision, revision = revision, state[0].route_revision
         wait(
-            lambda: trajectories[-1].route_revision == revision,
+            lambda: trajectories[-1].route_revision == revision
+            and trajectories[-1].valid
+            and trajectories[-1].constraint_applied,
             "New revision reaches trajectory consumer",
         )
         old_trajectory = trajectories[-1]
+        assert old_trajectory.valid and old_trajectory.constraint_applied
         records.append(
             {
                 "case": "Verified route loss reroutes through safe handoff",
@@ -625,9 +631,14 @@ def main():
         )
         arrival_revision = state[0].route_revision
         arrival_started = time.monotonic()
-        ego_x[0] = (
-            7.0  # Fresh stationary goal pose; no actuator is attached to this fixture.
-        )
+        # Move the injected pose with matching velocity, then provide fresh
+        # zero-speed samples at the goal. No actuator is attached to this fixture.
+        ego_speed[0] = 2.0
+        while ego_x[0] < 7.0:
+            ego_x[0] = min(7.0, ego_x[0] + 0.05)
+            spin()
+        ego_speed[0] = 0.0
+        arrival_started = time.monotonic()
         wait(
             lambda: state[0].phase == MissionState.GOAL_REACHED,
             "BT arrival waits for fresh hold and standstill",

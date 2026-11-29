@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -180,6 +181,44 @@ TEST_CASE_METHOD(test::TestExecutorFixture, "MpcCore solve - stop at zero speed"
   // Should be decelerating (negative or near-zero acceleration)
   // The trajectory ramps speed to 0, so MPC should start braking
   CHECK(sol.acceleration < 1.0);
+}
+
+TEST_CASE_METHOD(test::TestExecutorFixture, "MpcCore rebuilds safely when a stop changes model sparsity", "[mpc]")
+{
+  auto config = make_test_config();
+  config.max_solver_iterations = 1000;
+  MpcCore mpc(config, 2.5);
+  StateVec state;
+  state << 17.0, 0.0, 0.0, 0.0;
+  for (int iteration = 0; iteration < 8; ++iteration) {
+    auto trajectory = make_straight_trajectory(40.0, 0.5, 5.0);
+    if (iteration % 2) {
+      for (auto & point : trajectory.points) {
+        const double remaining = 24.0 - point.pose.position.x;
+        point.max_speed = remaining > 0 ? std::min(5.0, std::sqrt(4.0 * remaining)) : 0.0;
+      }
+    }
+    // Reuse the same solver through nonzero/zero velocity coefficients and
+    // varying horizon sizes; a new standalone solve does not expose this bug.
+    auto reference = mpc.sample_reference(trajectory, state);
+    const auto solution = mpc.solve(state, reference, 0.0, 0.0);
+    REQUIRE(solution.solved);
+    CHECK(std::isfinite(solution.target_speed));
+    CHECK(solution.target_speed >= 0);
+  }
+}
+
+TEST_CASE_METHOD(test::TestExecutorFixture, "MpcCore failed solve has deterministic zero output", "[mpc]")
+{
+  MpcCore mpc(make_test_config(), 2.5);
+  StateVec state = StateVec::Zero();
+  const auto reference = mpc.sample_reference(make_straight_trajectory(10.0, 0.5, 0.0), state);
+  state(3) = 20.0;  // Infeasible initial speed above every hard speed bound.
+  const auto solution = mpc.solve(state, reference, 0.0, 0.0);
+  CHECK_FALSE(solution.solved);
+  CHECK(solution.target_speed == 0);
+  CHECK(solution.acceleration == 0);
+  CHECK(solution.steering_angle == 0);
 }
 
 }  // namespace wato

@@ -1,8 +1,9 @@
 # EVE behaviour v2 implementation record
 
-The full objective is in [goal-objective.md](goal-objective.md). This branch is in progress;
-the mission flow, operator client and execution fences are integrated. Intersection fixes and
-CARLA acceptance remain; the full handoff is not complete.
+The full objective is in [goal-objective.md](goal-objective.md). The branch
+`stephen/behaviour-tree-v2` contains the mission core, optional operator client,
+route transactions, movement-specific intersection rules and enforced motion constraints.
+The handoff remains in progress: the outstanding verification is listed below.
 
 ## Baseline and diagnosis
 
@@ -20,12 +21,13 @@ production headers extracted from that exact commit. It reproduces:
 
 These reproduce code defects in small fixtures. They do not establish the cause of the specific
 field failures. No field bag has been available. A CARLA 0.10.0 CPU headless server now runs locally;
-the source-boundary replay below is complete, while autonomy/UI intersection acceptance remains.
+the source-boundary replay and a full signal-driving run through the same operator UI pass.
+The mapped-stop/priority-actor run also passes; the remaining audit is listed below.
 
 [Issue 588](https://github.com/WATonomous/wato_monorepo/issues/588) reports odometry spikes
 resetting stop dwell. The new standstill helper uses advancing source timestamps and rejects
-invalid measurements, stale samples, gaps and actual motion excursions. It has not yet replaced
-the existing intersection dwell leaf. Signal handling will follow the route/stop-line ownership
+invalid measurements, stale samples, gaps and actual motion excursions. It now supplies mapped-stop dwell in the synchronous intersection core.
+The remaining overtake dwell leaf also uses advancing source measurements. Signal handling will follow the route/stop-line ownership
 described in the [Autoware traffic light module reference](https://autowarefoundation.github.io/autoware_universe/latest/planning/behavior_velocity_planner/autoware_behavior_velocity_traffic_light_module/).
 
 ## Mission and operator implementation
@@ -70,7 +72,7 @@ so its normal executable can load the solver. [The reuse check](evidence/mpc-ven
 The signal evidence boundary now validates 3D distance to the complete mapped head primitive,
 rejects ambiguous matches and resolves TF at each detection's source timestamp and frame.
 `signal_match_max_distance_m` defaults to 3 m and `signal_match_ambiguity_margin_m` to 0.75 m;
-these tolerances still require validation against the CARLA/map assets. An accepted new detection with a failed association
+these tolerances matched the live CARLA-derived head geometry in the driving run. An accepted new detection with a failed association
 clears the previous matched way and group. `SignalAssociation` preserves the source header,
 TF, mapped position, nearest distance and competing way for replay.
 
@@ -86,8 +88,7 @@ It distinguishes missing observations, missing/unreliable colour, stale source t
 association, contradictory colours, red, yellow and permissive green. It examines all applicable
 observations and ignores a fresh outer header on an old detection. The unchecked right turn
 release branch has been removed. The reducer accepts an explicit governing-way set for the
-replacement movement resolver; the current legacy gate conservatively passes the selected
-relation's refers set.
+movement resolver; the synchronous core passes the selected governing relation's refers set.
 
 Stop-line geometry now resolves against the selected approach, including a future lanelet.
 A shared relation's serialized ref lines receive lanelet IDs only when they geometrically
@@ -97,12 +98,100 @@ It uses the path/line crossing as the target, clears an obsolete pose on failure
 longer substitutes the end of the current lanelet. Eight geometry/BT-leaf cases and a loaded
 shared-stop OSM fixture cover these paths.
 
-The old intersection selection and wall ownership tree is still active. Its governing approach
-selection, latching, entry/exit, constraint-failure and cleanup paths remain to be replaced; the typed intersection decision
-has not yet been connected to the operator snapshot. These signal fixes alone do not establish
-that a stop constraint was built or applied.
+`IntersectionCore` is now the synchronous owner of the approach context, rule state and
+motion target. The active root no longer ticks the legacy intersection/wall XML. It resolves
+ordered route connectivity and the front position against the intended approach, validates a
+unique line, and preserves that physical context across association jitter and compatible route
+handoffs. A source-time pose jump, disconnected route, missing geometry or ambiguous primary
+control holds with its own reason. It clears a context only after a permitted physical crossing
+of the finite stop line and positive rear-clearance progress beyond the mapped exit. A loop can
+arm a later occurrence of the same control. An unverified handoff during crossing requires Stop
+and Reset; it cannot silently substitute another movement.
 
-## Verification
+Signals require fresh, validated governing-head evidence and fresh occupancy. Stops require a
+fresh applied hold near the mapped line, advancing standstill samples and right of way checks.
+The dwell anchor tolerates small pose jitter while resetting on actual movement or invalid data.
+Priority vehicles are recorded, and pedestrians and crossing occupants remain explicit blockers.
+Yield requires mapped priority lanes and a fresh clear crossing. Missing occupancy is distinct
+from a fresh empty scene. A signal becoming nonpermissive after verified entry leaves forward
+obstacle checks active and does not install the old line behind EVE.
+
+A value-type `MotionConstraint` travels with execution authority. Changing its active state or
+physical target increments `constraint_generation`; planners and both consumers require the
+same generation as the current authority. The existing trajectory planner caps the path before
+the mapped line using the same front extent, then propagates braking limits backward. If the
+line lies beyond the current local horizon, the local path remains bounded to stop at its end.
+An expected crossing missing from the path, stale pose anchor, failed TF, missing costmap or
+missing authorized path publishes an invalid zero-speed trajectory and a typed planning reason.
+Consumer failures produce zero speed and explicit feedback. Mission Stop overrides every
+intersection intent. No asynchronous wall create/clear reply owns this constraint.
+
+The lattice planner uses fresh route geometry for its local seed and restricts ordinary paths
+to the ordered committed continuation. It retains route portions still underneath the vehicle;
+front progress across a lanelet boundary cannot remove the base's path seed. Explicit lane
+changes and verified overtake detours remain eligible. Other traffic participants no longer
+inherit the ego route preference during association or serialization. A loaded-map regression
+reproduced the wrong assignment before this change.
+
+The operator snapshot now contains the actual decision, dwell, blockers, constraint generation,
+planner/consumer reasons and application feedback. Per-head evidence records detection ID,
+source stamp/frame, full source-to-map TF, mapped position, accepted way/group, competing
+candidates, association status and colour. An ambiguous governing candidate cannot be hidden
+by a second green head. Material evidence changes enter the event stream; timestamps alone do
+not generate events.
+
+Repeated MPC solves exposed a borrowed-vector lifetime bug when a stop profile changed matrix
+sparsity. Bounds and gradients now outlive the solver, update failures invalidate its workspace,
+and failed solutions have initialized zero outputs. The stop-profile iteration budget and a
+small constrained-stop deadband allow stable applied hold. Tests reuse one solver across
+changing speed profiles and horizon structure; standalone solves did not expose this defect.
+
+## Moving and CARLA verification
+
+The moving injected-observation fixture uses the real world model, behaviour node, lattice and
+trajectory planners, each controller, and the same Qt client with a small bicycle vehicle model.
+It passes for both controllers with signal and stop-sign maps. It checks the upstream selected
+line, physical stop, freshly stamped old-generation replays, unknown/conflicting/missing/stale
+signals, failed/wrong TF, stop dwell, priority traffic, pedestrians, safe release, entry/exit and
+operator Stop. It is separate from CARLA and is labelled as injected evidence.
+
+The CARLA driving fixture derives a controlled Lanelet2 ROI from actual Town10HD_Opt waypoints,
+widths, stop waypoints and light boxes. It uses the existing bbox, localization and Ackermann
+bridges, one synchronous tick owner and shared simulation clock. The successful signal run
+stopped the physical front before line 602 at route distance 38 m, displayed governing
+red group 214 with cross traffic green, released on fresh green, and cleared after verified exit.
+Changing the signal back to red after entry did not relatch it. Operator Stop reached actual
+standstill. The fixture uses an empty costmap and no traffic manager; this does not validate
+field perception, the unavailable field map, or general map conversion.
+
+That run also located and fixed three existing bridge faults: steering used the wrong lateral
+axis, odometry published world velocity instead of child-frame velocity, and repeated direct
+brakes could be skipped by CARLA's sticky client cache after Ackermann driving. Holds now use
+the existing brake path through an unconditional batch command. The source behavior is visible
+in CARLA 0.10.0's [vehicle client](https://github.com/carla-simulator/carla/blob/0.10.0/LibCarla/source/carla/client/Vehicle.cpp)
+and [Ackermann controller](https://github.com/carla-simulator/carla/blob/0.10.0/Unreal/CarlaUnreal/Plugins/Carla/Source/Carla/Vehicle/AckermannController.cpp).
+The before trace recorded throttle and forward motion despite a zero-speed hold; replay now
+verifies the physical stop as well as the upstream command.
+
+## Current checkpoint verification
+
+[The integrated check](evidence/intersection/runtime-check.log) builds the existing stack and
+reports `867 tests, 0 errors, 0 failures, 0 skipped` plus `62 passed` Python tests.
+The supplemental [bridge run](evidence/intersection/bridge-pytest.log) reports `63 passed`
+after adding an explicit reverse-command compatibility check. Catch2 JUnit
+counts include assertions. It runs both stationary operator scenarios and all four moving
+signal/stop controller combinations. The separate [yield replay](evidence/intersection/yield-replays.log)
+passes with both controllers. The default runner now includes those yield cases too.
+Per-run results and operator images are in [intersection evidence](evidence/intersection).
+
+The mapped-stop and signal CARLA driving runs pass with actual vehicle motion and the same Qt
+client. [Signal](evidence/intersection/carla-signal) and [mapped stop](evidence/intersection/carla-stop)
+artifacts include results, continuous command/vehicle traces, complete typed decisions, the
+converted ROI and screenshots. The priority screenshot shows 1.0 s completed stop dwell, the
+physical priority actor's tracking ID, and the consumer's applied constraint. Verbose per-head TF
+details are available in a separate collapsible panel.
+
+## Earlier checkpoint verification
 
 The Jazzy container compiled the mission, operator UI, world model, lattice and trajectory planners,
 pure pursuit, MPC, their message packages and existing vendor packages. The targeted colcon run
@@ -194,7 +283,7 @@ including a paused CARLA frame while ROS time advances.
 This is a source-boundary diagnosis with wall-clock observations from an asynchronously
 running simulator. It does not claim that the autonomy stack selected the right actor,
 applied a stop constraint or displayed the live intersection decision in the operator UI.
-Those acceptance runs still require the unified context/constraint implementation.
+The full driving fixture described above now exercises that unified context/constraint path.
 
 After building the check image above, keep its workspace and CARLA alive for this probe:
 
@@ -206,7 +295,7 @@ docker run -d --name eve-v2-carla --network container:eve-v2-check --shm-size=2g
 docker exec eve-v2-check bash /repo/docs/behaviour-v2/reproduction/carla-probe.sh
 ```
 
-The probe waits up to 60 seconds for the CARLA RPC server. Inspect its record with
+The probe waits up to 240 seconds for the CARLA RPC server. Inspect its record with
 `docker exec eve-v2-check cat /tmp/eve-carla-probe.json`.
 For the before-fix replay, extract the original module and pass its path (the probe is
 expected to exit with a missing-header assertion after writing its record):
@@ -219,27 +308,44 @@ docker exec eve-v2-check bash /repo/docs/behaviour-v2/reproduction/carla-probe.s
 
 When finished, `docker rm -f eve-v2-carla eve-v2-check` removes only these named containers.
 
-## Remaining acceptance work
+## Reproduce the moving and CARLA cases
 
-| Requirement | Current evidence / remaining work |
-| --- | --- |
-| Record baseline and reproduce signal/stop defects | Fixture evidence captured; field cause unverified |
-| Integrate core into BehaviourNode and root BT | Integrated; exact candidate, cancellation, Stop/Reset and rerouting exercised through ROS |
-| Reject stale commands and trajectories at execution | Pure pursuit and MPC fixture runs reject freshly stamped old identities; watchdog and source-clock units pass |
-| Optional operator process and both launch files | Qt client and headless defaults implemented; stationary UI and both launch argument sets checked |
-| Correct governing movement and stop line | Future/shared stop-line lookup and geometry validation fixed/tested; governing approach selection and enforced failure hold pending |
-| Fresh, unambiguous mapped signal association | Validated source-time TF/matching and reducer implemented/tested; governing movement selection and live CARLA evidence pending |
-| Fresh stop dwell and right of way | Standstill helper tested; intersection integration and occupancy freshness pending |
-| Jitter, verified passage and constraint cleanup | Baseline jitter failure reproduced; replacement context and constraint ownership pending |
-| Stationary Submit/preview/Confirm/replace/cancel demonstration | UI screenshots and real-process fixture results captured for both controllers |
-| Live CARLA evidence in the same UI | Runtime and actual bbox red/green source replay available; unified intersection decision, motion and UI run pending |
-| Lane following, yield, pedestrians, lane change and reroute regression | Lane pipeline and reroute/hold exercised; yield, pedestrian and lane-change scenarios pending |
-| Controller-only fake_planner launch compatibility | Its untagged outputs are now rejected; update the diagnostic launch contract before final delivery |
-| Final handoff and tested diff | This is an intermediate record; final requirement-by-requirement audit remains |
+The default check script now includes all six moving controller/rule combinations after the
+unit suite and stationary UI scenarios. Use the container commands above. Build parallelism is
+bounded to two workers/compilers so it can coexist with the CPU CARLA server.
 
-The remaining intersection work must also resolve ownership across mission changes: the legacy
-XML still ticks intersection logic while held, keeps separate wall IDs and latches, and uses an
-unfenced `clear_walls` Trigger. Add regressions for late wall creation/clear replies across Stop,
-Reset and restart. Audit `Fallback Follow Lane` and overtake preferences against the intended
-movement when lane association jitters. Execution feedback currently reports identity, readiness
-and commanded hold; expose missing-trajectory/TF causes when connecting the unified decision view.
+For the live driving fixture, after the workspace check has completed:
+
+```sh
+docker run -d --name eve-v2-carla --network container:eve-v2-check --shm-size=2g \
+  --memory=6g --memory-swap=7g carlasim/carla:0.10.0 \
+  bash CarlaUnreal.sh -nullrhi -nosound -unattended -stdout
+docker exec eve-v2-check bash /repo/docs/behaviour-v2/reproduction/carla-probe.sh
+docker exec eve-v2-check bash /repo/docs/behaviour-v2/reproduction/carla-demo.sh \
+  --output /tmp/eve-carla-signal
+docker exec eve-v2-check bash /repo/docs/behaviour-v2/reproduction/carla-demo.sh \
+  --stop-sign --output /tmp/eve-carla-stop
+```
+
+If the named server already exists, inspect it and reuse it. A readiness timeout alone is not
+proof it stopped. The probe waits for the server; the driving fixture expects it to be ready
+and asserts client/server 0.10.0 and Town10HD_Opt. It owns its actors, signal changes and tick
+settings and restores them on exit. No other synchronous tick owner should run simultaneously.
+The run writes `results.json`, `motion.jsonl`, the generated map, process logs and Qt screenshots
+under its output directory. `held-decision.json` preserves the complete association/TF chain.
+`--controller mpc` selects the existing MPC consumer for an additional CARLA run.
+
+## Outstanding handoff audit
+
+- Finish lane-change/overtake driving regressions and the controller-only `fake_planner` authority
+  contract. Its previous untagged messages are rejected by the production execution guard.
+- Add a delayed ROS route-reply replay and backend/world-model restart reconciliation replay.
+  Core and transaction units already cover late identities and acknowledgment loss; the stationary
+  UI replay covers replacement, cancellation and Stop racing Confirm.
+- Finish the full build, hooks, evidence export and requirement-by-requirement audit against the
+  final source. The earlier verification counts below are checkpoint evidence, not a claim that
+  every later edit has passed.
+
+The remote Zenoh laptop procedure is documented but has not been exercised against an actual
+operator laptop here. No field bag was available, so the code/fixture diagnoses remain explicitly
+separate from the reported field failures.

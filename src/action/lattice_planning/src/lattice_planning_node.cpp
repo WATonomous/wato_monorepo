@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <string>
@@ -29,6 +30,8 @@
 #include <std_msgs/msg/int64_multi_array.hpp>
 #include <tf2/utils.hpp>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
+
+#include "behaviour_msgs/execution_intent.hpp"
 
 LatticePlanningNode::LatticePlanningNode(const rclcpp::NodeOptions & options)
 : rclcpp_lifecycle::LifecycleNode("lattice_planning_node", options)
@@ -200,6 +203,7 @@ void LatticePlanningNode::set_preferred_lanes(const behaviour_msgs::msg::Execute
         msg->session,
         msg->epoch,
         msg->route_revision,
+        msg->constraint_generation,
         msg->sequence,
         behaviour_msgs::ExecutionGate::stamp(msg->header.stamp),
         now().nanoseconds()))
@@ -218,7 +222,7 @@ void LatticePlanningNode::lanelet_update_callback(const lanelet_msgs::msg::Lanel
   lanelets_stamp_ = rclcpp::Time(msg->header.stamp, get_clock()->get_clock_type());
   std::unordered_map<int64_t, lanelet_msgs::msg::Lanelet> lanelets;
 
-  const int64_t curr_id = msg->current_lanelet_id;
+  int64_t curr_id = msg->current_lanelet_id;
 
   for (const auto & ll : msg->lanelets) {
     lanelets[ll.id] = ll;
@@ -227,6 +231,55 @@ void LatticePlanningNode::lanelet_update_callback(const lanelet_msgs::msg::Lanel
   corridor_terminals.clear();
   ego_centrelines_.clear();
 
+  const auto & authority = execution_gate_.authority();
+  if (!authority || !car_pose || authority->route_lanelet_ids.empty()) return;
+  const bool changing = execution_command_ && behaviour_msgs::laneChangeIntent(execution_command_->behaviour);
+  const bool detouring = execution_command_ && behaviour_msgs::detourIntent(execution_command_->behaviour);
+  for (auto it = lanelets.begin(); it != lanelets.end();) {
+    if (
+      !behaviour_msgs::containsLane(authority->route_lanelet_ids, it->first) &&
+      !(detouring && behaviour_msgs::containsLane(authority->detour_lanelet_ids, it->first)))
+      it = lanelets.erase(it);
+    else
+      ++it;
+  }
+  // Use fresh geometry, rather than an association label, as the local seed.
+  double best = 2.0;
+  curr_id = -1;
+  const auto & pose = car_pose->pose;
+  const double yaw = tf2::getYaw(pose.orientation);
+  for (auto & [id, lane] : lanelets) {
+    const auto route_position = std::find(authority->route_lanelet_ids.begin(), authority->route_lanelet_ids.end(), id);
+    if (route_position != authority->route_lanelet_ids.end()) {
+      const auto next = std::next(route_position);
+      lane.successor_ids.erase(
+        std::remove_if(
+          lane.successor_ids.begin(),
+          lane.successor_ids.end(),
+          [&](int64_t successor) { return next == authority->route_lanelet_ids.end() || successor != *next; }),
+        lane.successor_ids.end());
+    } else
+      lane.successor_ids.erase(
+        std::remove_if(
+          lane.successor_ids.begin(),
+          lane.successor_ids.end(),
+          [&](int64_t successor) { return !lanelets.count(successor); }),
+        lane.successor_ids.end());
+    for (size_t i = 1; i < lane.centerline.size(); ++i) {
+      const auto & a = lane.centerline[i - 1];
+      const auto & b = lane.centerline[i];
+      const double dx = b.x - a.x, dy = b.y - a.y, size = std::hypot(dx, dy);
+      if (size < 1e-6 || (dx * std::cos(yaw) + dy * std::sin(yaw)) / size < 0.5) continue;
+      const double t =
+        std::clamp(((pose.position.x - a.x) * dx + (pose.position.y - a.y) * dy) / (size * size), 0.0, 1.0);
+      const double distance = std::hypot(pose.position.x - a.x - t * dx, pose.position.y - a.y - t * dy);
+      if (distance < best) {
+        best = distance;
+        curr_id = id;
+      }
+    }
+  }
+  if (curr_id < 0) return;
   const std::vector<std::vector<int64_t>> id_order = get_id_order(curr_id, lanelets);
 
   // Compute velocity-scaled horizon once; shared by all ego-lane variants.
@@ -249,7 +302,7 @@ void LatticePlanningNode::lanelet_update_callback(const lanelet_msgs::msg::Lanel
       // ------------------------------------------------------------------
 
       std::vector<geometry_msgs::msg::Point> centreline_pts;
-      std::vector<int64_t> contributing_ids;
+      std::vector<int64_t> contributing_ids{curr_id};
       bool closest_found = false;
       double arc_length = 0.0;
       std::optional<geometry_msgs::msg::Point> prev_pt;
@@ -299,6 +352,7 @@ void LatticePlanningNode::lanelet_update_callback(const lanelet_msgs::msg::Lanel
       }
 
     } else {
+      if (!changing) continue;
       // ------------------------------------------------------------------
       // Adjacent lane (left or right): generate corridor terminal points
       // at each lookahead horizon for spiral-based lane-change paths.
@@ -351,6 +405,7 @@ void LatticePlanningNode::plan_and_publish_path()
       execution_command_->session,
       execution_command_->epoch,
       execution_command_->route_revision,
+      execution_command_->constraint_generation,
       execution_command_->sequence,
       behaviour_msgs::ExecutionGate::stamp(execution_command_->header.stamp),
       now().nanoseconds()) ||
@@ -387,6 +442,16 @@ void LatticePlanningNode::plan_and_publish_path()
     }
   }
 
+  if (const auto & authority = execution_gate_.authority()) {
+    paths.erase(
+      std::remove_if(
+        paths.begin(),
+        paths.end(),
+        [&](const auto & path) {
+          return !behaviour_msgs::pathMatchesIntent(*authority, *execution_command_, path.lanelet_ids);
+        }),
+      paths.end());
+  }
   if (paths.empty()) {
     RCLCPP_WARN(
       get_logger(),
@@ -476,7 +541,10 @@ std::vector<std::vector<int64_t>> LatticePlanningNode::get_id_order(
       if (succs.empty()) break;
 
       int64_t succ_id = succs.front();
-      if (succ_id < 0 || succ_id == current_id || ll_map.count(succ_id) < 1) break;
+      if (
+        succ_id < 0 || succ_id == current_id || ll_map.count(succ_id) < 1 ||
+        std::find(id_order[lane_idx].begin(), id_order[lane_idx].end(), succ_id) != id_order[lane_idx].end())
+        break;
 
       id_order[lane_idx].push_back(succ_id);
 
@@ -580,10 +648,12 @@ void LatticePlanningNode::publish_final_path(const Path & path)
   path_pub_->publish(path_msg);
   behaviour_msgs::msg::AuthorizedPath authorized;
   authorized.path = path_msg;
+  authorized.lanelet_ids = path.lanelet_ids;
   authorized.session = execution_command_->session;
   authorized.epoch = execution_command_->epoch;
   authorized.route_revision = execution_command_->route_revision;
   authorized.sequence = execution_command_->sequence;
+  authorized.constraint_generation = execution_command_->constraint_generation;
   authorized_path_pub_->publish(authorized);
 }
 

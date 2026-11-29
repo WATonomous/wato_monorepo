@@ -74,7 +74,7 @@ public:
 
     // conditions
     factory.registerNodeType<behaviour::EgoStoppedForDurationCondition>(
-      "EgoStoppedForDuration", logger_.get_child("EgoStoppedForDuration"));
+      "EgoStoppedForDuration", logger_.get_child("EgoStoppedForDuration"), node_->get_clock());
     factory.registerNodeType<behaviour::IsLaneTransitionCondition>(
       "IsLaneTransition", logger_.get_child("IsLaneTransition"));
     factory.registerNodeType<behaviour::OvertakeValidCondition>("OvertakeValid", logger_.get_child("OvertakeValid"));

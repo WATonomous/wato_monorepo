@@ -20,6 +20,7 @@
 #include "behaviour_msgs/execution_gate.hpp"
 #include "behaviour_msgs/msg/authorized_path.hpp"
 #include "behaviour_msgs/msg/execute_behaviour.hpp"
+#include "behaviour_msgs/msg/planning_feedback.hpp"
 #include "lanelet_msgs/msg/current_lane_context.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
 #include "nav_msgs/msg/odometry.hpp"
@@ -59,6 +60,8 @@ private:
 
   // Recomputes and publishes trajectory when new path or costmap arrives
   void update_trajectory();
+  void publish_plan(const wato_trajectory_msgs::msg::Trajectory & trajectory, const std::string & reason);
+  void planning_failure(const std::string & reason);
 
   // Planning core — stateless, holds trajectory config
   std::unique_ptr<TrajectoryCore> core_;
@@ -72,6 +75,8 @@ private:
   // Publishers
   rclcpp_lifecycle::LifecyclePublisher<wato_trajectory_msgs::msg::Trajectory>::SharedPtr traj_pub_;
   rclcpp_lifecycle::LifecyclePublisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;
+  rclcpp_lifecycle::LifecyclePublisher<behaviour_msgs::msg::PlanningFeedback>::SharedPtr planning_feedback_pub_;
+  rclcpp::TimerBase::SharedPtr planning_timer_;
 
   // Subscribers
   rclcpp::Subscription<nav_msgs::msg::Path>::SharedPtr path_sub_;
@@ -93,6 +98,8 @@ private:
   nav_msgs::msg::Path::SharedPtr latest_path_;
   nav_msgs::msg::OccupancyGrid::SharedPtr latest_costmap_;
   std::string bt_requested_behaviour;
+  behaviour_msgs::msg::ExecuteBehaviour::ConstSharedPtr execution_command_;
+  builtin_interfaces::msg::Time odom_stamp_;
 
   // Speed limit from lane context; falls back to config max_speed if unavailable
   double current_speed_limit_mps_{0.0};

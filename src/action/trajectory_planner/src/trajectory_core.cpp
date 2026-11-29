@@ -35,7 +35,8 @@ wato_trajectory_msgs::msg::Trajectory TrajectoryCore::compute_trajectory(
   const nav_msgs::msg::Path & path,
   const nav_msgs::msg::OccupancyGrid & costmap,
   double limit_speed,
-  double current_speed)
+  double current_speed,
+  std::optional<double> mapped_stop_arc)
 {
   wato_trajectory_msgs::msg::Trajectory trajectory;
   trajectory.header = path.header;
@@ -45,6 +46,7 @@ wato_trajectory_msgs::msg::Trajectory TrajectoryCore::compute_trajectory(
   if (path.poses.empty()) {
     return trajectory;
   }
+  trajectory.valid = true;
 
   auto yaw_from_pose = [](const geometry_msgs::msg::Pose & p) {
     const auto & q = p.orientation;
@@ -106,6 +108,13 @@ wato_trajectory_msgs::msg::Trajectory TrajectoryCore::compute_trajectory(
         double v_brake = std::sqrt(2.0 * effective_accel * braking_dist);
         target_speed = std::min(target_speed, v_brake);
       }
+    }
+
+    // A mapped line is independent of obstacle-feed or virtual-wall updates.
+    // The arc target already accounts for the vehicle's front extent and margin.
+    if (mapped_stop_arc) {
+      const double remaining = *mapped_stop_arc - dist_along_path;
+      target_speed = std::min(target_speed, std::sqrt(2.0 * config_.max_tangential_accel * std::max(0.0, remaining)));
     }
 
     // Scale speed down for non-lethal costmap costs

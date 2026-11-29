@@ -113,7 +113,8 @@ std::optional<int64_t> LaneletHandler::findCurrentLaneletId(
   double heading_rad,
   double route_priority_threshold_m,
   double heading_search_radius_m,
-  std::optional<int64_t> previous_lanelet_id) const
+  std::optional<int64_t> previous_lanelet_id,
+  bool use_ego_route) const
 {
   if (!map_) {
     return std::nullopt;
@@ -167,7 +168,7 @@ std::optional<int64_t> LaneletHandler::findCurrentLaneletId(
     active_route_snapshot = active_route_;
   }
 
-  if (!active_route_snapshot.empty()) {
+  if (use_ego_route && !active_route_snapshot.empty()) {
     int64_t best_id = -1;
     double best_dist = std::numeric_limits<double>::max();
     for (const auto & ll : active_route_snapshot) {
@@ -554,7 +555,8 @@ lanelet_msgs::msg::LaneletAhead LaneletHandler::getLaneletAhead(
   double radius_m,
   std::optional<int64_t> previous_lanelet_id,
   double route_priority_threshold_m,
-  double heading_search_radius_m) const
+  double heading_search_radius_m,
+  bool use_ego_route) const
 {
   lanelet_msgs::msg::LaneletAhead msg;
   msg.current_lanelet_id = -1;
@@ -566,7 +568,7 @@ lanelet_msgs::msg::LaneletAhead LaneletHandler::getLaneletAhead(
 
   // Find current lanelet using heading-based selection (with BFS hint if available)
   auto current_id = findCurrentLaneletId(
-    current_pos, heading_rad, route_priority_threshold_m, heading_search_radius_m, previous_lanelet_id);
+    current_pos, heading_rad, route_priority_threshold_m, heading_search_radius_m, previous_lanelet_id, use_ego_route);
   if (!current_id.has_value()) {
     return msg;  // Can't determine reachability without a starting point
   }
@@ -711,8 +713,11 @@ world_model_msgs::msg::SignalAssociation LaneletHandler::associateTrafficLight(
   });
   if (!matches.empty()) {
     result.distance_m = matches[0].distance;
+    result.candidate_way_id = matches[0].way;
+    result.candidate_regulatory_id = matches[0].regulatory;
     if (matches.size() > 1) {
       result.competing_way_id = matches[1].way;
+      result.competing_regulatory_id = matches[1].regulatory;
       result.competing_distance_m = matches[1].distance;
     }
   }
@@ -797,7 +802,7 @@ std::optional<lanelet_msgs::msg::RegulatoryElement> LaneletHandler::getRegulator
     }
 
     // Yield relationships for right_of_way elements
-    if (re_msg.subtype == "right_of_way") {
+    if (re_msg.subtype == "right_of_way" || re_msg.subtype == "all_way_stop") {
       auto yield_lanelets = reg_elem->getParameters<lanelet::ConstLanelet>("yield");
       for (const auto & yield_ll : yield_lanelets) {
         re_msg.yield_lanelet_ids.push_back(yield_ll.id());
@@ -1079,7 +1084,7 @@ void LaneletHandler::populateLaneletRegulatoryElements(
     }
 
     // Extract yield relationships for right_of_way elements
-    if (re_msg.subtype == "right_of_way") {
+    if (re_msg.subtype == "right_of_way" || re_msg.subtype == "all_way_stop") {
       // Get yield lanelets
       auto yield_lanelets = reg_elem->getParameters<lanelet::ConstLanelet>("yield");
       for (const auto & yield_ll : yield_lanelets) {

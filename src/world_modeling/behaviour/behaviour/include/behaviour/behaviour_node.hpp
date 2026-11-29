@@ -32,12 +32,14 @@
 #include <std_srvs/srv/trigger.hpp>
 
 #include "behaviour/behaviour_tree.hpp"
+#include "behaviour/intersection/intersection_core.hpp"
 #include "behaviour/mission/behaviour_core.hpp"
 #include "behaviour_msgs/execution_gate.hpp"
 #include "behaviour_msgs/msg/execute_behaviour.hpp"
 #include "behaviour_msgs/msg/execution_feedback.hpp"
 #include "behaviour_msgs/msg/mission_event.hpp"
 #include "behaviour_msgs/msg/mission_state.hpp"
+#include "behaviour_msgs/msg/planning_feedback.hpp"
 #include "behaviour_msgs/srv/mission_command.hpp"
 #include "lanelet_msgs/msg/current_lane_context.hpp"
 #include "lanelet_msgs/msg/lanelet_ahead.hpp"
@@ -89,6 +91,7 @@ private:
   void update_mission_observations();
   void publish_authority();
   void publish_mission();
+  void update_intersection();
   bool mission_navigable() const;
   bool fresh(const builtin_interfaces::msg::Time & stamp, double max_age = 0.5) const;
   void install_route(const lanelet_msgs::msg::RouteCandidate & route);
@@ -136,6 +139,14 @@ private:
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr ego_odom_incremental_sub_;
 
   std::unique_ptr<mission::BehaviourCore> core_;
+  std::unique_ptr<intersection::IntersectionCore> intersection_core_;
+  intersection::Result intersection_result_;
+  uint64_t constraint_generation_{0};
+  behaviour_msgs::msg::MotionConstraint last_constraint_;
+  world_model_msgs::msg::WorldObjectArray::ConstSharedPtr world_objects_;
+  behaviour_msgs::msg::PlanningFeedback::ConstSharedPtr planning_feedback_;
+  rclcpp::Subscription<world_model_msgs::msg::WorldObjectArray>::SharedPtr world_objects_sub_;
+  rclcpp::Subscription<behaviour_msgs::msg::PlanningFeedback>::SharedPtr planning_feedback_sub_;
   std::deque<mission::Effect> mission_effects_;
   std::optional<mission::Token> fenced_token_;
   bool route_owner_acquired_{false};

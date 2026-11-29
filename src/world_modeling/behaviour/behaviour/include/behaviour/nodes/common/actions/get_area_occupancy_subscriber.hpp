@@ -15,12 +15,14 @@
 #ifndef BEHAVIOUR__NODES__COMMON__ACTIONS__GET_AREA_OCCUPANCY_SUBSCRIBER_HPP_
 #define BEHAVIOUR__NODES__COMMON__ACTIONS__GET_AREA_OCCUPANCY_SUBSCRIBER_HPP_
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include <behaviortree_ros2/bt_topic_sub_node.hpp>
 
+#include "behaviour_msgs/execution_gate.hpp"
 #include "world_model_msgs/msg/area_occupancy.hpp"
 #include "world_model_msgs/msg/area_occupancy_info.hpp"
 
@@ -52,6 +54,24 @@ public:
       return BT::NodeStatus::FAILURE;
     }
 
+    const auto node = node_.lock();
+    if (
+      !node || !behaviour_msgs::ExecutionGate::fresh(
+                 behaviour_msgs::ExecutionGate::stamp(last_msg->header.stamp), node->now().nanoseconds()))
+    {
+      setOutput("areas", std::vector<world_model_msgs::msg::AreaOccupancyInfo>{});
+      setOutput("error_message", "occupancy_source_stale_or_missing");
+      return BT::NodeStatus::FAILURE;
+    }
+    if (std::any_of(last_msg->areas.begin(), last_msg->areas.end(), [&](const auto & area) {
+          return !behaviour_msgs::ExecutionGate::fresh(
+            behaviour_msgs::ExecutionGate::stamp(area.header.stamp), node->now().nanoseconds());
+        }))
+    {
+      setOutput("areas", std::vector<world_model_msgs::msg::AreaOccupancyInfo>{});
+      setOutput("error_message", "occupancy_area_unverified");
+      return BT::NodeStatus::FAILURE;
+    }
     setOutput("areas", last_msg->areas);
     return BT::NodeStatus::SUCCESS;
   }

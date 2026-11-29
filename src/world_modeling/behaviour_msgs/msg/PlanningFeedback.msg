@@ -1,0 +1,10 @@
+std_msgs/Header header
+string session
+uint64 epoch
+uint64 route_revision
+uint64 constraint_generation
+uint64 sequence
+builtin_interfaces/Time path_stamp
+bool output_ready
+bool constraint_applied
+string reason

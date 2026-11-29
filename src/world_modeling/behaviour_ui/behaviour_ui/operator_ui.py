@@ -172,6 +172,17 @@ class OperatorWindow(QtWidgets.QMainWindow):
         self.decision.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         self.decision.setWordWrap(True)
         layout.addWidget(self.decision)
+        self.evidence_group = QtWidgets.QGroupBox("Signal evidence details")
+        self.evidence_group.setCheckable(True)
+        self.evidence_group.setChecked(False)
+        self.evidence_details = QtWidgets.QPlainTextEdit()
+        self.evidence_details.setReadOnly(True)
+        self.evidence_details.setMaximumHeight(120)
+        self.evidence_details.setVisible(False)
+        self.evidence_group.toggled.connect(self.evidence_details.setVisible)
+        details_layout = QtWidgets.QVBoxLayout(self.evidence_group)
+        details_layout.addWidget(self.evidence_details)
+        layout.addWidget(self.evidence_group)
         self.history = QtWidgets.QPlainTextEdit()
         self.history.setReadOnly(True)
         self.history.setMaximumBlockCount(200)
@@ -233,15 +244,52 @@ class OperatorWindow(QtWidgets.QMainWindow):
             )
             or "missing"
         )
+        associations = []
+        for evidence in sorted(
+            decision.signal_observations, key=lambda value: not value.governing
+        ):
+            if not evidence.governing and evidence.association_status == 1:
+                continue
+            transform = evidence.source_to_map
+            point = transform.transform.translation
+            associations.append(
+                f"{evidence.detection_id}: way {evidence.way_id} / group {evidence.regulatory_id} "
+                f"({evidence.colour}, association {evidence.association_status}, {evidence.distance_m:.2f} m); "
+                f"TF {evidence.source_header.frame_id} → {transform.header.frame_id or 'unavailable'} "
+                f"at {evidence.source_header.stamp.sec}.{evidence.source_header.stamp.nanosec:09d} "
+                f"translation ({point.x:.2f}, {point.y:.2f}, {point.z:.2f}); "
+                f"candidates {evidence.candidate_way_id}/{evidence.competing_way_id}"
+            )
+        association_text = (
+            "\n".join(associations[:4]) or "No governing association evidence"
+        )
+        evidence_scroll = self.evidence_details.verticalScrollBar().value()
+        self.evidence_details.setPlainText(association_text)
+        self.evidence_details.verticalScrollBar().setValue(evidence_scroll)
+        signal_control = decision.control_kind == decision.CONTROL_SIGNAL
+        self.evidence_group.setVisible(signal_control)
+        source_text = f" · source stamps {stamps}" if signal_control else ""
+        signal_text = (
+            f"Signals: {', '.join(decision.detection_ids) or 'missing'} · "
+            f"colours {', '.join(decision.observed_colours) or 'missing'}"
+            if signal_control
+            else "Mapped rule: "
+            + {decision.CONTROL_STOP: "Stop sign", decision.CONTROL_YIELD: "Yield"}.get(
+                decision.control_kind, "None selected"
+            )
+        )
         self.decision.setText(
             f"Current decision: {decision.action or state.action}\n"
             f"Why: {decision.explanation or state.reason}\n"
             f"Evidence: group {decision.regulatory_id} · approach {decision.approach_lanelet_id} · "
             f"movement {decision.movement_lanelet_id} · line {decision.stop_line_id} · "
-            f"{decision.signed_distance_m:.1f} m ahead · source stamps {stamps}\n"
-            f"Signals: {', '.join(decision.detection_ids) or 'missing'} · "
-            f"colours {', '.join(decision.observed_colours) or 'missing'} · "
+            f"{decision.signed_distance_m:.1f} m ahead{source_text}\n"
+            f"{signal_text} · "
             f"evidence {'valid' if decision.evidence_valid else 'unverified or missing'}\n"
+            f"Occupancy source: {decision.occupancy_stamp.sec}.{decision.occupancy_stamp.nanosec:09d} · "
+            f"blockers {', '.join(decision.blocker_ids) or 'none reported'} · stop dwell {decision.stop_dwell_s:.1f} s\n"
+            f"Constraint {decision.constraint_generation}: {'applied at consumer' if decision.constraint_applied else 'pending or held by execution guard'}\n"
+            f"Planner: {decision.planning_reason or 'missing'} · execution: {decision.execution_reason or 'missing'}\n"
             f"Waiting for: {decision.waiting_for or 'backend decision'}"
         )
         self.map.show_state(state)

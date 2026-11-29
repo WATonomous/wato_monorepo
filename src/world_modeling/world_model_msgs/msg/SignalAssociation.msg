@@ -16,3 +16,7 @@ int64 regulatory_id
 float64 distance_m
 int64 competing_way_id
 float64 competing_distance_m
+# Nearest candidates are diagnostics, never accepted ownership.
+int64 candidate_way_id
+int64 candidate_regulatory_id
+int64 competing_regulatory_id

@@ -1,0 +1,36 @@
+Starting >>> mpc_controller
+Finished <<< mpc_controller [0.20s]
+
+Summary: 1 package finished [0.30s]
+QStandardPaths: XDG_RUNTIME_DIR not set, defaulting to '/tmp/runtime-root'
+This plugin does not support propagateSizeHints()
+{"step": "Lifecycle world_modeling/world_model", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition world_modeling/world_model 1", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle world_modeling/world_model", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition world_modeling/world_model 3", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle mpc_controller_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition mpc_controller_node 1", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle mpc_controller_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition mpc_controller_node 3", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle lattice_planning_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition lattice_planning_node 1", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle lattice_planning_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition lattice_planning_node 3", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle trajectory_planner_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition trajectory_planner_node 1", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Lifecycle trajectory_planner_node", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+{"step": "Transition trajectory_planner_node 3", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": null}
+This plugin does not support propagateSizeHints()
+{"step": "Reconciliation hold", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": 24}
+{"step": "Submit available", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": 24}
+{"step": "Preview visible", "x": 3.0, "front": 6.5, "speed": 0.0, "reason": 24}
+{"step": "Authorized moving approach", "x": 3.005792275049282, "front": 6.5057922750492825, "speed": 0.12418240029364824, "reason": 12}
+{"step": "Capture permissive trajectory", "x": 12.06047021022962, "front": 15.56047021022962, "speed": 5.0, "reason": 12}
+Traceback (most recent call last):
+  File "/repo/docs/behaviour-v2/reproduction/intersection_demo.py", line 572, in <module>
+    main()
+  File "/repo/docs/behaviour-v2/reproduction/intersection_demo.py", line 419, in main
+    wait(
+  File "/repo/docs/behaviour-v2/reproduction/intersection_demo.py", line 278, in wait
+    raise AssertionError(json.dumps(details))
+AssertionError: {"step": "Applied stop before mapped line", "x": 17.081278148098733, "y": -8.099302586150474e-09, "speed": 0.0, "last_commands": [0.0, 0.0, 0.0, 0.0, 0.0], "phase": 3, "reason": 11, "explanation": "Governing signal is red", "planning": "READY", "execution": "MPC_SOLVE_FAILED: SOLVER_ERROR", "applied": false}

@@ -66,3 +66,12 @@ def find_ego_vehicle(
     vehicles = world.get_actors().filter("vehicle.*")
     ego_vehicles = [v for v in vehicles if v.attributes.get("role_name") == role_name]
     return ego_vehicles[0] if ego_vehicles else None
+
+
+def ros_to_carla_steering(angle: float) -> float:
+    """Convert ROS left-positive steering into CARLA right-positive steering.
+
+    Like the existing yaw conversion, this reflects the lateral axis between
+    the ROS right-handed and CARLA left-handed coordinate systems.
+    """
+    return -angle

@@ -17,6 +17,7 @@
 #include <catch2/catch_all.hpp>
 #include <wato_test/wato_test.hpp>
 
+#include "trajectory_planner/stop_constraint.hpp"
 #include "trajectory_planner/trajectory_core.hpp"
 
 namespace wato
@@ -160,4 +161,59 @@ TEST_CASE_METHOD(
   REQUIRE_FALSE(result.has_value());
 }
 
+TEST_CASE(
+  "Mapped stop arc caps the existing velocity profile independently of virtual walls", "[trajectory_core][mapped_stop]")
+{
+  trajectory_planner::TrajectoryConfig cfg;
+  trajectory_planner::TrajectoryCore core(cfg);
+  std::vector<double> positions;
+  for (int i = 0; i <= 120; ++i) positions.push_back(i * 0.25);
+  auto grid = make_empty_grid();
+  grid.info.width = 160;
+  grid.data.assign(grid.info.width * grid.info.height, 0);
+  const auto trajectory = core.compute_trajectory(make_straight_path(positions), grid, 5, 2, 10.0);
+  REQUIRE(trajectory.valid);
+  REQUIRE(trajectory.points.size() == positions.size());
+  for (const auto & point : trajectory.points) {
+    if (point.pose.position.x >= 10)
+      CHECK(point.max_speed == 0);
+    else
+      CHECK(point.max_speed * point.max_speed <= 4 * (10 - point.pose.position.x) + 1e-6);
+  }
+  CHECK(trajectory.points[8].max_speed > 0);
+  const auto before_path = core.compute_trajectory(make_straight_path(positions), grid, 5, 2, -1.0);
+  for (const auto & point : before_path.points) CHECK(point.max_speed == 0);
+}
+
+TEST_CASE("A mapped line beyond the local horizon permits bounded upstream progress", "[trajectory_core][mapped_stop]")
+{
+  behaviour_msgs::msg::MotionConstraint target;
+  target.active = true;
+  target.approach_lanelet_id = 102;
+  target.front_offset_m = 3.5;
+  target.front_position.x = 6.5;
+  target.signed_distance_m = 31.5;
+  geometry_msgs::msg::Point a, b;
+  a.x = b.x = 38;
+  a.y = -1.5;
+  b.y = 1.5;
+  target.stop_line = {a, b};
+  auto path = make_straight_path({2, 4, 10, 20, 30, 34});
+  const auto beyond = trajectory_planner::projectStopConstraint(path, {101, 102}, {101, 102, 103}, target, 3.5);
+  REQUIRE(beyond.valid);
+  REQUIRE(beyond.arc);
+  CHECK(*beyond.arc == Catch::Approx(28));
+  const auto entering = trajectory_planner::projectStopConstraint(
+    make_straight_path({2, 4, 20, 30, 38, 45}), {101, 102, 103}, {101, 102, 103}, target, 3.5);
+  REQUIRE(entering.valid);
+  CHECK(*entering.arc == Catch::Approx(32));
+  path = make_straight_path({2, 4, 20, 30, 38, 45});
+  for (auto & pose : path.poses) pose.pose.position.y = 4;
+  CHECK_FALSE(trajectory_planner::projectStopConstraint(path, {101, 102, 103}, {101, 102, 103}, target, 3.5).valid);
+  // A different upstream road may cross the same XY line before reaching the
+  // intended approach. Its route order, rather than that crossing, governs.
+  const auto earlier = trajectory_planner::projectStopConstraint(path, {101}, {101, 102, 103}, target, 3.5);
+  CHECK(earlier.valid);
+  CHECK_FALSE(trajectory_planner::projectStopConstraint(path, {101}, {101, 102, 103}, target, 2.5).valid);
+}
 }  // namespace wato

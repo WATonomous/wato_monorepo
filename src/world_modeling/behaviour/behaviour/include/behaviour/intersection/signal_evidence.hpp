@@ -57,11 +57,17 @@ inline behaviour_msgs::msg::IntersectionDecision signalEvidence(
       unmatched = true;
     const bool same_group = association.regulatory_id == regulatory_id || object.regulatory_element.id == regulatory_id;
     const int64_t way = association.way_id > 0 ? association.way_id : object.matched_way_id;
-    if (!same_group || std::find(governing_ways.begin(), governing_ways.end(), way) == governing_ways.end()) continue;
-    relevant = true;
-    result.detection_ids.push_back(object.detection.id);
-    result.observation_stamps.push_back(object.detection.header.stamp);
-    result.observation_frames.push_back(object.detection.header.frame_id);
+    const bool accepted_governing =
+      same_group && std::find(governing_ways.begin(), governing_ways.end(), way) != governing_ways.end();
+    const bool ambiguous_governing =
+      association.status == Association::AMBIGUOUS &&
+      ((association.candidate_regulatory_id == regulatory_id &&
+        std::find(governing_ways.begin(), governing_ways.end(), association.candidate_way_id) !=
+          governing_ways.end()) ||
+       (association.competing_regulatory_id == regulatory_id &&
+        std::find(governing_ways.begin(), governing_ways.end(), association.competing_way_id) != governing_ways.end()));
+    const bool governing = accepted_governing || ambiguous_governing;
+    if (!governing && association.status == Association::NOT_EVALUATED) continue;
     std::string colour;
     if (colour_index < object.detection.results.size()) {
       const auto & hypothesis = object.detection.results[colour_index].hypothesis;
@@ -70,7 +76,29 @@ inline behaviour_msgs::msg::IntersectionDecision signalEvidence(
     }
     std::transform(colour.begin(), colour.end(), colour.begin(), [](unsigned char c) { return std::tolower(c); });
     if (colour == "amber") colour = "yellow";
-    result.observed_colours.push_back(colour.empty() ? "unknown" : colour);
+    behaviour_msgs::msg::SignalObservation evidence;
+    evidence.detection_id = object.detection.id;
+    evidence.source_header = object.detection.header;
+    evidence.source_to_map = association.source_to_map;
+    evidence.map_position = association.map_position;
+    evidence.association_status = association.status;
+    evidence.way_id = association.way_id;
+    evidence.regulatory_id = association.regulatory_id;
+    evidence.candidate_way_id = association.candidate_way_id;
+    evidence.candidate_regulatory_id = association.candidate_regulatory_id;
+    evidence.competing_way_id = association.competing_way_id;
+    evidence.competing_regulatory_id = association.competing_regulatory_id;
+    evidence.distance_m = association.distance_m;
+    evidence.competing_distance_m = association.competing_distance_m;
+    evidence.colour = colour.empty() ? "unknown" : colour;
+    evidence.governing = governing;
+    result.signal_observations.push_back(evidence);
+    if (!governing) continue;
+    relevant = true;
+    result.detection_ids.push_back(object.detection.id);
+    result.observation_stamps.push_back(object.detection.header.stamp);
+    result.observation_frames.push_back(object.detection.header.frame_id);
+    result.observed_colours.push_back(evidence.colour);
     const auto & source = object.detection.header;
     const int64_t stamp = static_cast<int64_t>(source.stamp.sec) * 1000000000 + source.stamp.nanosec;
     if (
