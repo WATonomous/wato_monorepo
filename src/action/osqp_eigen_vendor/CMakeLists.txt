@@ -74,11 +74,6 @@ macro(build_osqp_eigen_vendor)
         ${CMAKE_CURRENT_BINARY_DIR}/osqp_eigen_vendor-config.cmake
         @ONLY
     )
-    configure_file(
-        ${CMAKE_CURRENT_SOURCE_DIR}/env_hook/osqp_eigen_vendor_paths.sh.in
-        ${CMAKE_CURRENT_BINARY_DIR}/osqp_eigen_vendor_paths.sh
-        @ONLY
-    )
 
     install(
         FILES ${CMAKE_CURRENT_BINARY_DIR}/osqp_eigen_vendor-config.cmake
@@ -93,9 +88,16 @@ endmacro()
 find_package(osqp_eigen_vendor QUIET NO_CMAKE_PACKAGE_REGISTRY)
 if(FORCE_BUILD_VENDOR_PKG OR NOT osqp_eigen_vendor_FOUND)
     build_osqp_eigen_vendor()
-    ament_environment_hooks(${CMAKE_CURRENT_BINARY_DIR}/osqp_eigen_vendor_paths.sh)
 else()
     message(STATUS "Found existing osqp_eigen_vendor installation, skipping build.")
 endif()
+
+# Refresh runtime paths even when an existing vendor installation is reused.
+configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/env_hook/osqp_eigen_vendor_paths.sh.in
+    ${CMAKE_CURRENT_BINARY_DIR}/osqp_eigen_vendor_paths.sh
+    @ONLY
+)
+ament_environment_hooks(${CMAKE_CURRENT_BINARY_DIR}/osqp_eigen_vendor_paths.sh)
 
 ament_package()

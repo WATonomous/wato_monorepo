@@ -17,6 +17,8 @@
 #include <memory>
 #include <string>
 
+#include "behaviour_msgs/execution_gate.hpp"
+#include "behaviour_msgs/msg/authorized_path.hpp"
 #include "behaviour_msgs/msg/execute_behaviour.hpp"
 #include "lanelet_msgs/msg/current_lane_context.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
@@ -81,6 +83,11 @@ private:
   // TF — used to transform path into costmap frame when frames differ
   std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
   std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
+
+  behaviour_msgs::ExecutionGate execution_gate_;
+  behaviour_msgs::msg::AuthorizedPath::ConstSharedPtr authorized_path_;
+  rclcpp::Subscription<behaviour_msgs::msg::ExecutionAuthority>::SharedPtr authority_sub_;
+  rclcpp::Subscription<behaviour_msgs::msg::AuthorizedPath>::SharedPtr authorized_path_sub_;
 
   // Cached latest inputs from upstream nodes
   nav_msgs::msg::Path::SharedPtr latest_path_;

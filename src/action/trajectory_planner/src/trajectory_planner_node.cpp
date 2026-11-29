@@ -94,6 +94,26 @@ TrajectoryPlannerNode::CallbackReturn TrajectoryPlannerNode::on_configure(const 
 
   // Publishers — activated separately in on_activate
   traj_pub_ = create_publisher<wato_trajectory_msgs::msg::Trajectory>(traj_pub_topic, 10);
+  authority_sub_ = create_subscription<behaviour_msgs::msg::ExecutionAuthority>(
+    "/behaviour/authority",
+    rclcpp::QoS(1).transient_local().reliable(),
+    [this](behaviour_msgs::msg::ExecutionAuthority::ConstSharedPtr msg) {
+      execution_gate_.update(*msg, now().nanoseconds());
+    });
+  authorized_path_sub_ = create_subscription<behaviour_msgs::msg::AuthorizedPath>(
+    "/behaviour/authorized_path", 10, [this](behaviour_msgs::msg::AuthorizedPath::ConstSharedPtr msg) {
+      if (execution_gate_.permits(
+            msg->session,
+            msg->epoch,
+            msg->route_revision,
+            msg->sequence,
+            behaviour_msgs::ExecutionGate::stamp(msg->path.header.stamp),
+            now().nanoseconds()))
+      {
+        authorized_path_ = msg;
+        latest_path_ = std::make_shared<nav_msgs::msg::Path>(msg->path);
+      }
+    });
   marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(marker_pub_topic, 10);
 
   // Subscribers
@@ -163,7 +183,7 @@ TrajectoryPlannerNode::CallbackReturn TrajectoryPlannerNode::on_shutdown(const r
 
 void TrajectoryPlannerNode::path_callback(const nav_msgs::msg::Path::SharedPtr msg)
 {
-  latest_path_ = msg;
+  (void)msg;  // Untagged paths remain a visualization/legacy topic, never execution input.
 }
 
 void TrajectoryPlannerNode::costmap_callback(const nav_msgs::msg::OccupancyGrid::SharedPtr msg)
@@ -186,11 +206,35 @@ void TrajectoryPlannerNode::odom_callback(const nav_msgs::msg::Odometry::ConstSh
 
 void TrajectoryPlannerNode::bt_callback(const behaviour_msgs::msg::ExecuteBehaviour::ConstSharedPtr & msg)
 {
-  bt_requested_behaviour = msg->behaviour;
+  if (execution_gate_.permits(
+        msg->session,
+        msg->epoch,
+        msg->route_revision,
+        msg->sequence,
+        behaviour_msgs::ExecutionGate::stamp(msg->header.stamp),
+        now().nanoseconds()))
+  {
+    bt_requested_behaviour = msg->behaviour;
+  }
 }
 
 void TrajectoryPlannerNode::update_trajectory()
 {
+  if (
+    !authorized_path_ ||
+    !execution_gate_.permits(
+      authorized_path_->session,
+      authorized_path_->epoch,
+      authorized_path_->route_revision,
+      authorized_path_->sequence,
+      behaviour_msgs::ExecutionGate::stamp(authorized_path_->path.header.stamp),
+      now().nanoseconds()) ||
+    !latest_costmap_ ||
+    !behaviour_msgs::ExecutionGate::fresh(
+      behaviour_msgs::ExecutionGate::stamp(latest_costmap_->header.stamp), now().nanoseconds()))
+  {
+    return;
+  }
   // Wait until all inputs are ready before computing
   if (!latest_path_ || !latest_costmap_ || !core_ || current_speed_mps < 0.0 || bt_requested_behaviour.empty()) {
     return;
@@ -243,7 +287,12 @@ void TrajectoryPlannerNode::update_trajectory()
     traj.points[i].pose = latest_path_->poses[i].pose;
   }
 
-  // Publish trajectory
+  // Preserve the source path age and execution identity through the final consumer.
+  traj.header.stamp = authorized_path_->path.header.stamp;
+  traj.session = authorized_path_->session;
+  traj.epoch = authorized_path_->epoch;
+  traj.route_revision = authorized_path_->route_revision;
+  traj.sequence = authorized_path_->sequence;
   traj_pub_->publish(traj);
 
   // Visualization

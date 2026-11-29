@@ -79,7 +79,7 @@ public:
         lanelet_msgs::srv::RouteControl::Response::SharedPtr response) {
         if (
           request->operation == lanelet_msgs::srv::RouteControl::Request::CLEAR &&
-          (!feedback_ || !feedback_->held || feedback_->session != request->session ||
+          (!feedback_ || !feedback_->held || !feedback_->ready || feedback_->session != request->session ||
            feedback_->epoch != request->epoch || !fresh(feedback_->header.stamp)))
         {
           response->reason = "execution_hold_unverified";

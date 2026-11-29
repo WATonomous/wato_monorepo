@@ -19,7 +19,9 @@
 #include <vector>
 
 #include "ackermann_msgs/msg/ackermann_drive_stamped.hpp"
+#include "behaviour_msgs/execution_gate.hpp"
 #include "behaviour_msgs/msg/execute_behaviour.hpp"
+#include "behaviour_msgs/msg/execution_feedback.hpp"
 #include "mpc_controller/mpc_core.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "nav_msgs/msg/path.hpp"
@@ -97,6 +99,11 @@ private:
   // ---- TF ----
   std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
   std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
+
+  behaviour_msgs::ExecutionGate execution_gate_{true};
+  behaviour_msgs::msg::ExecutionAuthority::ConstSharedPtr incoming_authority_;
+  rclcpp::Subscription<behaviour_msgs::msg::ExecutionAuthority>::SharedPtr authority_sub_;
+  rclcpp_lifecycle::LifecyclePublisher<behaviour_msgs::msg::ExecutionFeedback>::SharedPtr feedback_pub_;
 
   // ---- Trajectory state ----
   wato_trajectory_msgs::msg::Trajectory::SharedPtr latest_trajectory_;

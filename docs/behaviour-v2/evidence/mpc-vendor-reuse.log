@@ -1,0 +1,6 @@
+Starting >>> osqp_eigen_vendor
+Finished <<< osqp_eigen_vendor [0.35s]
+
+Summary: 1 package finished [0.44s]
+/ws/install/world_model/lib:/ws/install/behaviour/lib:/ws/install/world_model_msgs/lib:/ws/install/trajectory_planner/lib:/ws/install/mpc_controller/lib:/ws/install/ackermann_pure_pursuit/lib:/ws/install/wato_trajectory_msgs/lib:/ws/install/wato_test/lib:/ws/install/wato_lifecycle_manager/lib:/ws/install/osqp_eigen_vendor/opt/osqp_eigen_vendor/lib:/ws/install/lattice_planning/lib:/ws/install/lattice_planning_msgs/lib:/ws/install/lanelet_msgs/lib:/ws/install/costmap_msgs/lib:/ws/install/behaviour_msgs/lib:/ws/install/behaviortree_ros2_vendor/opt/behaviortree_ros2_vendor/lib:/opt/ros/jazzy/lib/x86_64-linux-gnu:/opt/ros/jazzy/lib
+MPC component loads with the reused vendor installation

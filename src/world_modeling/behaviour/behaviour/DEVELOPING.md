@@ -89,8 +89,6 @@ In XML, reference those BT-only values with `{@bt.*}`.
 
    | Node                   | Port           | Value                                      |
    | ---------------------- | -------------- | ------------------------------------------ |
-   | `GetShortestRoute`     | `service_name` | `/world_modeling/get_shortest_route`       |
-   | `SetRoute`             | `service_name` | `/world_modeling/set_route`                |
    | `GetAreaOccupancy`     | `service_name` | `/world_modeling/get_area_occupancy`       |
    | `GetWorldObjects`      | `service_name` | `/world_modeling/get_world_objects_enriched` |
    | `SpawnWall`            | `service_name` | `/world_modeling/spawn_wall`               |
@@ -101,6 +99,14 @@ In XML, reference those BT-only values with `{@bt.*}`.
    - build: `colcon build --packages-up-to behaviour`
    - launch: `ros2 launch world_modeling_bringup world_modeling.launch.yaml`
    - verify no BT runtime errors (port/type/registration mismatches are common).
+
+### Mission ownership
+
+Route service clients belong to `BehaviourNode`. `MissionWork` executes effects from the plain
+C++ core and callbacks return typed events. `MissionNavigable` reads the current phase/hold,
+and `RecordArrival` reports arrival without clearing route state. Do not add direct route writes
+or arrival resets to XML. The SetRoute/GetShortestRoute node registrations are retained for
+legacy tree loading, but SetRoute no longer mutates the world model.
 
 ### Intersection behavior notes
 

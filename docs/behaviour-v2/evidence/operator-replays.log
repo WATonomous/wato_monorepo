@@ -1,0 +1,112 @@
+QStandardPaths: XDG_RUNTIME_DIR not set, defaulting to '/tmp/runtime-root'
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+[
+  {
+    "case": "Expired cleanup stays cancelled until explicit Reset",
+    "clear_calls": 1
+  },
+  {
+    "case": "A replaced by B; stale A rejected",
+    "A": "1795967282114107691-324089851:2:3",
+    "B": "1795967282114107691-324089851:2:4"
+  },
+  {
+    "case": "Cancel clears B preview",
+    "candidate_id": ""
+  },
+  {
+    "case": "Exact candidate committed",
+    "candidate": "1795967282114107691-324089851:2:6",
+    "revision": 3
+  },
+  {
+    "case": "BT to lattice to trajectory to pure_pursuit",
+    "revision": 3,
+    "trajectory_epoch": 2,
+    "maximum_commanded_speed": 0.07509700208902359
+  },
+  {
+    "case": "Verified route loss reroutes through safe handoff",
+    "previous_revision": 3,
+    "replacement_revision": 4
+  },
+  {
+    "case": "UI close and reconnect preserves mission",
+    "revision": 4
+  },
+  {
+    "case": "Freshly stamped old commands and trajectories cannot move after Stop",
+    "old_epoch": 2,
+    "current_epoch": 3
+  },
+  {
+    "case": "Stale UI blocks ordinary commands; Stop and Reset complete"
+  },
+  {
+    "case": "Stop racing Confirm cannot resume motion",
+    "epoch": 5
+  },
+  {
+    "case": "BT arrival verifies standstill, retains route until explicit Reset",
+    "arrival_revision": 7,
+    "reset_revision": 8
+  }
+]
+QStandardPaths: XDG_RUNTIME_DIR not set, defaulting to '/tmp/runtime-root'
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+This plugin does not support propagateSizeHints()
+[
+  {
+    "case": "A replaced by B; stale A rejected",
+    "A": "1795967311827450673-101820475:1:2",
+    "B": "1795967311827450673-101820475:1:3"
+  },
+  {
+    "case": "Cancel clears B preview",
+    "candidate_id": ""
+  },
+  {
+    "case": "Exact candidate committed",
+    "candidate": "1795967311827450673-101820475:1:5",
+    "revision": 3
+  },
+  {
+    "case": "BT to lattice to trajectory to mpc",
+    "revision": 3,
+    "trajectory_epoch": 1,
+    "maximum_commanded_speed": 0.058850742876529694
+  },
+  {
+    "case": "Verified route loss reroutes through safe handoff",
+    "previous_revision": 3,
+    "replacement_revision": 4
+  },
+  {
+    "case": "UI close and reconnect preserves mission",
+    "revision": 4
+  },
+  {
+    "case": "Freshly stamped old commands and trajectories cannot move after Stop",
+    "old_epoch": 1,
+    "current_epoch": 2
+  },
+  {
+    "case": "Stale UI blocks ordinary commands; Stop and Reset complete"
+  },
+  {
+    "case": "Stop racing Confirm cannot resume motion",
+    "epoch": 4
+  },
+  {
+    "case": "BT arrival verifies standstill, retains route until explicit Reset",
+    "arrival_revision": 7,
+    "reset_revision": 8
+  }
+]

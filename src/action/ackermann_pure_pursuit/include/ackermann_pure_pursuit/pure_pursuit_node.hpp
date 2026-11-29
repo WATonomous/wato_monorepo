@@ -21,7 +21,9 @@
 
 #include "ackermann_msgs/msg/ackermann_drive_stamped.hpp"
 #include "ackermann_pure_pursuit/pure_pursuit_math.hpp"
+#include "behaviour_msgs/execution_gate.hpp"
 #include "behaviour_msgs/msg/execute_behaviour.hpp"
+#include "behaviour_msgs/msg/execution_feedback.hpp"
 #include "geometry_msgs/msg/point_stamped.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/timer.hpp"
@@ -138,6 +140,11 @@ private:
   rclcpp::Subscription<behaviour_msgs::msg::ExecuteBehaviour>::SharedPtr bt_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::TimerBase::SharedPtr control_timer_;
+
+  behaviour_msgs::ExecutionGate execution_gate_{true};
+  behaviour_msgs::msg::ExecutionAuthority::ConstSharedPtr incoming_authority_;
+  rclcpp::Subscription<behaviour_msgs::msg::ExecutionAuthority>::SharedPtr authority_sub_;
+  rclcpp_lifecycle::LifecyclePublisher<behaviour_msgs::msg::ExecutionFeedback>::SharedPtr feedback_pub_;
 
   // State
   wato_trajectory_msgs::msg::Trajectory::SharedPtr latest_trajectory_;

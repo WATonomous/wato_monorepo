@@ -28,10 +28,8 @@ namespace world_model
 {
 
 /**
- * @brief Service to set a route destination.
- *
- * Gets ego position from TF, finds nearest lanelets to ego and goal,
- * computes the route, and caches it in LaneletHandler for GetShortestRoute queries.
+ * @brief Deprecated route entry point, retained to report a useful rejection.
+ * Mission commands own preparation and approval through the route transaction services.
  */
 class SetRouteService : public InterfaceBase
 {
@@ -47,11 +45,7 @@ public:
 
 private:
   /**
-   * @brief Handles a SetRoute service request.
-   *
-   * Looks up ego position via TF, finds the nearest lanelet to ego and to the
-   * requested goal point, computes the shortest route between them, and caches
-   * it in LaneletHandler for subsequent GetShortestRoute and RouteAhead queries.
+   * @brief Rejects direct active-route mutation outside the mission owner.
    *
    * @param request Contains the goal_point position.
    * @param response Populated with current/goal lanelet IDs and success flag.
@@ -60,44 +54,11 @@ private:
     lanelet_msgs::srv::SetRoute::Request::ConstSharedPtr request,
     lanelet_msgs::srv::SetRoute::Response::SharedPtr response)
   {
+    (void)request;
     response->success = false;
     response->current_lanelet_id = -1;
     response->goal_lanelet_id = -1;
-
-    if (!lanelet_->isMapLoaded()) {
-      response->error_message = "map_not_loaded";
-      return;
-    }
-
-    auto ego_point = ego_pose_.getEgoPoint();
-    if (!ego_point.has_value()) {
-      response->error_message = "tf_lookup_failed";
-      RCLCPP_WARN(node_->get_logger(), "SetRoute TF lookup failed");
-      return;
-    }
-
-    auto ego_lanelet_id = lanelet_->findNearestLaneletId(*ego_point);
-    if (!ego_lanelet_id.has_value()) {
-      response->error_message = "ego_lanelet_not_found";
-      return;
-    }
-    response->current_lanelet_id = *ego_lanelet_id;
-
-    auto goal_lanelet_id = lanelet_->findNearestLaneletId(request->goal_point);
-    if (!goal_lanelet_id.has_value()) {
-      response->error_message = "goal_lanelet_not_found";
-      return;
-    }
-    response->goal_lanelet_id = *goal_lanelet_id;
-
-    if (!lanelet_->setActiveRoute(*ego_lanelet_id, *goal_lanelet_id)) {
-      response->error_message = "no_route_exists";
-      return;
-    }
-
-    response->success = true;
-    RCLCPP_INFO(
-      node_->get_logger(), "Route set: lanelet %ld -> %ld", response->current_lanelet_id, response->goal_lanelet_id);
+    response->error_message = "use_behaviour_mission_command";
   }
 
   rclcpp_lifecycle::LifecycleNode * node_;

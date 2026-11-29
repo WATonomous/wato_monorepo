@@ -14,6 +14,12 @@
 ---
 launch:
   - arg:
+      name: operator_ui
+      default: "false"
+      description: Open the independent Qt mission operator window
+
+
+  - arg:
       name: config_file
       default: $(find-pkg-share world_modeling_bringup)/config/world_model_sim.yaml
       description: Path to the world_model configuration file
@@ -456,3 +462,13 @@ launch:
           value: 4.0
         - name: bond_enabled
           value: $(var bond_enabled)
+
+  - node:
+      if: $(var operator_ui)
+      pkg: behaviour_ui
+      exec: operator_ui
+      name: operator_ui
+      output: screen
+      param:
+        - name: use_sim_time
+          value: $(var use_sim_time)

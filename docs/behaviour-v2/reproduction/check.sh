@@ -22,6 +22,9 @@ colcon build --base-paths \
   /repo/src/world_modeling/world_model_msgs \
   /repo/src/world_modeling/behaviour_msgs \
   /repo/src/world_modeling/costmap_msgs \
+  /repo/src/action/wato_trajectory_msgs \
+  /repo/src/action/lattice_planning_msgs \
+  /repo/src/action/osqp_eigen_vendor \
   /repo/src/world_modeling/behaviour/behaviortree_ros2_vendor \
   --cmake-args -DBUILD_TESTING=OFF
 source /ws/install/setup.bash
@@ -30,13 +33,28 @@ colcon build --base-paths \
   /repo/src/wato_test \
   /repo/src/world_modeling/world_model \
   /repo/src/world_modeling/behaviour/behaviour \
+  /repo/src/world_modeling/behaviour_ui \
+  /repo/src/world_modeling/world_modeling_bringup \
+  /repo/src/infrastructure/wato_lifecycle_manager \
+  /repo/src/action/lattice_planning \
+  /repo/src/action/trajectory_planner \
+  /repo/src/action/ackermann_pure_pursuit \
+  /repo/src/action/mpc_controller \
   --cmake-args -DBUILD_TESTING=ON
 source /ws/install/setup.bash
 colcon test --base-paths \
   /repo/src/world_modeling/world_model \
   /repo/src/world_modeling/behaviour/behaviour \
+  /repo/src/action/trajectory_planner \
+  /repo/src/action/ackermann_pure_pursuit \
+  /repo/src/action/mpc_controller \
   --event-handlers console_direct+ --return-code-on-test-failure
 colcon test-result --verbose
+
+ROS_DOMAIN_ID=146 QT_QPA_PLATFORM=offscreen python3 /repo/docs/behaviour-v2/reproduction/operator_demo.py \
+  --check-delayed-cleanup
+ROS_DOMAIN_ID=146 QT_QPA_PLATFORM=offscreen python3 /repo/docs/behaviour-v2/reproduction/operator_demo.py \
+  --controller mpc --output /tmp/eve-operator-demo-mpc
 
 # Compile the diagnosis fixture against the original production headers, even
 # after the implementation removes or changes those interfaces.

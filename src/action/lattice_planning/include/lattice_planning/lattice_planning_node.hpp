@@ -25,6 +25,8 @@
 #include <visualization_msgs/msg/marker.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 
+#include "behaviour_msgs/execution_gate.hpp"
+#include "behaviour_msgs/msg/authorized_path.hpp"
 #include "behaviour_msgs/msg/execute_behaviour.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "lanelet_msgs/msg/lanelet_ahead.hpp"
@@ -118,6 +120,13 @@ private:
   std::optional<geometry_msgs::msg::PoseStamped> car_pose;
   std::optional<PathPoint> car_frenet_point;
   std::unordered_map<int64_t, int> preferred_lanelets;
+
+  behaviour_msgs::ExecutionGate execution_gate_;
+  behaviour_msgs::msg::ExecuteBehaviour::ConstSharedPtr execution_command_;
+  rclcpp::Time lanelets_stamp_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time odom_stamp_{0, 0, RCL_ROS_TIME};
+  rclcpp::Subscription<behaviour_msgs::msg::ExecutionAuthority>::SharedPtr authority_sub_;
+  rclcpp_lifecycle::LifecyclePublisher<behaviour_msgs::msg::AuthorizedPath>::SharedPtr authorized_path_pub_;
 
   // subscribers
   rclcpp::Subscription<lanelet_msgs::msg::RouteAhead>::SharedPtr route_ahead_sub_;

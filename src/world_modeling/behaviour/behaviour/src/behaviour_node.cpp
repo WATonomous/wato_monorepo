@@ -23,6 +23,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
+
 #include "behaviour/utils/types.hpp"
 
 namespace behaviour
@@ -67,11 +69,8 @@ BehaviourNode::BehaviourNode(const rclcpp::NodeOptions & options)
 void BehaviourNode::init()
 {
   load_params();
+  init_mission();
   rebuild_tree();
-
-  clear_walls_client_group_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
-  clear_walls_client_ =
-    this->create_client<std_srvs::srv::Trigger>("clear_walls", rclcpp::ServicesQoS(), clear_walls_client_group_);
 
   auto tick_period = std::chrono::milliseconds(static_cast<int64_t>(1000.0 / rate_hz_));
   // timer to tick the behaviour tree
@@ -154,40 +153,19 @@ void BehaviourNode::rebuild_tree()
   tree_->updateBlackboard("bt.intersection_lookahead_m", intersection_lookahead_m_);
   tree_->updateBlackboard("bt.goal_reached_mode", goal_reached_mode_);
   tree_->updateBlackboard("bt.goal_reached_threshold_m", goal_reached_threshold_m_);
-}
-
-bool BehaviourNode::clear_virtual_walls(std::string & error_message)
-{
-  if (!clear_walls_client_group_ || !clear_walls_client_) {
-    error_message = "clear_walls client is not initialized";
-    return false;
-  }
-
-  if (!clear_walls_client_->wait_for_service(std::chrono::milliseconds(wait_for_service_timeout_ms_))) {
-    error_message = "Timed out waiting for clear_walls service";
-    return false;
-  }
-
-  auto request = std::make_shared<std_srvs::srv::Trigger::Request>();
-  auto future = clear_walls_client_->async_send_request(request);
-
-  if (future.wait_for(std::chrono::milliseconds(service_timeout_ms_)) != std::future_status::ready) {
-    error_message = "Timed out waiting for clear_walls response";
-    return false;
-  }
-
-  const auto response = future.get();
-  if (!response) {
-    error_message = "clear_walls service returned no response";
-    return false;
-  }
-
-  if (!response->success) {
-    error_message = response->message.empty() ? "clear_walls service returned failure" : response->message;
-    return false;
-  }
-
-  return true;
+  tree_->updateBlackboard("mission.work", std::function<void()>([this]() { step_mission(); }));
+  tree_->updateBlackboard("mission.navigable", std::function<bool()>([this]() { return mission_navigable(); }));
+  tree_->updateBlackboard("mission.arrived", std::function<void()>([this]() {
+                            if (odom_ && fresh(odom_->header.stamp))
+                              dispatch_mission(mission::Arrived{core_->state().route_revision});
+                            publish_authority();
+                          }));
+  if (lane_context_) tree_->updateBlackboard("current_lane_ctx", lane_context_);
+  if (route_ahead_) route_ahead_callback(route_ahead_);
+  if (lanelets_ahead_) lanelet_ahead_callback(lanelets_ahead_);
+  if (odom_) tree_->updateBlackboard("ego_odom", odom_);
+  if (incremental_odom_) tree_->updateBlackboard("ego_odom_incremental", incremental_odom_);
+  if (committed_) install_route(*committed_);
 }
 
 void BehaviourNode::reset_callback(
@@ -195,43 +173,43 @@ void BehaviourNode::reset_callback(
   std::shared_ptr<std_srvs::srv::Trigger::Response> response)
 {
   (void)request;
-
-  try {
-    load_params();
-
-    std::string clear_error;
-    if (!clear_virtual_walls(clear_error)) {
-      response->success = false;
-      response->message = "Failed to clear costmap walls: " + clear_error;
-      RCLCPP_ERROR(this->get_logger(), "%s", response->message.c_str());
-      return;
-    }
-
-    rebuild_tree();
-
-    response->success = true;
-    response->message = "Behaviour tree reset complete and all virtual walls cleared.";
-    RCLCPP_INFO(this->get_logger(), "Behaviour tree reset via reset_bt service.");
-  } catch (const std::exception & e) {
-    response->success = false;
-    response->message = std::string("Failed to reset behaviour tree: ") + e.what();
-    RCLCPP_ERROR(this->get_logger(), "%s", response->message.c_str());
-  }
+  dispatch_mission(mission::Tick{now().nanoseconds()});
+  const auto result = dispatch_mission(mission::Reset{});
+  response->success = result.accepted;
+  response->message =
+    result.accepted ? "Reset accepted; waiting for hold and cleanup" : mission::toString(result.reason);
+  publish_authority();
+  publish_mission();
 }
 
 void BehaviourNode::goal_point_callback(const geometry_msgs::msg::PointStamped::SharedPtr msg)
 {
-  tree_->updateBlackboard("requested_gp", msg);
-  RCLCPP_INFO(this->get_logger(), "New goal received: x=%.2f, y=%.2f", msg->point.x, msg->point.y);
+  auto request = std::make_shared<behaviour_msgs::srv::MissionCommand::Request>();
+  request->command_id = core_->state().token.session + ":goal-topic:" + std::to_string(++goal_input_sequence_);
+  request->command = request->SUBMIT_GOAL;
+  request->session = core_->state().token.session;
+  request->epoch = core_->state().token.epoch;
+  request->observed_state_stamp = now();
+  request->goal = *msg;
+  auto response = std::make_shared<behaviour_msgs::srv::MissionCommand::Response>();
+  mission_command(request, response);
 }
 
 void BehaviourNode::lane_context_callback(const lanelet_msgs::msg::CurrentLaneContext::SharedPtr msg)
 {
+  lane_context_ = msg;
   tree_->updateBlackboard("current_lane_ctx", msg);
 }
 
 void BehaviourNode::route_ahead_callback(const lanelet_msgs::msg::RouteAhead::SharedPtr msg)
 {
+  if (!fresh(msg->header.stamp)) return;
+  if (
+    route_ahead_ && fresh(route_ahead_->header.stamp) &&
+    behaviour_msgs::ExecutionGate::stamp(msg->header.stamp) <
+      behaviour_msgs::ExecutionGate::stamp(route_ahead_->header.stamp))
+    return;
+  route_ahead_ = msg;
   auto route_ahead_index_map = std::make_shared<std::unordered_map<int64_t, std::size_t>>();
   route_ahead_index_map->reserve(msg->lanelets.size());
   for (std::size_t i = 0; i < msg->lanelets.size(); ++i) {
@@ -244,6 +222,7 @@ void BehaviourNode::route_ahead_callback(const lanelet_msgs::msg::RouteAhead::Sh
 
 void BehaviourNode::lanelet_ahead_callback(const lanelet_msgs::msg::LaneletAhead::SharedPtr msg)
 {
+  lanelets_ahead_ = msg;
   auto lanelets_ahead_index_map = std::make_shared<std::unordered_map<int64_t, std::size_t>>();
   lanelets_ahead_index_map->reserve(msg->lanelets.size());
   for (std::size_t i = 0; i < msg->lanelets.size(); ++i) {
@@ -256,11 +235,26 @@ void BehaviourNode::lanelet_ahead_callback(const lanelet_msgs::msg::LaneletAhead
 
 void BehaviourNode::odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg)
 {
-  tree_->updateBlackboard("ego_odom", msg);
+  odom_ = msg;
+  if (msg->header.frame_id != map_frame_) {
+    try {
+      geometry_msgs::msg::PoseStamped pose;
+      pose.header = msg->header;
+      pose.pose = msg->pose.pose;
+      const auto normalized = tf_buffer_->transform(pose, map_frame_);
+      odom_ = std::make_shared<nav_msgs::msg::Odometry>(*msg);
+      odom_->header = normalized.header;
+      odom_->pose.pose = normalized.pose;
+    } catch (const tf2::TransformException &) {
+      odom_.reset();
+    }
+  }
+  tree_->updateBlackboard("ego_odom", odom_);
 }
 
 void BehaviourNode::odom_incremental_callback(const nav_msgs::msg::Odometry::SharedPtr msg)
 {
+  incremental_odom_ = msg;
   tree_->updateBlackboard("ego_odom_incremental", msg);
 }
 
@@ -270,10 +264,20 @@ void BehaviourNode::odom_incremental_callback(const nav_msgs::msg::Odometry::Sha
 void BehaviourNode::tick_tree_callback()
 {
   try {
-    // tick tree
+    dispatch_mission(mission::Tick{now().nanoseconds()});
+    if (rebuild_pending_) {
+      rebuild_pending_ = false;
+      rebuild_tree();
+    }
+    update_mission_observations();
+    publish_authority();
     tree_->tick();
+    publish_mission();
   } catch (const std::exception & e) {
     RCLCPP_ERROR(this->get_logger(), "Behavior Tree tick failed: %s", e.what());
+    dispatch_mission(mission::ExecutionFailed{});
+    publish_authority();
+    publish_mission();
   }
 }
 

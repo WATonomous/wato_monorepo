@@ -18,8 +18,12 @@
 #include <tf2_ros/buffer.h>
 #include <tf2_ros/transform_listener.h>
 
+#include <chrono>
+#include <deque>
 #include <memory>
+#include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
@@ -28,9 +32,19 @@
 #include <std_srvs/srv/trigger.hpp>
 
 #include "behaviour/behaviour_tree.hpp"
+#include "behaviour/mission/behaviour_core.hpp"
+#include "behaviour_msgs/execution_gate.hpp"
+#include "behaviour_msgs/msg/execute_behaviour.hpp"
+#include "behaviour_msgs/msg/execution_feedback.hpp"
+#include "behaviour_msgs/msg/mission_event.hpp"
+#include "behaviour_msgs/msg/mission_state.hpp"
+#include "behaviour_msgs/srv/mission_command.hpp"
 #include "lanelet_msgs/msg/current_lane_context.hpp"
 #include "lanelet_msgs/msg/lanelet_ahead.hpp"
 #include "lanelet_msgs/msg/route_ahead.hpp"
+#include "lanelet_msgs/srv/commit_route.hpp"
+#include "lanelet_msgs/srv/prepare_route.hpp"
+#include "lanelet_msgs/srv/route_control.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 
 namespace behaviour
@@ -69,12 +83,19 @@ private:
    */
   void rebuild_tree();
 
-  /**
-   * @brief Clears all virtual walls from the costmap before rebuilding the BT.
-   * @param error_message Populated when the clear-walls request fails.
-   * @return true when the wall clear service succeeds.
-   */
-  bool clear_virtual_walls(std::string & error_message);
+  void init_mission();
+  mission::Result dispatch_mission(const mission::Event & event);
+  void step_mission();
+  void update_mission_observations();
+  void publish_authority();
+  void publish_mission();
+  bool mission_navigable() const;
+  bool fresh(const builtin_interfaces::msg::Time & stamp, double max_age = 0.5) const;
+  void install_route(const lanelet_msgs::msg::RouteCandidate & route);
+  void begin_cleanup(const mission::Cleanup & effect);
+  void mission_command(
+    const behaviour_msgs::srv::MissionCommand::Request::SharedPtr request,
+    behaviour_msgs::srv::MissionCommand::Response::SharedPtr response);
 
   // service callbacks
   void reset_callback(
@@ -104,7 +125,6 @@ private:
   // ROS Communications
   rclcpp::TimerBase::SharedPtr tick_tree_timer_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_bt_srv_;
-  rclcpp::CallbackGroup::SharedPtr clear_walls_client_group_;
   rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr clear_walls_client_;
 
   // Subs
@@ -114,6 +134,48 @@ private:
   rclcpp::Subscription<geometry_msgs::msg::PointStamped>::SharedPtr goal_point_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr ego_odom_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr ego_odom_incremental_sub_;
+
+  std::unique_ptr<mission::BehaviourCore> core_;
+  std::deque<mission::Effect> mission_effects_;
+  std::optional<mission::Token> fenced_token_;
+  bool route_owner_acquired_{false};
+  bool fence_busy_{false};
+  bool handoff_hold_{false};
+  bool rebuild_pending_{false};
+  uint64_t authority_sequence_{0};
+  uint64_t goal_input_sequence_{0};
+  uint64_t event_sequence_{0};
+  uint8_t last_phase_{0};
+  std::string material_state_;
+  std::optional<lanelet_msgs::msg::RouteCandidate> preview_;
+  std::optional<lanelet_msgs::msg::RouteCandidate> committed_;
+  lanelet_msgs::msg::CurrentLaneContext::SharedPtr lane_context_;
+  lanelet_msgs::msg::RouteAhead::SharedPtr route_ahead_;
+  lanelet_msgs::msg::LaneletAhead::SharedPtr lanelets_ahead_;
+  nav_msgs::msg::Odometry::SharedPtr odom_;
+  nav_msgs::msg::Odometry::SharedPtr incremental_odom_;
+  behaviour_msgs::msg::ExecutionFeedback::ConstSharedPtr execution_feedback_;
+  behaviour_msgs::msg::ExecutionAuthority::SharedPtr authority_;
+  std::chrono::steady_clock::time_point last_feedback_receipt_{};
+  std::chrono::steady_clock::time_point last_epoch_change_{};
+  std::chrono::steady_clock::time_point fence_sent_{};
+  int64_t fence_request_id_{0};
+  std::string last_command_id_;
+  uint8_t last_command_{0};
+  mission::Token last_command_token_;
+  bool command_accepted_{false};
+  bool command_completed_{false};
+  std::string command_reason_;
+  std::unordered_map<std::string, behaviour_msgs::srv::MissionCommand::Response> command_results_;
+  rclcpp::Client<lanelet_msgs::srv::PrepareRoute>::SharedPtr prepare_client_;
+  rclcpp::Client<lanelet_msgs::srv::CommitRoute>::SharedPtr commit_client_;
+  rclcpp::Client<lanelet_msgs::srv::RouteControl>::SharedPtr route_control_client_;
+  rclcpp::Service<behaviour_msgs::srv::MissionCommand>::SharedPtr mission_command_srv_;
+  rclcpp::Publisher<behaviour_msgs::msg::MissionState>::SharedPtr mission_state_pub_;
+  rclcpp::Publisher<behaviour_msgs::msg::MissionEvent>::SharedPtr mission_event_pub_;
+  rclcpp::Publisher<behaviour_msgs::msg::ExecutionAuthority>::SharedPtr authority_pub_;
+  rclcpp::Publisher<behaviour_msgs::msg::ExecuteBehaviour>::SharedPtr stop_pub_;
+  rclcpp::Subscription<behaviour_msgs::msg::ExecutionFeedback>::SharedPtr feedback_sub_;
 
   // Configuration
   std::string tree_file_path_;

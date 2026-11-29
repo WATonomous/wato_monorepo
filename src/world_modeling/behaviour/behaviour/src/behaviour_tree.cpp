@@ -14,6 +14,7 @@
 
 #include "behaviour/behaviour_tree.hpp"
 
+#include <functional>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -56,6 +57,20 @@ void BehaviourTree::registerNodes()
   common_registrar.register_nodes(factory_, params);
   intersection_registrar.register_nodes(factory_, params);
   lane_navigation_registrar.register_nodes(factory_, params);
+  factory_.registerSimpleAction("MissionWork", [](BT::TreeNode & node) {
+    static_cast<const BT::TreeNode &>(node).config().blackboard->get<std::function<void()>>("mission.work")();
+    return BT::NodeStatus::SUCCESS;
+  });
+  factory_.registerSimpleCondition("MissionNavigable", [](BT::TreeNode & node) {
+    return static_cast<const BT::TreeNode &>(node).config().blackboard->get<std::function<bool()>>(
+             "mission.navigable")()
+             ? BT::NodeStatus::SUCCESS
+             : BT::NodeStatus::FAILURE;
+  });
+  factory_.registerSimpleAction("RecordArrival", [](BT::TreeNode & node) {
+    static_cast<const BT::TreeNode &>(node).config().blackboard->get<std::function<void()>>("mission.arrived")();
+    return BT::NodeStatus::SUCCESS;
+  });
 }
 
 void BehaviourTree::buildTree(const std::string & tree_file_path)

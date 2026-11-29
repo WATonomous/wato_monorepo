@@ -51,6 +51,7 @@ add_library(${PROJECT_NAME}_lib SHARED
   src/behaviour_node.cpp
   src/behaviour_tree.cpp
   src/mission/behaviour_core.cpp
+  src/mission/mission_runtime.cpp
 )
 
 target_include_directories(${PROJECT_NAME}_lib
@@ -145,6 +146,8 @@ if(BUILD_TESTING)
     src/mission/behaviour_core.cpp
   )
   target_include_directories(test_behaviour_core PRIVATE include)
+  ament_add_gtest(test_execution_gate test/test_execution_gate.cpp)
+  target_link_libraries(test_execution_gate ${behaviour_msgs_TARGETS})
 endif()
 
 ament_package()

@@ -1,0 +1,8 @@
+QStandardPaths: XDG_RUNTIME_DIR not set, defaulting to '/tmp/runtime-root'
+Traceback (most recent call last):
+  File "/repo/docs/behaviour-v2/reproduction/operator_demo.py", line 704, in <module>
+    main()
+  File "/repo/docs/behaviour-v2/reproduction/operator_demo.py", line 404, in main
+    assert clear_calls[0] == 0, "Expired cleanup ran after service appeared"
+           ^^^^^^^^^^^^^^^^^^^
+AssertionError: Expired cleanup ran after service appeared

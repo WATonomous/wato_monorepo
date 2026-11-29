@@ -19,6 +19,7 @@
   <exec_depend>costmap</exec_depend>
   <exec_depend>costmap_markers</exec_depend>
   <exec_depend>behaviour</exec_depend>
+  <exec_depend>behaviour_ui</exec_depend>
   <exec_depend>behaviour_markers</exec_depend>
   <exec_depend>eidos</exec_depend>
   <exec_depend>eidos_transform</exec_depend>

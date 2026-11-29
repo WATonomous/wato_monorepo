@@ -104,6 +104,14 @@ PurePursuitNode::CallbackReturn PurePursuitNode::on_configure(const rclcpp_lifec
   status_pub_ =
     create_publisher<wato_trajectory_msgs::msg::ControllerStatus>(controller_status_topic_, rclcpp::QoS(10));
 
+  feedback_pub_ = create_publisher<behaviour_msgs::msg::ExecutionFeedback>("/behaviour/execution_feedback", 10);
+  authority_sub_ = create_subscription<behaviour_msgs::msg::ExecutionAuthority>(
+    "/behaviour/authority",
+    rclcpp::QoS(1).transient_local().reliable(),
+    [this](behaviour_msgs::msg::ExecutionAuthority::ConstSharedPtr msg) {
+      incoming_authority_ = msg;
+      execution_gate_.update(*msg, now().nanoseconds());
+    });
   trajectory_sub_ = create_subscription<wato_trajectory_msgs::msg::Trajectory>(
     trajectory_topic_, rclcpp::QoS(10), std::bind(&PurePursuitNode::trajectoryCallback, this, std::placeholders::_1));
   bt_sub_ = create_subscription<behaviour_msgs::msg::ExecuteBehaviour>(
@@ -176,6 +184,7 @@ PurePursuitNode::CallbackReturn PurePursuitNode::on_activate(const rclcpp_lifecy
   ackermann_pub_->on_activate();
   idle_pub_->on_activate();
   status_pub_->on_activate();
+  feedback_pub_->on_activate();
 
   const auto period = std::chrono::duration<double>(1.0 / control_rate_hz_);
   control_timer_ = create_wall_timer(
@@ -187,7 +196,9 @@ PurePursuitNode::CallbackReturn PurePursuitNode::on_activate(const rclcpp_lifecy
 
 PurePursuitNode::CallbackReturn PurePursuitNode::on_deactivate(const rclcpp_lifecycle::State & /*state*/)
 {
+  publishStandby();
   control_timer_.reset();
+  feedback_pub_->on_deactivate();
   ackermann_pub_->on_deactivate();
   idle_pub_->on_deactivate();
   status_pub_->on_deactivate();
@@ -198,6 +209,10 @@ PurePursuitNode::CallbackReturn PurePursuitNode::on_deactivate(const rclcpp_life
 
 PurePursuitNode::CallbackReturn PurePursuitNode::on_cleanup(const rclcpp_lifecycle::State & /*state*/)
 {
+  authority_sub_.reset();
+  feedback_pub_.reset();
+  execution_gate_ = behaviour_msgs::ExecutionGate(true);
+  incoming_authority_.reset();
   ackermann_pub_.reset();
   idle_pub_.reset();
   status_pub_.reset();
@@ -215,6 +230,10 @@ PurePursuitNode::CallbackReturn PurePursuitNode::on_cleanup(const rclcpp_lifecyc
 PurePursuitNode::CallbackReturn PurePursuitNode::on_shutdown(const rclcpp_lifecycle::State & /*state*/)
 {
   control_timer_.reset();
+  authority_sub_.reset();
+  feedback_pub_.reset();
+  execution_gate_ = behaviour_msgs::ExecutionGate(true);
+  incoming_authority_.reset();
   ackermann_pub_.reset();
   idle_pub_.reset();
   status_pub_.reset();
@@ -229,6 +248,16 @@ PurePursuitNode::CallbackReturn PurePursuitNode::on_shutdown(const rclcpp_lifecy
 
 void PurePursuitNode::trajectoryCallback(const wato_trajectory_msgs::msg::Trajectory::SharedPtr msg)
 {
+  if (!execution_gate_.permits(
+        msg->session,
+        msg->epoch,
+        msg->route_revision,
+        msg->sequence,
+        behaviour_msgs::ExecutionGate::stamp(msg->header.stamp),
+        now().nanoseconds()))
+  {
+    return;
+  }
   latest_trajectory_ = msg;
   last_trajectory_time_ = now();
 }
@@ -265,7 +294,16 @@ double PurePursuitNode::getWheelbase()
 
 void PurePursuitNode::bt_callback(const behaviour_msgs::msg::ExecuteBehaviour::ConstSharedPtr & msg)
 {
-  bt_requested_behaviour_ = msg->behaviour;
+  if (execution_gate_.permits(
+        msg->session,
+        msg->epoch,
+        msg->route_revision,
+        msg->sequence,
+        behaviour_msgs::ExecutionGate::stamp(msg->header.stamp),
+        now().nanoseconds()))
+  {
+    bt_requested_behaviour_ = msg->behaviour;
+  }
 }
 
 bool PurePursuitNode::buildPathInReferenceFrame(
@@ -351,6 +389,18 @@ void PurePursuitNode::publishStandby()
 
 void PurePursuitNode::controlCallback()
 {
+  if (
+    !latest_trajectory_ || !execution_gate_.permits(
+                             latest_trajectory_->session,
+                             latest_trajectory_->epoch,
+                             latest_trajectory_->route_revision,
+                             latest_trajectory_->sequence,
+                             behaviour_msgs::ExecutionGate::stamp(latest_trajectory_->header.stamp),
+                             now().nanoseconds()))
+  {
+    publishStandby();
+    return;
+  }
   // --- Idle / standby gate ---
   bool is_idle = !latest_trajectory_ || latest_trajectory_->points.empty() ||
                  (now() - last_trajectory_time_).seconds() > idle_timeout_sec_ || bt_requested_behaviour_.empty();
@@ -502,6 +552,9 @@ void PurePursuitNode::controlCallback()
 void PurePursuitNode::publishAckermannMsg(
   std::string frame_id, double speed, double steering_angle, bool invert_steering)
 {
+  if (!execution_gate_.live(now().nanoseconds()) || execution_gate_.authority()->hold) {
+    speed = 0.0;
+  }
   ackermann_msgs::msg::AckermannDriveStamped cmd;
   cmd.header.stamp = now();
   cmd.header.frame_id = frame_id;
@@ -509,6 +562,22 @@ void PurePursuitNode::publishAckermannMsg(
   cmd.drive.speed = speed;
 
   ackermann_pub_->publish(cmd);
+  behaviour_msgs::msg::ExecutionFeedback feedback;
+  feedback.header = cmd.header;
+  const auto & accepted = execution_gate_.authority();
+  if (accepted) {
+    feedback.session = accepted->session;
+    feedback.epoch = accepted->epoch;
+    feedback.route_revision = accepted->route_revision;
+  } else if (incoming_authority_) {
+    feedback.session = incoming_authority_->session;
+    feedback.epoch = incoming_authority_->epoch;
+    feedback.route_revision = incoming_authority_->route_revision;
+  }
+  feedback.ready = execution_gate_.live(now().nanoseconds());
+  feedback.held = std::isfinite(speed) && std::abs(speed) < 1e-6;
+  feedback.commanded_speed = speed;
+  feedback_pub_->publish(feedback);
 }
 
 }  // namespace ackermann_pure_pursuit

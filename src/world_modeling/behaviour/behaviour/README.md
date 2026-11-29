@@ -10,6 +10,23 @@ The three main behaviours the behaviour tree currently handles are:
 - **Lane navigation** (following route, safe lane changes)
 - **Intersection** (traffic light, stop sign, yield)
 
+## Mission authority and operator commands
+
+`BehaviourCore` is the sole owner of mission phase. The root tree coordinates node-owned work
+and navigates only when the core authorizes it. Startup reconciles hold; Submit Goal computes a
+preview, Confirm commits the exact displayed candidate, Stop invalidates pending work, and an
+explicit terminal Reset waits for fresh standstill/hold evidence and cleanup.
+
+The existing `goal_point` input submits a preview. Use the independent
+[operator window](../../behaviour_ui/README.md) to view and confirm it, or call the typed
+`/behaviour/command` service with the current session, epoch, candidate ID and state stamp from
+`/behaviour/state`. Stop accepts stale client state. `/behaviour/events` records material changes.
+The backend continues independently when the operator window closes.
+
+The existing planners and controllers carry an execution session, epoch and route revision.
+Untagged or obsolete commands and trajectories do not authorize movement. The mission
+[implementation record](../../../../docs/behaviour-v2/README.md) contains test evidence and remaining work.
+
 ## Parameters
 
 There is more comments and info under `/config/param.yaml`
@@ -57,12 +74,14 @@ There is more comments and info under `/config/param.yaml`
 
 ## Services Called
 
-Service names are set directly in the XML tree files (see [DEVELOPING.md](DEVELOPING.md)).
+Route clients remain in `BehaviourNode`; the BT work leaf coordinates their typed effects.
+Intersection service names remain in XML (see [DEVELOPING.md](DEVELOPING.md)).
 
 | XML `service_name`                         | Type                                 | Description                         |
 | ------------------------------------------ | ------------------------------------ | ----------------------------------- |
-| `/world_modeling/get_shortest_route`       | `lanelet_msgs/GetShortestRoute`      | Get route from ego to goal          |
-| `/world_modeling/set_route`                | `lanelet_msgs/SetRoute`              | Set the active route                |
+| `/world_modeling/prepare_route` | `lanelet_msgs/PrepareRoute` | Compute a candidate without changing the active route |
+| `/world_modeling/commit_route` | `lanelet_msgs/CommitRoute` | Commit the exact approved candidate after context validation |
+| `/world_modeling/route_control` | `lanelet_msgs/RouteControl` | Fence old work and reconcile/clear routes after verified hold |
 | `/world_modeling/get_area_occupancy`       | `world_model_msgs/GetAreaOccupancy`  | Get occupancy of defined areas      |
 | `/world_modeling/get_world_objects_enriched` | `world_model_msgs/GetWorldObjectsEnriched` | Get all tracked world objects (enriched) |
 | `/world_modeling/spawn_wall`               | `costmap_msgs/SpawnWall`             | Create virtual wall at stop lines   |
@@ -72,17 +91,22 @@ Service names are set directly in the XML tree files (see [DEVELOPING.md](DEVELO
 
 | Service Name                  | Type                 | Description                                                        |
 | ---------------------------- | -------------------- | ------------------------------------------------------------------ |
-| `/world_modeling/reset_bt`   | `std_srvs/Trigger`   | Clears costmap virtual walls, then rebuilds the BT and runtime blackboard state |
+| `/world_modeling/reset_bt` | `std_srvs/Trigger` | Requests a terminal mission Reset; acceptance is distinct from cleanup completion |
+| `/behaviour/command` | `behaviour_msgs/MissionCommand` | Submit, Confirm, Cancel Preview, Stop, Cancel Active Route or Reset |
 
 ## Reset BT Service
 
 The behaviour node exposes a `std_srvs/Trigger` service named `reset_bt`.
 
 - Under `world_modeling_bringup`, the behaviour node runs in the `world_modeling` namespace, so the default resolved service name is `/world_modeling/reset_bt`.
-- Under the standalone [behaviour.launch.yaml](launch/behaviour.launch.yaml), the node has no namespace, so the default resolved service name is `/reset_bt`.
+- For a node started without a namespace, the default resolved service name is `/reset_bt`.
 - If the launch file remaps `reset_bt`, use the remapped service name instead.
 
-Calling this service first requests `clear_walls` from the costmap node. If that succeeds, it rebuilds the behaviour tree from the installed XML and replaces the in-process blackboard. Static BT configuration is re-seeded immediately; runtime entries such as goal, route, lane context, and odometry are repopulated by the next incoming subscriber callbacks.
+Reset is accepted only from `Stopped` or `GoalReached` with fresh verified hold. Acceptance
+invalidates previous work and requests hold for the new epoch. Once fresh standstill and matching
+hold feedback are verified, the node clears virtual walls and reconciles/clears the world model
+route, then rebuilds the tree. `/behaviour/state` reports completion as `Standby`; the Trigger
+response reports acceptance. A failed or missing cleanup response leaves EVE held.
 
 ### From Terminal
 
@@ -120,13 +144,16 @@ The main tree (`main_tree.xml`) includes modular subtrees:
 
 | Subtree               | Description                              |
 | --------------------- | ---------------------------------------- |
-| `lane_navigation.xml` | Lane following and lane change logic     |
-| `intersection.xml`    | Intersection detection and routing       |
+| `subtrees/lane_navigation/root.xml` | Lane following and lane change logic     |
+| `subtrees/intersection/root.xml` | Intersection detection and routing       |
 | `stop_sign.xml`       | Stop sign behavior (stop, wait, proceed) |
 | `traffic_light.xml`   | Traffic light state handling             |
 | `yield.xml`           | Yield sign behavior                      |
 
 ## Diagrams
+
+These diagrams describe the legacy XML flow. The main tree now dispatches mission work and
+reads core phase/hold; route mutation and arrival cleanup are no longer owned by XML.
 
 ### Root Tree
 

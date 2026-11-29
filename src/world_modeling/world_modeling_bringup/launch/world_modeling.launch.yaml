@@ -7,6 +7,12 @@
 ---
 launch:
   - arg:
+      name: operator_ui
+      default: "false"
+      description: Open the independent Qt mission operator window
+
+
+  - arg:
       name: mapping
       default: "false"
       description: "Run in mapping mode (eidos only, no planning/costmap stack)"
@@ -262,6 +268,8 @@ launch:
       output: screen
       param:
         - from: $(find-pkg-share behaviour)/config/params.yaml
+        - name: use_sim_time
+          value: $(var use_sim_time)
       ros_args: "--log-level world_modeling.behaviour_node:=$(var log_bt)"
       remap:
         - from: execute_behaviour
@@ -273,6 +281,8 @@ launch:
           to: clear_walls
         - from: route_ahead
           to: lanelet/route_ahead
+        - from: lanelet_ahead
+          to: lanelet/lanelet_ahead
         - from: lane_context
           to: lanelet/lane_context
         - from: world_objects
@@ -411,3 +421,13 @@ launch:
           value: 4.0
         - name: bond_enabled
           value: false
+
+  - node:
+      if: $(var operator_ui)
+      pkg: behaviour_ui
+      exec: operator_ui
+      name: operator_ui
+      output: screen
+      param:
+        - name: use_sim_time
+          value: $(var use_sim_time)

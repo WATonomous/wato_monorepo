@@ -148,6 +148,14 @@ MpcControllerNode::CallbackReturn MpcControllerNode::on_configure(const rclcpp_l
   idle_pub_ = create_publisher<std_msgs::msg::Bool>(idle_topic, rclcpp::QoS(10));
   predicted_path_pub_ = create_publisher<nav_msgs::msg::Path>(predicted_path_topic, rclcpp::QoS(10));
 
+  feedback_pub_ = create_publisher<behaviour_msgs::msg::ExecutionFeedback>("/behaviour/execution_feedback", 10);
+  authority_sub_ = create_subscription<behaviour_msgs::msg::ExecutionAuthority>(
+    "/behaviour/authority",
+    rclcpp::QoS(1).transient_local().reliable(),
+    [this](behaviour_msgs::msg::ExecutionAuthority::ConstSharedPtr msg) {
+      incoming_authority_ = msg;
+      execution_gate_.update(*msg, now().nanoseconds());
+    });
   // Subscribers
   trajectory_sub_ = create_subscription<wato_trajectory_msgs::msg::Trajectory>(
     trajectory_topic, rclcpp::QoS(10), std::bind(&MpcControllerNode::trajectory_callback, this, std::placeholders::_1));
@@ -163,6 +171,7 @@ MpcControllerNode::CallbackReturn MpcControllerNode::on_configure(const rclcpp_l
 MpcControllerNode::CallbackReturn MpcControllerNode::on_activate(const rclcpp_lifecycle::State &)
 {
   ackermann_pub_->on_activate();
+  feedback_pub_->on_activate();
   idle_pub_->on_activate();
   predicted_path_pub_->on_activate();
 
@@ -177,7 +186,9 @@ MpcControllerNode::CallbackReturn MpcControllerNode::on_activate(const rclcpp_li
 
 MpcControllerNode::CallbackReturn MpcControllerNode::on_deactivate(const rclcpp_lifecycle::State &)
 {
+  publish_ackermann(base_frame_, 0.0, standby_steering_);
   control_timer_.reset();
+  feedback_pub_->on_deactivate();
   ackermann_pub_->on_deactivate();
   idle_pub_->on_deactivate();
   predicted_path_pub_->on_deactivate();
@@ -188,6 +199,10 @@ MpcControllerNode::CallbackReturn MpcControllerNode::on_deactivate(const rclcpp_
 
 MpcControllerNode::CallbackReturn MpcControllerNode::on_cleanup(const rclcpp_lifecycle::State &)
 {
+  authority_sub_.reset();
+  feedback_pub_.reset();
+  execution_gate_ = behaviour_msgs::ExecutionGate(true);
+  incoming_authority_.reset();
   ackermann_pub_.reset();
   idle_pub_.reset();
   predicted_path_pub_.reset();
@@ -206,6 +221,10 @@ MpcControllerNode::CallbackReturn MpcControllerNode::on_cleanup(const rclcpp_lif
 MpcControllerNode::CallbackReturn MpcControllerNode::on_shutdown(const rclcpp_lifecycle::State &)
 {
   control_timer_.reset();
+  authority_sub_.reset();
+  feedback_pub_.reset();
+  execution_gate_ = behaviour_msgs::ExecutionGate(true);
+  incoming_authority_.reset();
   ackermann_pub_.reset();
   idle_pub_.reset();
   predicted_path_pub_.reset();
@@ -221,6 +240,16 @@ MpcControllerNode::CallbackReturn MpcControllerNode::on_shutdown(const rclcpp_li
 
 void MpcControllerNode::trajectory_callback(const wato_trajectory_msgs::msg::Trajectory::SharedPtr msg)
 {
+  if (!execution_gate_.permits(
+        msg->session,
+        msg->epoch,
+        msg->route_revision,
+        msg->sequence,
+        behaviour_msgs::ExecutionGate::stamp(msg->header.stamp),
+        now().nanoseconds()))
+  {
+    return;
+  }
   latest_trajectory_ = msg;
   last_trajectory_time_ = now();
 }
@@ -232,7 +261,16 @@ void MpcControllerNode::odom_callback(const nav_msgs::msg::Odometry::ConstShared
 
 void MpcControllerNode::bt_callback(const behaviour_msgs::msg::ExecuteBehaviour::ConstSharedPtr & msg)
 {
-  bt_requested_behaviour_ = msg->behaviour;
+  if (execution_gate_.permits(
+        msg->session,
+        msg->epoch,
+        msg->route_revision,
+        msg->sequence,
+        behaviour_msgs::ExecutionGate::stamp(msg->header.stamp),
+        now().nanoseconds()))
+  {
+    bt_requested_behaviour_ = msg->behaviour;
+  }
 }
 
 void MpcControllerNode::control_callback()
@@ -240,8 +278,16 @@ void MpcControllerNode::control_callback()
   std_msgs::msg::Bool idle_msg;
 
   // Idle checks (same logic as pure pursuit)
-  bool is_idle = !latest_trajectory_ || latest_trajectory_->points.empty() ||
-                 (now() - last_trajectory_time_).seconds() > idle_timeout_sec_ || bt_requested_behaviour_.empty();
+  bool is_idle = !latest_trajectory_ ||
+                 !execution_gate_.permits(
+                   latest_trajectory_->session,
+                   latest_trajectory_->epoch,
+                   latest_trajectory_->route_revision,
+                   latest_trajectory_->sequence,
+                   behaviour_msgs::ExecutionGate::stamp(latest_trajectory_->header.stamp),
+                   now().nanoseconds()) ||
+                 latest_trajectory_->points.empty() || (now() - last_trajectory_time_).seconds() > idle_timeout_sec_ ||
+                 bt_requested_behaviour_.empty();
 
   if (is_idle || (!disable_standby_ && bt_requested_behaviour_ == standby_msg_)) {
     idle_msg.data = true;
@@ -304,12 +350,29 @@ void MpcControllerNode::control_callback()
 
 void MpcControllerNode::publish_ackermann(const std::string & frame_id, double speed, double steering_angle)
 {
+  if (!execution_gate_.live(now().nanoseconds()) || execution_gate_.authority()->hold) speed = 0.0;
   ackermann_msgs::msg::AckermannDriveStamped cmd;
   cmd.header.stamp = now();
   cmd.header.frame_id = frame_id;
   cmd.drive.steering_angle = invert_steering_ ? -steering_angle : steering_angle;
   cmd.drive.speed = speed;
   ackermann_pub_->publish(cmd);
+  behaviour_msgs::msg::ExecutionFeedback feedback;
+  feedback.header = cmd.header;
+  const auto & accepted = execution_gate_.authority();
+  if (accepted) {
+    feedback.session = accepted->session;
+    feedback.epoch = accepted->epoch;
+    feedback.route_revision = accepted->route_revision;
+  } else if (incoming_authority_) {
+    feedback.session = incoming_authority_->session;
+    feedback.epoch = incoming_authority_->epoch;
+    feedback.route_revision = incoming_authority_->route_revision;
+  }
+  feedback.ready = execution_gate_.live(now().nanoseconds());
+  feedback.held = std::isfinite(speed) && std::abs(speed) < 1e-6;
+  feedback.commanded_speed = speed;
+  feedback_pub_->publish(feedback);
 }
 
 void MpcControllerNode::publish_predicted_path(const std::vector<StateVec> & states)

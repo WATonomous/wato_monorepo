@@ -22,7 +22,8 @@
 #include <behaviortree_ros2/bt_topic_pub_node.hpp>
 
 #include "behaviour/utils/ports.hpp"
-#include "behaviour_msgs/msg/execute_behaviour.hpp"  // Assuming msg equivalent exists
+#include "behaviour_msgs/msg/execute_behaviour.hpp"
+#include "behaviour_msgs/msg/execution_authority.hpp"
 
 namespace behaviour
 {
@@ -41,6 +42,7 @@ public:
   {
     return providedBasicPorts(
       {BT::InputPort<std::string>("behaviour", "The behaviour to execute"),
+       BT::InputPort<behaviour_msgs::msg::ExecutionAuthority::SharedPtr>("authority"),
        BT::InputPort<std::vector<int64_t>>("preferred_lanelet_ids")});
   }
 
@@ -64,7 +66,14 @@ public:
       RCLCPP_DEBUG(node_->get_logger(), "[%s] No preferred lanelet IDs provided on port", name().c_str());
     }
 
-    msg.behaviour = behaviour.value();
+    const auto authority = ports::tryGetPtr<behaviour_msgs::msg::ExecutionAuthority>(*this, "authority");
+    if (!authority) return false;
+    msg.header = authority->header;
+    msg.session = authority->session;
+    msg.epoch = authority->epoch;
+    msg.route_revision = authority->route_revision;
+    msg.sequence = authority->sequence;
+    msg.behaviour = authority->hold ? "standby" : behaviour.value();
     msg.preferred_lanelet_ids =
       preferred_lanelet_ids.has_value() ? preferred_lanelet_ids.value() : std::vector<int64_t>{};
 

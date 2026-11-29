@@ -1,7 +1,8 @@
 # EVE behaviour v2 implementation record
 
 The full objective is in [goal-objective.md](goal-objective.md). This branch is in progress;
-the mission core and transaction foundation are implemented, but the full handoff is not complete.
+the mission flow, operator client and execution fences are integrated. Intersection fixes and
+CARLA acceptance remain; the full handoff is not complete.
 
 ## Baseline and diagnosis
 
@@ -26,7 +27,7 @@ invalid measurements, stale samples, gaps and actual motion excursions. It has n
 the existing intersection dwell leaf. Signal handling will follow the route/stop-line ownership
 described in the [Autoware traffic light module reference](https://autowarefoundation.github.io/autoware_universe/latest/planning/behavior_velocity_planner/autoware_behavior_velocity_traffic_light_module/).
 
-## Implemented foundation
+## Mission and operator implementation
 
 `BehaviourCore` is plain C++ and owns its phase. Typed events produce effects for an adapter
 to execute. It starts in reconciliation hold, requires fresh standstill and hold feedback,
@@ -39,30 +40,77 @@ current approach, map revision and active route revision. Session, epoch and req
 obsolete work. Commit retries are idempotent. Restart retires a known prior session while preserving
 its active route until cleanup. The ROS cleanup service additionally requires fresh execution hold feedback.
 
-Typed messages describe mission snapshots, material events, intersection evidence, execution
-authority and feedback. These contracts are not yet connected to the existing behaviour node,
-BT, planner or trajectory consumer. The existing SetRoute path remains active until that integration
-replaces it; therefore the new transaction service alone does not enforce sole route ownership.
+The existing `BehaviourNode` owns the core and ROS clients. A BT work leaf coordinates effects,
+and the root reads the core phase and hold state. Route writes and arrival resets have been removed
+from XML. The node installs committed route context only after an exact-candidate acknowledgment.
+The legacy `SetRoute` service reports `use_behaviour_mission_command` instead of mutating the route.
+The existing `/goal_point` input now prepares a preview, which requires confirmation before navigation.
+
+`/behaviour/state` is a typed, transient-local authoritative snapshot. `/behaviour/events` records
+material changes and command rejections. `/behaviour/command` validates session, epoch, displayed
+candidate and snapshot age. Stop remains available with stale UI state. Command acceptance and
+completion are separate fields.
+
+The separate Python Qt client displays the mission, preview/committed paths, ego and goal markers,
+commands, decision evidence and event history. Both world modeling launch files expose
+`operator_ui:=false` by default. See the [operator client instructions](../../src/world_modeling/behaviour_ui/README.md)
+for local commands and the laptop/Zenoh connection procedure. Closing or restarting the client
+does not publish a stop or alter mission authority.
+
+Execution identity travels through `ExecuteBehaviour`, the existing lattice planner's tagged
+`AuthorizedPath`, the trajectory planner, and both pure pursuit and MPC consumers. Old session,
+epoch and route revision data cannot restore motion after Stop. A fresh path is required after a
+hold release. Consumers enforce both source age and a steady-clock watchdog; a repeated source
+stamp cannot stay fresh through receipt or sequence changes. Actuator hold feedback is paired
+with fresh odometry before the core accepts standstill. The MPC vendor environment hook now
+exports its library path as well as its CMake path, including when an installed vendor is reused,
+so its normal executable can load the solver. [The reuse check](evidence/mpc-vendor-reuse.log) verifies this path.
+
+Intersection messages are defined, but the old intersection tree is still active. Its diagnosed
+control-selection, geometry, observation and release defects remain to be replaced and verified.
 
 ## Verification
 
-The Jazzy container compiled `behaviour`, `world_model`, their message packages and the existing
-BT vendor package. The targeted colcon run passed with `262 tests, 0 errors, 0 failures, 0 skipped`
-(the Catch2 JUnit counts include assertions). It includes 27 mission/standstill test cases,
-six route transaction cases and the existing world model and map projector checks.
+The Jazzy container compiled the mission, operator UI, world model, lattice and trajectory planners,
+pure pursuit, MPC, their message packages and existing vendor packages. The targeted colcon run
+passed with `406 tests, 0 errors, 0 failures, 0 skipped` (Catch2 JUnit counts include assertions).
+It includes 28 mission/standstill cases, seven execution-gate cases, six route transaction cases,
+and existing world model, map projector, trajectory and controller checks.
 
-Tests cover late A after goal B, preview cancellation, stale Confirm, Stop before/after Confirm,
-lost commit acknowledgment, replacement requiring fresh approval, route handoff, stale guidance,
-failed reroute, active route cancellation, arrival hold, explicit Reset, cleanup failure,
-restart ownership, old-epoch feedback, repeated samples and clock rewind.
+The stationary ROS/Qt fixture runs the real world model, behaviour node/BT, lattice planner,
+trajectory planner and each existing controller. It drives the UI buttons and verifies:
+
+- A replaced by B, old A confirmation rejected, and correct preview cancellation.
+- Exact-candidate commit and tagged motion output through the existing stack.
+- A reported route loss starts rerouting and a replacement commits at a safe handoff.
+- UI closure and reconnection preserve the authoritative mission and route revision.
+- Stale UI state disables ordinary controls; the backend independently rejects a stale request.
+- Stop and explicit Reset complete with fresh synthetic odometry and controller hold feedback.
+- Old commands and trajectories remain rejected after Stop even when their stamps are refreshed.
+- Stop racing Confirm remains terminal and held.
+- Cleanup waiting on an unavailable service expires held; service recovery cannot run that old
+  request, and only an explicit Reset permits a fresh cleanup. The
+  [before-fix replay](evidence/cleanup-before.log) reproduced the stale side effect.
+- The BT arrival branch requests hold and waits for fresh standstill before GoalReached; route state
+  remains available until explicit terminal Reset.
+
+The ego is stationary in this fixture; no actuator or CARLA bridge is attached. The empty costmap
+and virtual wall service stubs do not exercise intersections. The fixture uses a start pose at
+x=3 m because this sparse test map's first zero-speed trajectory sample can otherwise remain
+ahead of the ego; that existing sparse-path behavior is separate from mission authority.
+Late-reply and acknowledgment-loss races also have core/transaction unit coverage; a delayed ROS
+service proxy/replay has not yet been added for those cases.
 
 The repository pre-commit hooks also pass for all changed source and documentation files;
-see [pre-commit.log](evidence/pre-commit.log). The host needed an `xmllint` binary and an XML
+see [runtime-pre-commit.log](evidence/runtime-pre-commit.log). The host needed an `xmllint` binary and an XML
 catalog pointing the existing schema URL to the [upstream ROS schemas](https://github.com/ros-infrastructure/rep/tree/master/xsd)
 because the download.ros.org endpoint failed validation/download in this environment.
 No package manifest schema declarations were changed to bypass validation.
 
-[check.log](evidence/check.log) records the complete successful build, test and baseline replay.
+[runtime-check.log](evidence/runtime-check.log) records the integrated build, tests and baseline replay.
+[operator-replays.log](evidence/operator-replays.log) records the final stationary runs with a source-stamp-preserving
+route feed relay for repeatable fault injection. Preview and reconnected UI screenshots are in
+[evidence/operator](evidence/operator). The earlier [check.log](evidence/check.log) records the foundation checkpoint.
 Build and repeat these checks from the repository root:
 
 ```sh
@@ -79,14 +127,22 @@ fixture against archived headers from the recorded commit.
 | Requirement | Current evidence / remaining work |
 | --- | --- |
 | Record baseline and reproduce signal/stop defects | Fixture evidence captured; field cause unverified |
-| Integrate core into BehaviourNode and root BT | Core tests pass; ROS adapter and sole route owner pending |
-| Reject stale commands and trajectories at execution | Contracts defined; planner/controller propagation and enforcement pending |
-| Optional operator process and both launch files | Not implemented; local and laptop commands and UI demonstration pending |
+| Integrate core into BehaviourNode and root BT | Integrated; exact candidate, cancellation, Stop/Reset and rerouting exercised through ROS |
+| Reject stale commands and trajectories at execution | Pure pursuit and MPC fixture runs reject freshly stamped old identities; watchdog and source-clock units pass |
+| Optional operator process and both launch files | Qt client and headless defaults implemented; stationary UI and both launch argument sets checked |
 | Correct governing movement and stop line | Baseline fixture proves defects; production fixes and regression coverage pending |
 | Fresh, unambiguous mapped signal association | Baseline reducer defects reproduced; world model/TF/BT fixes pending |
 | Fresh stop dwell and right of way | Standstill helper tested; intersection integration and occupancy freshness pending |
-| Jitter, verified passage and constraint cleanup | Baseline jitter failure reproduced; replacement context pending |
-| Stationary Submit/preview/Confirm/replace/cancel demonstration | Pending ROS adapter and UI |
-| Live CARLA evidence in the same UI | Pending implementation and an available CARLA runtime |
-| Lane following, yield, pedestrians, lane change and reroute regression | Existing world model tests pass; motion-stack regression pending |
-| Final handoff and tested diff | This is an intermediate record; final audit and full acceptance evidence pending |
+| Jitter, verified passage and constraint cleanup | Baseline jitter failure reproduced; replacement context and constraint ownership pending |
+| Stationary Submit/preview/Confirm/replace/cancel demonstration | UI screenshots and real-process fixture results captured for both controllers |
+| Live CARLA evidence in the same UI | Pending intersection implementation and an available CARLA runtime |
+| Lane following, yield, pedestrians, lane change and reroute regression | Lane pipeline and reroute/hold exercised; yield, pedestrian and lane-change scenarios pending |
+| Controller-only fake_planner launch compatibility | Its untagged outputs are now rejected; update the diagnostic launch contract before final delivery |
+| Final handoff and tested diff | This is an intermediate record; final requirement-by-requirement audit remains |
+
+The remaining intersection work must also resolve ownership across mission changes: the legacy
+XML still ticks intersection logic while held, keeps separate wall IDs and latches, and uses an
+unfenced `clear_walls` Trigger. Add regressions for late wall creation/clear replies across Stop,
+Reset and restart. Audit `Fallback Follow Lane` and overtake preferences against the intended
+movement when lane association jitters. Execution feedback currently reports identity, readiness
+and commanded hold; expose missing-trajectory/TF causes when connecting the unified decision view.

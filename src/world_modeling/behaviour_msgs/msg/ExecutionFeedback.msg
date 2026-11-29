@@ -5,3 +5,4 @@ uint64 epoch
 uint64 route_revision
 bool held
 float64 commanded_speed
+bool ready

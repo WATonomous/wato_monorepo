@@ -99,6 +99,13 @@ rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn Lattic
 {
   RCLCPP_INFO(this->get_logger(), "Configuring Lattice Planning node");
   path_pub_ = this->create_publisher<nav_msgs::msg::Path>(final_path_topic, 10);
+  authorized_path_pub_ = create_publisher<behaviour_msgs::msg::AuthorizedPath>("/behaviour/authorized_path", 10);
+  authority_sub_ = create_subscription<behaviour_msgs::msg::ExecutionAuthority>(
+    "/behaviour/authority",
+    rclcpp::QoS(1).transient_local().reliable(),
+    [this](behaviour_msgs::msg::ExecutionAuthority::ConstSharedPtr msg) {
+      execution_gate_.update(*msg, now().nanoseconds());
+    });
   available_paths_pub_ = this->create_publisher<lattice_planning_msgs::msg::PathArray>(available_paths_topic, 10);
 
   const auto period = std::chrono::duration<double>(1.0 / control_rate_hz_);
@@ -120,6 +127,7 @@ rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn Lattic
   bt_sub_ = create_subscription<behaviour_msgs::msg::ExecuteBehaviour>(
     bt_topic, 10, std::bind(&LatticePlanningNode::set_preferred_lanes, this, std::placeholders::_1));
   path_pub_->on_activate();
+  authorized_path_pub_->on_activate();
   available_paths_pub_->on_activate();
   publish_timer_->reset();
   RCLCPP_INFO(this->get_logger(), "Node Activated");
@@ -183,10 +191,22 @@ void LatticePlanningNode::update_vehicle_odom(const nav_msgs::msg::Odometry::Con
   car_pose = ps;
   car_frenet_point = fp;
   car_tang_velocity = fabs(msg->twist.twist.linear.x);
+  odom_stamp_ = rclcpp::Time(msg->header.stamp, get_clock()->get_clock_type());
 }
 
 void LatticePlanningNode::set_preferred_lanes(const behaviour_msgs::msg::ExecuteBehaviour::ConstSharedPtr & msg)
 {
+  if (!execution_gate_.permits(
+        msg->session,
+        msg->epoch,
+        msg->route_revision,
+        msg->sequence,
+        behaviour_msgs::ExecutionGate::stamp(msg->header.stamp),
+        now().nanoseconds()))
+  {
+    return;
+  }
+  execution_command_ = msg;
   preferred_lanelets.clear();
   for (auto id : msg->preferred_lanelet_ids) {
     preferred_lanelets[id] = 1;
@@ -195,6 +215,7 @@ void LatticePlanningNode::set_preferred_lanes(const behaviour_msgs::msg::Execute
 
 void LatticePlanningNode::lanelet_update_callback(const lanelet_msgs::msg::LaneletAhead::ConstSharedPtr & msg)
 {
+  lanelets_stamp_ = rclcpp::Time(msg->header.stamp, get_clock()->get_clock_type());
   std::unordered_map<int64_t, lanelet_msgs::msg::Lanelet> lanelets;
 
   const int64_t curr_id = msg->current_lanelet_id;
@@ -324,6 +345,20 @@ void LatticePlanningNode::lanelet_update_callback(const lanelet_msgs::msg::Lanel
 
 void LatticePlanningNode::plan_and_publish_path()
 {
+  if (
+    !execution_command_ ||
+    !execution_gate_.permits(
+      execution_command_->session,
+      execution_command_->epoch,
+      execution_command_->route_revision,
+      execution_command_->sequence,
+      behaviour_msgs::ExecutionGate::stamp(execution_command_->header.stamp),
+      now().nanoseconds()) ||
+    !behaviour_msgs::ExecutionGate::fresh(lanelets_stamp_.nanoseconds(), now().nanoseconds()) ||
+    !behaviour_msgs::ExecutionGate::fresh(odom_stamp_.nanoseconds(), now().nanoseconds()))
+  {
+    return;
+  }
   std::vector<Path> paths;
 
   if (!car_frenet_point) {
@@ -543,6 +578,13 @@ void LatticePlanningNode::publish_final_path(const Path & path)
   }
 
   path_pub_->publish(path_msg);
+  behaviour_msgs::msg::AuthorizedPath authorized;
+  authorized.path = path_msg;
+  authorized.session = execution_command_->session;
+  authorized.epoch = execution_command_->epoch;
+  authorized.route_revision = execution_command_->route_revision;
+  authorized.sequence = execution_command_->sequence;
+  authorized_path_pub_->publish(authorized);
 }
 
 void LatticePlanningNode::publish_available_paths(const std::vector<Path> & paths)

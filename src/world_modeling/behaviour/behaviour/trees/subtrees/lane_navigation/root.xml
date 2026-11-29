@@ -14,14 +14,9 @@
           goal_lanelet="{goal_lanelet}"
           mode="{@bt.goal_reached_mode}"
           threshold_m="{@bt.goal_reached_threshold_m}" />
-        <ResetRouteContext
-          out_goal_point="{goal_point}"
-          out_goal_lanelet="{goal_lanelet}"
-          out_global_route="{global_route}"
-          out_global_route_index_map="{global_route_index_map}"
-          out_global_route_lanelet_ids="{global_route_lanelet_ids}" />
+        <RecordArrival />
         <!-- dont really need -->
-        <ExecuteBehaviour
+        <ExecuteBehaviour authority="{@execution_authority}"
           behaviour="standby"
           topic_name="execute_behaviour" />
       </Sequence>
@@ -48,7 +43,7 @@
             <GetFollowRoutePreferredLanelets
               route_ahead="{@route_ahead}"
               out_preferred_lanelet_ids="{_follow_route_preferred_lanelet_ids}" />
-            <ExecuteBehaviour
+            <ExecuteBehaviour authority="{@execution_authority}"
               behaviour="follow route"
               preferred_lanelet_ids="{_follow_route_preferred_lanelet_ids}"
               topic_name="execute_behaviour" />
@@ -76,7 +71,7 @@
               lane_ctx="{@current_lane_ctx}"
               target_lanelet="{_target_lanelet}"
               out_preferred_lanelet_ids="{_right_lane_change_preferred_lanelet_ids}" />
-            <ExecuteBehaviour
+            <ExecuteBehaviour authority="{@execution_authority}"
               behaviour="lane change right"
               preferred_lanelet_ids="{_right_lane_change_preferred_lanelet_ids}"
               topic_name="execute_behaviour" />
@@ -104,7 +99,7 @@
               lane_ctx="{@current_lane_ctx}"
               target_lanelet="{_target_lanelet}"
               out_preferred_lanelet_ids="{_left_lane_change_preferred_lanelet_ids}" />
-            <ExecuteBehaviour
+            <ExecuteBehaviour authority="{@execution_authority}"
               behaviour="lane change left"
               preferred_lanelet_ids="{_left_lane_change_preferred_lanelet_ids}"
               topic_name="execute_behaviour" />
@@ -113,28 +108,11 @@
         </Fallback>
       </Sequence>
 
-      <Sequence name="Recover Off Route">
-        <IsErrorMessage msg="{lane_nav.ego_on_route_error_msg}" expected="ego_not_on_route" />
-
-        <SetRoute
-          goal_point="{goal_point}"
-          error_message="{lane_nav.set_route_error_msg}"
-          service_name="/world_modeling/set_route" />
-
-        <GetShortestRoute
-          route="{global_route}"
-          route_index_map="{global_route_index_map}"
-          route_lanelet_ids="{global_route_lanelet_ids}"
-          goal_lanelet="{goal_lanelet}"
-          error_message="{lane_nav.get_shortest_route_error_msg}"
-          service_name="/world_modeling/get_shortest_route" />
-      </Sequence>
-
       <Sequence name="Fallback Follow Lane">
         <GetFollowLanePreferredLanelets
           lane_ctx="{@current_lane_ctx}"
           out_preferred_lanelet_ids="{_follow_lane_preferred_lanelet_ids}" />
-        <ExecuteBehaviour
+        <ExecuteBehaviour authority="{@execution_authority}"
           behaviour="follow lane"
           preferred_lanelet_ids="{_follow_lane_preferred_lanelet_ids}"
           topic_name="execute_behaviour" />

@@ -127,7 +127,7 @@
                 target_lanelet="{overtake.diverge_target_lanelet}"
                 out_preferred_lanelet_ids="{overtake.diverge_preferred_lanelet_ids}" />
 
-              <ExecuteBehaviour
+              <ExecuteBehaviour authority="{@execution_authority}"
                 behaviour="{overtake.diverge_behaviour}"
                 preferred_lanelet_ids="{overtake.diverge_preferred_lanelet_ids}"
                 topic_name="execute_behaviour" />
@@ -136,7 +136,7 @@
               <GetFollowLanePreferredLanelets
                 lane_ctx="{@current_lane_ctx}"
                 out_preferred_lanelet_ids="{_follow_lane_preferred_lanelet_ids}" />
-              <ExecuteBehaviour
+              <ExecuteBehaviour authority="{@execution_authority}"
                 behaviour="overtake: follow lane"
                 preferred_lanelet_ids="{_follow_lane_preferred_lanelet_ids}"
                 topic_name="execute_behaviour" />
@@ -177,7 +177,7 @@
               <GetFollowLanePreferredLanelets
                 lane_ctx="{@current_lane_ctx}"
                 out_preferred_lanelet_ids="{_follow_lane_preferred_lanelet_ids}" />
-              <ExecuteBehaviour
+              <ExecuteBehaviour authority="{@execution_authority}"
                 behaviour="overtake: follow lane"
                 preferred_lanelet_ids="{_follow_lane_preferred_lanelet_ids}"
                 topic_name="execute_behaviour" />
@@ -228,7 +228,7 @@
                 target_lanelet="{overtake.merge_target_lanelet}"
                 out_preferred_lanelet_ids="{overtake.merge_preferred_lanelet_ids}" />
 
-              <ExecuteBehaviour
+              <ExecuteBehaviour authority="{@execution_authority}"
                 behaviour="{overtake.merge_behaviour}"
                 preferred_lanelet_ids="{overtake.merge_preferred_lanelet_ids}"
                 topic_name="execute_behaviour" />
@@ -238,7 +238,7 @@
               <GetFollowLanePreferredLanelets
                 lane_ctx="{@current_lane_ctx}"
                 out_preferred_lanelet_ids="{_follow_lane_preferred_lanelet_ids}" />
-              <ExecuteBehaviour
+              <ExecuteBehaviour authority="{@execution_authority}"
                 behaviour="overtake: follow lane"
                 preferred_lanelet_ids="{_follow_lane_preferred_lanelet_ids}"
                 topic_name="execute_behaviour" />

@@ -86,7 +86,10 @@ have been removed from the loader API.
 
 | Service | Type | Description |
 |---------|------|-------------|
-| `set_route` | `lanelet_msgs/SetRoute` | Set destination and cache route |
+| `prepare_route` | `lanelet_msgs/PrepareRoute` | Compute an immutable candidate without activating it |
+| `commit_route` | `lanelet_msgs/CommitRoute` | Commit the exact candidate with matching owner, ego context and revision |
+| `route_control` | `lanelet_msgs/RouteControl` | Acquire ownership, invalidate old work, query or clear after verified hold |
+| `set_route` | `lanelet_msgs/SetRoute` | Deprecated: rejects direct writes; use `/behaviour/command` |
 | `get_shortest_route` | `lanelet_msgs/GetShortestRoute` | Get entire shortest route from ego to goal |
 | `get_lanelets_by_reg_elem` | `lanelet_msgs/GetLaneletsByRegElem` | Find lanelets by regulatory element |
 

@@ -371,6 +371,26 @@ TEST_F(Mission, CleanupFailureRemainsHeldAndRetryable)
   EXPECT_TRUE(core.dispatch(Reset{}).accepted);
 }
 
+TEST_F(Mission, CleanupTimeoutRejectsLateAcknowledgmentAndRequiresFreshReset)
+{
+  held();
+  ASSERT_TRUE(core.state().cleanup_pending);
+  const auto old = core.state().token;
+  advance(101);
+  EXPECT_EQ(core.state().phase, Phase::Stopped);
+  EXPECT_EQ(core.state().reason, Reason::CleanupFailed);
+  EXPECT_FALSE(core.state().cleanup_pending);
+  EXPECT_FALSE(core.dispatch(CleanupResult{old, true, 9}).accepted);
+  EXPECT_FALSE(core.dispatch(Reset{}).accepted);
+  held();
+  EXPECT_TRUE(core.dispatch(Reset{}).accepted);
+  EXPECT_NE(core.state().token, old);
+  held();
+  ASSERT_TRUE(core.state().cleanup_pending);
+  EXPECT_TRUE(core.dispatch(CleanupResult{core.state().token, true, 9}).accepted);
+  EXPECT_EQ(core.state().phase, Phase::Standby);
+}
+
 TEST_F(Mission, OldEpochMotionCannotCompleteStop)
 {
   navigating();
