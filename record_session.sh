@@ -13,20 +13,22 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# Brings up the sensor drivers for a recording session, without recording. By default only the
-# drivers run (interfacing + cameras), so this is just a recorder. Opt in to more of the stack:
+# Brings up a recording session, without recording. By default that is the sensor drivers
+# (interfacing + cameras), world modeling (eidos SLAM, world model) and the controller test rig
+# (fake planner + pure pursuit on the action.yaml tuning), so the bag holds the whole controller
+# chain. The rig stays in standby until its start_trajectory service is called. Options:
 #
 #   --b,  --bevfusion        full perception launch: cameras plus camera_sync, BEVFusion, tracking
-#   --wm, --world-modeling   world modeling: eidos SLAM, world model (prediction on its fallback only)
+#   --wm, --world-modeling   world modeling (already on with a controller; kept for --sensors-only)
 #   --p,  --prediction       MTR prediction on TensorRT; implies --wm, needs --b for tracked objects
-#   --a,  --action           full action stack (lattice planner, trajectory planner, pure pursuit);
-#                            implies --wm, localized on the test track map (lanelets) instead of SLAM
-#   --fp, --fake-planner     controller test rig (fake planner + pure pursuit, action.yaml tuning);
-#                            implies --wm. Stays in standby until its start_trajectory service is called
+#   --a,  --action           full action stack (lattice planner, trajectory planner, pure pursuit)
+#                            instead of the rig; localized on the test track map (lanelets), not SLAM
+#   --fp, --fake-planner     the controller test rig (the default)
+#   --s,  --sensors-only     no controller (and no world modeling unless --wm/--p)
 #
-# --a and --fp command the car through the ackermann mux: only use them with a safety driver.
+# The controllers command the car through the ackermann mux: only release them with a safety driver.
 #
-#   ./record_session.sh [up] [--b] [--wm] [--p] [--a|--fp]   start containers, build and start (no recording)
+#   ./record_session.sh [up] [--b] [--wm] [--p] [--a|--fp|--s]   start containers, build and start (no recording)
 #   ./record_session.sh status                    check that what is running is publishing
 #   ./record_session.sh record                    record until Ctrl+C (can be run again for each take)
 #   ./record_session.sh down                      stop everything and the containers
@@ -46,7 +48,7 @@ PROFILE="$MONO_DIR/src/perception/perception_bringup/config/bag_recorder/pano_ca
 
 usage() {
   echo "Usage: $0 [up|status|record|down] [--b|--bevfusion] [--wm|--world-modeling] [--p|--prediction]" \
-    "[--a|--action | --fp|--fake-planner]" >&2
+    "[--a|--action | --fp|--fake-planner | --s|--sensors-only]" >&2
   exit 1
 }
 
@@ -54,9 +56,16 @@ COMMAND=up
 WITH_BEVFUSION=false
 WITH_WORLD_MODELING=false
 WITH_PREDICTION=false
-WITH_ACTION=false
-WITH_FAKE_PLANNER=false
+# fake_planner (default) | action | none
+CONTROLLER_MODE=""
 command_set=false
+set_controller() {
+  if [[ -n "$CONTROLLER_MODE" && "$CONTROLLER_MODE" != "$1" ]]; then
+    echo "--a, --fp and --s are exclusive (both controllers publish /action/ackermann); pick one." >&2
+    exit 1
+  fi
+  CONTROLLER_MODE=$1
+}
 for arg in "$@"; do
   case "$arg" in
     --b | --bevfusion) WITH_BEVFUSION=true ;;
@@ -68,8 +77,9 @@ for arg in "$@"; do
       exit 1
       # WITH_PREDICTION=true
       ;;
-    --a | --action) WITH_ACTION=true ;;
-    --fp | --fake-planner) WITH_FAKE_PLANNER=true ;;
+    --a | --action) set_controller action ;;
+    --fp | --fake-planner) set_controller fake_planner ;;
+    --s | --sensors-only) set_controller none ;;
     -h | --help) usage ;;
     up | status | record | down)
       $command_set && usage
@@ -86,11 +96,11 @@ done
 # prediction_ml is launched by world_modeling.launch.yaml and needs eidos for its map frame
 $WITH_PREDICTION && WITH_WORLD_MODELING=true
 
-# Both publish /action/ackermann into the mux
-if $WITH_ACTION && $WITH_FAKE_PLANNER; then
-  echo "--a and --fp both drive the car; pick one." >&2
-  exit 1
-fi
+CONTROLLER_MODE=${CONTROLLER_MODE:-fake_planner}
+WITH_ACTION=false
+WITH_FAKE_PLANNER=false
+[[ "$CONTROLLER_MODE" == action ]] && WITH_ACTION=true
+[[ "$CONTROLLER_MODE" == fake_planner ]] && WITH_FAKE_PLANNER=true
 # The controllers need world modeling's odometry and TF (and, for --a, its lanelets and behaviour tree)
 WITH_CONTROLLER=false
 if $WITH_ACTION || $WITH_FAKE_PLANNER; then
@@ -427,10 +437,15 @@ case "$COMMAND" in
     echo "  Foxglove can stay connected while recording; close image panels to spare CPU."
     echo "  Keep infrastructure running: its Zenoh router is how the recorder finds the topics."
     if $WITH_FAKE_PLANNER; then
-      echo "  Fake planner is in standby. Start recording first, then release it (safety driver ready):"
+      srv=/action/fake_planner/fake_planner_node
+      echo "  Fake planner is in standby (maneuver anchored where the car first had odometry)."
+      echo "  At the test spot: reset (re-anchors on the current pose), start recording, then start"
+      echo "  with the safety driver ready; stop_trajectory puts it back in standby:"
       echo "    docker exec $ACTION bash -c 'source /ws/install/setup.bash &&" \
-        "ros2 service call /action/fake_planner/fake_planner_node/start_trajectory std_srvs/srv/Trigger'"
-      echo "  stop_trajectory on the same node puts it back in standby."
+        "ros2 service call $srv/reset std_srvs/srv/Trigger'"
+      echo "    docker exec $ACTION bash -c 'source /ws/install/setup.bash &&" \
+        "ros2 service call $srv/start_trajectory std_srvs/srv/Trigger'"
+      echo "  Sensors only, no controller: ./record_session.sh down, then up --s"
     fi
     ;;
   status)
