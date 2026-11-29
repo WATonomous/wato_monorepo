@@ -25,15 +25,17 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
 #include "behaviour/nodes/bt_logger_base.hpp"
 #include "behaviour/utils/utils.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
-#include "lanelet_msgs/msg/current_lane_context.hpp"
+#include "lanelet_msgs/msg/lanelet.hpp"
 #include "lanelet_msgs/msg/regulatory_element.hpp"
 #include "lanelet_msgs/msg/way.hpp"
+#include "lanelet_msgs/stop_line_geometry.hpp"
 #include "rclcpp/time.hpp"
 
 namespace behaviour
@@ -54,54 +56,17 @@ public:
   {
     return {
       BT::InputPort<lanelet_msgs::msg::RegulatoryElement::SharedPtr>("reg_elem"),
-      BT::InputPort<lanelet_msgs::msg::CurrentLaneContext::SharedPtr>("lane_ctx"),
+      BT::InputPort<int64_t>("approach_lanelet_id"),
+      BT::InputPort<std::vector<lanelet_msgs::msg::Lanelet>>("search_lanelets"),
       BT::InputPort<std::string>("map_frame"),
       BT::OutputPort<geometry_msgs::msg::PoseStamped::SharedPtr>("pose"),
       BT::OutputPort<std::string>("error_message"),
     };
   }
 
-  static const lanelet_msgs::msg::Way * findStopLineWayForLanelet(
-    const lanelet_msgs::msg::RegulatoryElement & reg_elem, int64_t lanelet_id)
-  {
-    const lanelet_msgs::msg::Way * first_non_empty_way = nullptr;
-    const lanelet_msgs::msg::Way * first_way_without_lanelet_ids = nullptr;
-    std::size_t non_empty_ref_line_count = 0;
-
-    for (const auto & lanelet_way : reg_elem.ref_lines) {
-      if (lanelet_way.way.points.empty()) {
-        continue;
-      }
-
-      ++non_empty_ref_line_count;
-      if (!first_non_empty_way) {
-        first_non_empty_way = &lanelet_way.way;
-      }
-      if (!first_way_without_lanelet_ids && lanelet_way.lanelet_ids.empty()) {
-        first_way_without_lanelet_ids = &lanelet_way.way;
-      }
-
-      const auto lanelet_id_it = std::find(lanelet_way.lanelet_ids.begin(), lanelet_way.lanelet_ids.end(), lanelet_id);
-      if (lanelet_id_it != lanelet_way.lanelet_ids.end()) {
-        return &lanelet_way.way;
-      }
-    }
-
-    // Some regulatory elements, especially traffic-sign style stop signs, may expose
-    // a single ref_line without lanelet associations. In that case use the unique line.
-    if (non_empty_ref_line_count == 1) {
-      return first_non_empty_way;
-    }
-
-    if (first_way_without_lanelet_ids) {
-      return first_way_without_lanelet_ids;
-    }
-
-    return nullptr;
-  }
-
   BT::NodeStatus tick() override
   {
+    setOutput("pose", geometry_msgs::msg::PoseStamped::SharedPtr());
     const auto missing_input_callback = [&](const char * port_name) {
       RCLCPP_DEBUG_STREAM(logger(), "missing_input port=" << port_name);
     };
@@ -111,39 +76,32 @@ public:
       return BT::NodeStatus::FAILURE;
     }
 
-    auto lane_ctx = ports::tryGetPtr<lanelet_msgs::msg::CurrentLaneContext>(*this, "lane_ctx");
-    if (!ports::require(lane_ctx, "lane_ctx", missing_input_callback)) {
+    auto approach_id = ports::tryGet<int64_t>(*this, "approach_lanelet_id");
+    auto lanelets = ports::tryGet<std::vector<lanelet_msgs::msg::Lanelet>>(*this, "search_lanelets");
+    if (!approach_id || !lanelets) return BT::NodeStatus::FAILURE;
+    const auto approach = std::find_if(
+      lanelets->begin(), lanelets->end(), [&](const auto & lanelet) { return lanelet.id == *approach_id; });
+    if (approach == lanelets->end()) {
+      setOutput("error_message", "selected_approach_missing");
       return BT::NodeStatus::FAILURE;
     }
-
-    if (reg_elem->ref_lines.empty()) {
-      RCLCPP_DEBUG_STREAM(logger(), "invalid_regulatory_element reason=no_ref_lines");
-      setOutput("error_message", "invalid_port");
-      return BT::NodeStatus::FAILURE;
-    }
-
     auto map_frame = ports::tryGet<std::string>(*this, "map_frame");
     if (!ports::require(map_frame, "map_frame", missing_input_callback)) {
       return BT::NodeStatus::FAILURE;
     }
 
-    const int64_t current_lanelet_id = lane_ctx->current_lanelet.id;
-    const lanelet_msgs::msg::Way * stop_line_way = findStopLineWayForLanelet(*reg_elem, current_lanelet_id);
-    if (!stop_line_way) {
-      RCLCPP_DEBUG_STREAM(logger(), "missing_stop_line lanelet_id=" << current_lanelet_id);
-      setOutput("error_message", "missing_stop_line_for_lanelet");
+    const auto resolution = lanelet_msgs::geometry::resolveStopLine(approach->centerline, *reg_elem);
+    if (resolution.status != lanelet_msgs::geometry::StopLineStatus::Valid) {
+      setOutput(
+        "error_message",
+        resolution.status == lanelet_msgs::geometry::StopLineStatus::Ambiguous
+          ? "stop_line_ambiguous"
+          : "stop_line_missing_for_selected_approach");
       return BT::NodeStatus::FAILURE;
     }
-
-    const auto center_point = utils::geometry::wayCenterPoint(*stop_line_way);
-    if (!center_point) {
-      RCLCPP_DEBUG_STREAM(logger(), "invalid_stop_line reason=no_valid_points");
-      setOutput("error_message", "invalid_stop_line");
-      return BT::NodeStatus::FAILURE;
-    }
-
+    const auto & stop_line_way = *resolution.line;
     // get orientation of the pose
-    const auto & pts = stop_line_way->points;
+    const auto & pts = stop_line_way.points;
 
     if (pts.size() < 2) {
       RCLCPP_DEBUG_STREAM(logger(), "invalid_stop_line reason=insufficient_points point_count=" << pts.size());
@@ -168,9 +126,9 @@ public:
 
     pose->header.frame_id = *map_frame;
 
-    pose->pose.position.x = center_point->x;
-    pose->pose.position.y = center_point->y;
-    pose->pose.position.z = center_point->z;
+    pose->pose.position.x = resolution.crossing.point.x;
+    pose->pose.position.y = resolution.crossing.point.y;
+    pose->pose.position.z = resolution.crossing.point.z;
     pose->pose.orientation = tf2::toMsg(q);
 
     setOutput("pose", pose);

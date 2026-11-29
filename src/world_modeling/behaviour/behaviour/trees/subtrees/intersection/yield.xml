@@ -23,19 +23,13 @@
         <Fallback name="SpawnIfNeeded">
           <WallIdExist wall_id="{yield.wall_id}" />
           <Sequence>
-            <Fallback name="GetYieldWallPose">
-              <GetStopLinePose
-                reg_elem="{yield_sign}"
-                lane_ctx="{@current_lane_ctx}"
-                map_frame="{@map_frame}"
-                pose="{yield.wall_pose}"
-                error_message="{yield.get_stop_line_pose_error_msg}" />
-              <GetLaneletEndPose
-                lane_ctx="{@current_lane_ctx}"
-                map_frame="{@map_frame}"
-                pose="{yield.wall_pose}"
-                error_message="{yield.get_lanelet_end_pose_error_msg}" />
-            </Fallback>
+            <GetStopLinePose
+              reg_elem="{yield_sign}"
+              approach_lanelet_id="{active_traffic_control_lanelet_id}"
+              search_lanelets="{search_lanelets}"
+              map_frame="{@map_frame}"
+              pose="{yield.wall_pose}"
+              error_message="{yield.get_stop_line_pose_error_msg}" />
             <SpawnWall
               pose="{yield.wall_pose}"
               tf_buffer="{@tf_buffer}"

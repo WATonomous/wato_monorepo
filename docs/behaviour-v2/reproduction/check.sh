@@ -40,6 +40,8 @@ colcon build --base-paths \
   /repo/src/action/trajectory_planner \
   /repo/src/action/ackermann_pure_pursuit \
   /repo/src/action/mpc_controller \
+  /repo/src/simulation/carla_ros_bridge/carla_common \
+  /repo/src/simulation/carla_ros_bridge/carla_perception \
   --cmake-args -DBUILD_TESTING=ON
 source /ws/install/setup.bash
 colcon test --base-paths \
@@ -50,6 +52,8 @@ colcon test --base-paths \
   /repo/src/action/mpc_controller \
   --event-handlers console_direct+ --return-code-on-test-failure
 colcon test-result --verbose
+ROS_DOMAIN_ID=149 python3 -m pytest -q -o cache_dir=/tmp/eve-perception-pytest \
+  /repo/src/simulation/carla_ros_bridge/carla_perception/tests
 
 ROS_DOMAIN_ID=146 QT_QPA_PLATFORM=offscreen python3 /repo/docs/behaviour-v2/reproduction/operator_demo.py \
   --check-delayed-cleanup

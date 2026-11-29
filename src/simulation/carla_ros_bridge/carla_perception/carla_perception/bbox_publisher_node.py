@@ -136,6 +136,7 @@ class BBoxPublisherNode(LifecycleNode):
         # Track ID cache and counter for tracked detections
         self._uuid_cache = {}
         self._uuid_counter = 0
+        self._last_published_frame = None
 
         # TF resources belong to the configured scenario.
         self.tf_buffer = None
@@ -193,6 +194,7 @@ class BBoxPublisherNode(LifecycleNode):
             Detection3DArray, "tracked_detections_3d", 10
         )
 
+        self._last_published_frame = None
         self.get_logger().info("Configuration complete")
         return TransitionCallbackReturn.SUCCESS
 
@@ -269,6 +271,9 @@ class BBoxPublisherNode(LifecycleNode):
             return
 
         try:
+            frame = self.world.get_snapshot().frame
+            if frame == self._last_published_frame:
+                return
             frame_id = self.get_parameter("frame_id").value
             stamp = self.get_clock().now().to_msg()
 
@@ -350,11 +355,10 @@ class BBoxPublisherNode(LifecycleNode):
             transform = None
             if frame_id != "map":
                 try:
-                    # Use Time() to get latest available transform rather than exact timestamp
                     transform = self.tf_buffer.lookup_transform(
                         frame_id,
                         "map",
-                        rclpy.time.Time(),
+                        rclpy.time.Time.from_msg(stamp),
                         timeout=rclpy.duration.Duration(seconds=0.1),
                     )
                 except TransformException as e:
@@ -434,6 +438,7 @@ class BBoxPublisherNode(LifecycleNode):
             # Publish tracked 3D detections
             if self.tracked_detections_3d_publisher:
                 self.tracked_detections_3d_publisher.publish(tracked_detections_3d)
+            self._last_published_frame = frame
 
         except Exception as e:
             self.get_logger().error(f"Error publishing detections: {e}")
@@ -454,6 +459,8 @@ class BBoxPublisherNode(LifecycleNode):
         """
         try:
             detection = Detection3D()
+            detection.header.stamp = stamp
+            detection.header.frame_id = self.get_parameter("frame_id").value
 
             # Set tracking ID if provided
             if track_id is not None:
@@ -560,6 +567,8 @@ class BBoxPublisherNode(LifecycleNode):
         """
         try:
             detection = Detection3D()
+            detection.header.stamp = stamp
+            detection.header.frame_id = self.get_parameter("frame_id").value
 
             if track_id is not None:
                 detection.id = track_id
@@ -632,6 +641,8 @@ class BBoxPublisherNode(LifecycleNode):
         """
         try:
             detection = Detection3D()
+            detection.header.stamp = stamp
+            detection.header.frame_id = self.get_parameter("frame_id").value
 
             if track_id is not None:
                 detection.id = track_id

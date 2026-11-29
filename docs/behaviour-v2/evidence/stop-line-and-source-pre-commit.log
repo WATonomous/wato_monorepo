@@ -1,0 +1,25 @@
+check for added large files..............................................Passed
+check python ast.........................................................Passed
+check for case conflicts.................................................Passed
+check for merge conflicts................................................Passed
+check that scripts with shebangs are executable..........................Passed
+check for broken symlinks............................(no files to check)Skipped
+check toml...........................................(no files to check)Skipped
+check xml................................................................Passed
+fix end of files.........................................................Passed
+forbid submodules....................................(no files to check)Skipped
+mixed line ending........................................................Passed
+trim trailing whitespace.................................................Passed
+check json5..............................................................Passed
+ruff-format..............................................................Passed
+ruff.....................................................................Passed
+clang-format.............................................................Passed
+cpplint..................................................................Passed
+CMake Lint...............................................................Passed
+shellcheck...............................................................Passed
+Hadolint.............................................(no files to check)Skipped
+PyMarkdown...............................................................Passed
+Check XML files..........................................................Passed
+yamllint.............................................(no files to check)Skipped
+Copyright headers for Python/CMake.......................................Passed
+Copyright headers for C/C++..............................................Passed

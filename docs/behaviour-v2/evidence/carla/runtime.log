@@ -1,0 +1,7 @@
+$ docker image inspect carlasim/carla:0.10.0 --format {{json .RepoDigests}}
+["carlasim/carla@sha256:b3ca7bfea1c58ba597b552887fc05209af8c69f00e20f208bc13ec6f5eaaf1fe"]
+$ sha256sum src/simulation/carla_sim/dist/carla-0.10.0-cp312-cp312-linux_x86_64.whl
+b9a215f49f4e6c57160b53d95aa6507338d486a0171e744a31834cc5edc95d24  src/simulation/carla_sim/dist/carla-0.10.0-cp312-cp312-linux_x86_64.whl
+$ git rev-parse dde956ef72df09edb20e5476af9ad3f3f58fd158:src/simulation/carla_ros_bridge/carla_perception/carla_perception/bbox_publisher_node.py
+a9394431f755457f4c8274512d34364c8fde4f23
+Server command: docker run -d --name eve-behaviour-carla --network container:eve-behaviour-v2 --shm-size=2g carlasim/carla:0.10.0 bash CarlaUnreal.sh -nullrhi -nosound -unattended -stdout

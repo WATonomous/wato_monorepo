@@ -47,7 +47,8 @@
 					<Sequence>
 						<GetStopLinePose
 							reg_elem="{traffic_light}"
-							lane_ctx="{@current_lane_ctx}"
+							approach_lanelet_id="{active_traffic_control_lanelet_id}"
+							search_lanelets="{search_lanelets}"
 							map_frame="{@map_frame}"
 							pose="{traffic_light.wall_pose}"
 							error_message="{traffic_light.get_stop_line_pose_error_msg}" />

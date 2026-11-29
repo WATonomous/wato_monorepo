@@ -151,6 +151,8 @@ if(BUILD_TESTING)
   ament_add_gtest(test_signal_evidence test/test_signal_evidence.cpp)
   target_include_directories(test_signal_evidence PRIVATE include)
   target_link_libraries(test_signal_evidence ${behaviour_msgs_TARGETS} ${world_model_msgs_TARGETS})
+  ament_add_gtest(test_stop_line_geometry test/test_stop_line_geometry.cpp)
+  target_link_libraries(test_stop_line_geometry ${PROJECT_NAME}_lib tf2_geometry_msgs::tf2_geometry_msgs ${lanelet_msgs_TARGETS})
 endif()
 
 ament_package()

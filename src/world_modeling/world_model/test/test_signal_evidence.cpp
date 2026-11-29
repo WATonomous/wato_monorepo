@@ -24,6 +24,7 @@
 #include <catch2/catch_all.hpp>
 #include <wato_test/wato_test.hpp>
 
+#include "lanelet_msgs/stop_line_geometry.hpp"
 #include "world_model/interfaces/publishers/world_objects_enriched_publisher.hpp"
 #include "world_model/interfaces/services/get_world_objects_enriched_service.hpp"
 #include "world_model/pipeline/entity_permanence.hpp"
@@ -327,4 +328,33 @@ TEST_CASE_METHOD(
   CHECK(snapshot[0].detection.bbox.center.position.x == 0);
   CHECK(snapshot[0].lanelet_ahead.current_lanelet_id == 100);
   CHECK(snapshot[0].lanelet_ahead.header.stamp.sec == 10);
+}
+
+TEST_CASE("Shared stop relations serialize only geometrically relevant lanelet associations", "[stop_line][map]")
+{
+  world_model::LaneletHandler map;
+  world_model::MapConfig config;
+  config.origin_lat = 45.5017;
+  config.origin_lon = -73.5673;
+  config.origin_alt = 298.0;
+  REQUIRE(map.loadMap(WORLD_MODEL_STOP_OSM, config));
+  for (const int64_t approach : {102, 202}) {
+    const auto lane = map.getLaneletById(approach);
+    REQUIRE(lane);
+    const auto message = map.toLaneletMsg(*lane);
+    REQUIRE(message.regulatory_elements.size() == 1);
+    const auto & regulatory = message.regulatory_elements.front();
+    REQUIRE(regulatory.ref_lines.size() == 2);
+    for (const auto & reference : regulatory.ref_lines) {
+      const int64_t expected = approach == 102 ? 602 : 601;
+      if (reference.way.id == expected)
+        CHECK(reference.lanelet_ids == std::vector<int64_t>{approach});
+      else
+        CHECK(reference.lanelet_ids.empty());
+    }
+    const auto target = lanelet_msgs::geometry::resolveStopLine(message.centerline, regulatory);
+    REQUIRE(target.status == lanelet_msgs::geometry::StopLineStatus::Valid);
+    REQUIRE(target.line);
+    CHECK(target.line->id == (approach == 102 ? 602 : 601));
+  }
 }

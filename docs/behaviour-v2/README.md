@@ -19,7 +19,8 @@ production headers extracted from that exact commit. It reproduces:
 - An adjacent-lane association jump reports an active control passed with no geometric progress.
 
 These reproduce code defects in small fixtures. They do not establish the cause of the specific
-field failures. No field bag has been available. The CARLA image is being prepared for the simulation acceptance run.
+field failures. No field bag has been available. A CARLA 0.10.0 CPU headless server now runs locally;
+the source-boundary replay below is complete, while autonomy/UI intersection acceptance remains.
 
 [Issue 588](https://github.com/WATonomous/wato_monorepo/issues/588) reports odometry spikes
 resetting stop dwell. The new standstill helper uses advancing source timestamps and rejects
@@ -88,8 +89,16 @@ release branch has been removed. The reducer accepts an explicit governing-way s
 replacement movement resolver; the current legacy gate conservatively passes the selected
 relation's refers set.
 
-The old intersection selection and wall ownership tree is still active. Its approach, geometry,
-latching, entry/exit and cleanup paths remain to be replaced; the typed intersection decision
+Stop-line geometry now resolves against the selected approach, including a future lanelet.
+A shared relation's serialized ref lines receive lanelet IDs only when they geometrically
+cross that approach. The BT passes the latched approach ID to the resolver, which rejects
+missing, ambiguous, degenerate, longitudinal, nonfinite and vertically unrelated geometry.
+It uses the path/line crossing as the target, clears an obsolete pose on failure, and no
+longer substitutes the end of the current lanelet. Eight geometry/BT-leaf cases and a loaded
+shared-stop OSM fixture cover these paths.
+
+The old intersection selection and wall ownership tree is still active. Its governing approach
+selection, latching, entry/exit, constraint-failure and cleanup paths remain to be replaced; the typed intersection decision
 has not yet been connected to the operator snapshot. These signal fixes alone do not establish
 that a stop constraint was built or applied.
 
@@ -135,6 +144,12 @@ ahead of the ego; that existing sparse-path behavior is separate from mission au
 Late-reply and acknowledgment-loss races also have core/transaction unit coverage; a delayed ROS
 service proxy/replay has not yet been added for those cases.
 
+The next [stop-line-and-source-check.log](evidence/stop-line-and-source-check.log) records
+`544 tests, 0 errors, 0 failures, 0 skipped` plus `31 passed` perception tests. It adds the
+selected-approach geometry/BT checks, loaded shared-stop relation and CARLA bbox source tests.
+Both existing controller/operator replays pass with these changes. See
+[stop-line-and-source-pre-commit.log](evidence/stop-line-and-source-pre-commit.log) for its hooks.
+
 The repository pre-commit hooks also pass for all changed source and documentation files;
 see [runtime-pre-commit.log](evidence/runtime-pre-commit.log). The host needed an `xmllint` binary and an XML
 catalog pointing the existing schema URL to the [upstream ROS schemas](https://github.com/ros-infrastructure/rep/tree/master/xsd)
@@ -156,6 +171,54 @@ The container needs network access for ROS dependencies and the repository's pin
 checkout. Build/test output stays inside the container. The script also reruns the baseline
 fixture against archived headers from the recorded commit.
 
+## Live CARLA source replay
+
+The repository's `carla-0.10.0-cp312-cp312-linux_x86_64.whl` connects to the pinned
+`carlasim/carla:0.10.0` server running `-nullrhi`. Town10HD_Opt reports 15 traffic-light
+actors. The [probe](reproduction/carla_probe.py) owns a temporary stationary vehicle,
+sets one governing actor red and the other actors green, then runs the existing
+`BBoxPublisherNode`. It records actor IDs, road/lane/stop geometry, all light boxes,
+tracking-ID correspondence, per-detection source header and colour hypotheses. It destroys
+only its own vehicle and restores signal states on exit.
+
+The live replay exposed a source defect: the original publisher stamps its array but leaves
+individual detection headers at zero/empty. [bbox-before.json](evidence/carla/bbox-before.json)
+records 43 such signal detections, and [bbox-before.log](evidence/carla/bbox-before.log)
+records the expected assertion failure using the archived production module. The corrected
+publisher stamps each detection, looks up TF at that source time and does not publish a
+new observation for a repeated simulator frame. [bbox-after.json](evidence/carla/bbox-after.json)
+and [bbox-after.log](evidence/carla/bbox-after.log) record 43 red/green detections with
+source times and `map` frames. Three new perception cases verify those source contracts,
+including a paused CARLA frame while ROS time advances.
+
+This is a source-boundary diagnosis with wall-clock observations from an asynchronously
+running simulator. It does not claim that the autonomy stack selected the right actor,
+applied a stop constraint or displayed the live intersection decision in the operator UI.
+Those acceptance runs still require the unified context/constraint implementation.
+
+After building the check image above, keep its workspace and CARLA alive for this probe:
+
+```sh
+docker run -d --name eve-v2-check -v "$PWD:/repo:ro" --entrypoint sleep eve-behaviour-v2-check infinity
+docker exec eve-v2-check bash /repo/docs/behaviour-v2/reproduction/check.sh
+docker run -d --name eve-v2-carla --network container:eve-v2-check --shm-size=2g \
+  carlasim/carla:0.10.0 bash CarlaUnreal.sh -nullrhi -nosound -unattended -stdout
+docker exec eve-v2-check bash /repo/docs/behaviour-v2/reproduction/carla-probe.sh
+```
+
+The probe waits up to 60 seconds for the CARLA RPC server. Inspect its record with
+`docker exec eve-v2-check cat /tmp/eve-carla-probe.json`.
+For the before-fix replay, extract the original module and pass its path (the probe is
+expected to exit with a missing-header assertion after writing its record):
+
+```sh
+docker exec eve-v2-check bash -c 'git -c safe.directory=/repo -C /repo show dde956ef72df09edb20e5476af9ad3f3f58fd158:src/simulation/carla_ros_bridge/carla_perception/carla_perception/bbox_publisher_node.py > /tmp/eve-bbox-baseline.py'
+docker exec eve-v2-check bash /repo/docs/behaviour-v2/reproduction/carla-probe.sh \
+  --bbox-module /tmp/eve-bbox-baseline.py --output /tmp/eve-carla-bbox-before.json
+```
+
+When finished, `docker rm -f eve-v2-carla eve-v2-check` removes only these named containers.
+
 ## Remaining acceptance work
 
 | Requirement | Current evidence / remaining work |
@@ -164,12 +227,12 @@ fixture against archived headers from the recorded commit.
 | Integrate core into BehaviourNode and root BT | Integrated; exact candidate, cancellation, Stop/Reset and rerouting exercised through ROS |
 | Reject stale commands and trajectories at execution | Pure pursuit and MPC fixture runs reject freshly stamped old identities; watchdog and source-clock units pass |
 | Optional operator process and both launch files | Qt client and headless defaults implemented; stationary UI and both launch argument sets checked |
-| Correct governing movement and stop line | Baseline fixture proves defects; production fixes and regression coverage pending |
+| Correct governing movement and stop line | Future/shared stop-line lookup and geometry validation fixed/tested; governing approach selection and enforced failure hold pending |
 | Fresh, unambiguous mapped signal association | Validated source-time TF/matching and reducer implemented/tested; governing movement selection and live CARLA evidence pending |
 | Fresh stop dwell and right of way | Standstill helper tested; intersection integration and occupancy freshness pending |
 | Jitter, verified passage and constraint cleanup | Baseline jitter failure reproduced; replacement context and constraint ownership pending |
 | Stationary Submit/preview/Confirm/replace/cancel demonstration | UI screenshots and real-process fixture results captured for both controllers |
-| Live CARLA evidence in the same UI | Pending intersection implementation and an available CARLA runtime |
+| Live CARLA evidence in the same UI | Runtime and actual bbox red/green source replay available; unified intersection decision, motion and UI run pending |
 | Lane following, yield, pedestrians, lane change and reroute regression | Lane pipeline and reroute/hold exercised; yield, pedestrian and lane-change scenarios pending |
 | Controller-only fake_planner launch compatibility | Its untagged outputs are now rejected; update the diagnostic launch contract before final delivery |
 | Final handoff and tested diff | This is an intermediate record; final requirement-by-requirement audit remains |

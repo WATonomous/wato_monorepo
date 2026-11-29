@@ -1,0 +1,19 @@
+[INFO] [1795969005.663664928] [eve_carla_bbox_probe]: eve_carla_bbox_probe initialized
+[INFO] [1795969005.671661325] [eve_carla_bbox_probe]: Configuring...
+[INFO] [1795969005.673069989] [eve_carla_bbox_probe]: Connected to CARLA at 127.0.0.1:2000
+[INFO] [1795969005.678688128] [eve_carla_bbox_probe]: Found ego vehicle: vehicle.lincoln.mkz
+[INFO] [1795969005.684537478] [eve_carla_bbox_probe]: Configuration complete
+[INFO] [1795969005.685358580] [eve_carla_bbox_probe]: Activating...
+[INFO] [1795969005.686006582] [eve_carla_bbox_probe]: Activation complete
+{"map": "Carla/Maps/Town10HD_Opt", "client_version": "0.10.0", "server_version": "0.10.0", "signal_actors": 15, "source_detections": 43, "colours": ["green", "red"], "output": "/tmp/eve-carla-bbox-before.json"}
+[INFO] [1795969005.826733821] [eve_carla_bbox_probe]: Deactivating...
+[INFO] [1795969005.827410114] [eve_carla_bbox_probe]: Deactivation complete
+[INFO] [1795969005.828069786] [eve_carla_bbox_probe]: Cleaning up...
+[INFO] [1795969005.830428094] [eve_carla_bbox_probe]: Cleanup complete
+Traceback (most recent call last):
+  File "/repo/docs/behaviour-v2/reproduction/carla_probe.py", line 192, in <module>
+    main()
+  File "/repo/docs/behaviour-v2/reproduction/carla_probe.py", line 170, in main
+    assert all(item["stamp_sec"] > 0 and item["frame"] == "map" for item in evidence), (
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Individual detections have missing source time/frame; see recorded published_evidence

@@ -31,6 +31,8 @@
 
 #include <rclcpp/rclcpp.hpp>
 
+#include "lanelet_msgs/stop_line_geometry.hpp"
+
 namespace world_model
 {
 
@@ -1059,7 +1061,6 @@ void LaneletHandler::populateLaneletRegulatoryElements(
     for (const auto & ref_ls : ref_lines) {
       lanelet_msgs::msg::LaneletWay lanelet_way_msg;
       lanelet_way_msg.way.id = ref_ls.id();
-      lanelet_way_msg.lanelet_ids.push_back(ll.id());
 
       for (const auto & pt : ref_ls) {
         geometry_msgs::msg::Point p;
@@ -1070,6 +1071,9 @@ void LaneletHandler::populateLaneletRegulatoryElements(
       }
 
       if (!lanelet_way_msg.way.points.empty()) {
+        if (!lanelet_msgs::geometry::referenceLineCrossings(msg.centerline, lanelet_way_msg.way).empty()) {
+          lanelet_way_msg.lanelet_ids.push_back(ll.id());
+        }
         re_msg.ref_lines.push_back(lanelet_way_msg);
       }
     }
