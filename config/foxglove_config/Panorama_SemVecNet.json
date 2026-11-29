@@ -87,12 +87,24 @@
           "colorMode": "colormap",
           "colorMap": "turbo"
         },
-        "/perception/bev_detection_markers": { "visible": true },
-        "/perception/semvecnet_polyline_markers": { "visible": false },
-        "/lidar/all/points_merged": { "visible": false },
-        "/perception/ground_cloud": { "visible": false },
-        "/perception/non_ground_cloud": { "visible": false },
-        "/perception/tracked_markers": { "visible": false }
+        "/perception/bev_detection_markers": {
+          "visible": true
+        },
+        "/perception/semvecnet_polyline_markers": {
+          "visible": false
+        },
+        "/lidar/all/points_merged": {
+          "visible": false
+        },
+        "/perception/ground_cloud": {
+          "visible": false
+        },
+        "/perception/non_ground_cloud": {
+          "visible": false
+        },
+        "/perception/tracked_markers": {
+          "visible": false
+        }
       },
       "layers": {
         "grid": {

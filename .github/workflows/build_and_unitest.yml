@@ -78,6 +78,7 @@ jobs:
           # Create watod config to build only this module
           # Watod will source this file and setup the environment when it runs
           echo "ACTIVE_MODULES=${{ matrix.module }}" > watod-config.local.sh
+          echo "PERCEPTION_ENABLE_LANELETS=false" >> watod-config.local.sh
         shell: bash
 
       - name: Build and Test Module with Watod

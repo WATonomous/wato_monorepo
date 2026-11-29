@@ -156,7 +156,7 @@ services:
         semvecnet_source: "${SEMVECNET_SOURCE_DIR:-https://github.com/WATonomous/wato-SemVecNet.git#49d6310173c303a81497fc3387feebaa47f75cc2:CUDA-SemVecNet}"
       cache_from:
         - type=registry,ref=${PERCEPTION_IMAGE:?}:ci_cache_bringup
-      target: "${PERCEPTION_BUILD_TARGET:-deploy}"
+      target: "${PERCEPTION_BUILD_TARGET:-deploy_semvecnet}"
     image: "${PERCEPTION_IMAGE:?}:${TAG}"
     command:
       - ros2
@@ -164,7 +164,7 @@ services:
       - perception_bringup
       - perception.launch.yaml
       - "live_cameras:=${PERCEPTION_LIVE_CAMERAS:-true}"
-      - "enable_lanelets:=${PERCEPTION_ENABLE_LANELETS:-false}"
+      - "enable_lanelets:=${PERCEPTION_ENABLE_LANELETS:-true}"
       - "use_sim_time:=${PERCEPTION_USE_SIM_TIME:-false}"
     volumes:
       - ${MONO_DIR}/models:/opt/watonomous/models
