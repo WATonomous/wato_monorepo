@@ -63,6 +63,29 @@ static void put_i32(writer_t * w, int32_t v)
   }
 }
 
+static void put_u64(writer_t * w, uint64_t v)
+{
+  char tmp[20];
+  int n = 0;
+  do {
+    tmp[n++] = (char)('0' + (v % 10u));
+    v /= 10u;
+  } while (v != 0u);
+  while (n > 0) {
+    put_char(w, tmp[--n]);
+  }
+}
+
+static void put_i64(writer_t * w, int64_t v)
+{
+  if (v < 0) {
+    put_char(w, '-');
+    put_u64(w, 0u - (uint64_t)v);  // well defined for INT64_MIN too
+  } else {
+    put_u64(w, (uint64_t)v);
+  }
+}
+
 static char hex_digit(uint32_t v)
 {
   return (char)(v < 10u ? '0' + v : 'A' + (v - 10u));
@@ -173,6 +196,44 @@ size_t cs_report_stat(char * buf, size_t cap, const cs_stat_t * st)
   put_u32(&w, st->stray_strobes);
   put_char(&w, ',');
   put_u32(&w, st->tx_drops);
+  return finish(&w);
+}
+
+size_t cs_report_ptp(char * buf, size_t cap, const cs_ptp_sample_t * s, uint32_t steps)
+{
+  if (s->t1_ns < 0) {
+    if (buf != NULL && cap > 0u) {
+      buf[0] = '\0';
+    }
+    return 0;
+  }
+  writer_t w = start(buf, cap, "PTP");
+  put_char(&w, ',');
+  put_u32(&w, s->sequence);
+  put_char(&w, ',');
+  for (size_t i = 0; i < sizeof(s->master.clock); ++i) {
+    put_hex(&w, s->master.clock[i], 2);
+  }
+  put_char(&w, ',');
+  put_u64(&w, (uint64_t)(s->t1_ns / 1000000000LL));
+  put_char(&w, ',');
+  put_u32(&w, (uint32_t)(s->t1_ns % 1000000000LL));
+  put_char(&w, ',');
+  put_i64(&w, s->offset_ns);
+  put_char(&w, ',');
+  if (s->announced) {
+    put_u32(&w, s->clock_class);
+  } else {
+    put_char(&w, '-');
+  }
+  put_char(&w, ',');
+  if (s->announced && s->utc_offset_valid) {
+    put_i32(&w, s->utc_offset);
+  } else {
+    put_char(&w, '-');
+  }
+  put_char(&w, ',');
+  put_u32(&w, steps);
   return finish(&w);
 }
 

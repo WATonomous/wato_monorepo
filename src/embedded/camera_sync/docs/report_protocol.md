@@ -94,6 +94,34 @@ Sent right after the `TRG` line of every `pulse_idx = 0` pulse.
 All counters are totals since boot. This is the only signed field (`-` prefix). The node ignores
 `STAT` today (counted as an unknown line type). Parsing it is the node's open item F2.
 
+### `PTP`: one PTP offset measurement (diagnostic)
+
+```text
+PTP,1,<seq>,<master>,<t1_s>,<t1_ns>,<offset_ns>,<clock_class>,<utc_offset>,<steps>*XX
+```
+
+Sent for every Sync received from a PTP master (with its Follow_Up for a two-step master), about
+once per second per master. It is a measurement only: the trigger grid still follows PPS, and
+nothing about the `TRG` lines changes. See [ptp_time_sync.md](ptp_time_sync.md).
+
+| Field | Meaning |
+|---|---|
+| `seq` | Sync sequence number from the master |
+| `master` | the master's clock identity, 16 hex digits (e.g. `002166FFFE04A1EC` for the PwrPak7, from its MAC `00:21:66:04:a1:ec`) |
+| `t1_s`, `t1_ns` | the master's send time: origin timestamp plus correction fields, in the master's time scale (PTP/TAI for a standard master) |
+| `offset_ns` | signed: the board's hardware receive timestamp minus `t1`, i.e. board clock minus master clock **plus the one-way network delay**, which is not removed (no Delay_Req is sent) |
+| `clock_class` | from the master's last Announce (6 = locked to GPS, 7 = holdover, 248 = free-running), `-` if it has sent none |
+| `utc_offset` | TAI - UTC in seconds from the same Announce, `-` if absent or marked invalid |
+| `steps` | times the board's PTP clock has been stepped onto a master since boot, including a step caused by this sample |
+
+The board steps its PTP clock onto the master when they differ by more than 1 s
+(`CS_PTP_STEP_NS`): at boot (the clock starts near 0, so the first line shows a huge offset) and
+after a change of master. Smaller offsets are left alone, so on a steady master `offset_ns` moves
+slowly: its slope is the board crystal's frequency error against the master, and its scatter is
+the timestamp and network jitter. This is the first bench check of the PTP path.
+
+The node ignores `PTP` lines (counted as an unknown line type).
+
 ## Verified against the node
 
 The host test `tests/test_report.c` checks the formatter byte for byte against the examples in the

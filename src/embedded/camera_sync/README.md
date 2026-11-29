@@ -6,7 +6,9 @@ and the **NUCLEO-H753ZI**.
 
 The target is to replace PPS synchronization of the STM32 with GPS-referenced PTP; that change is
 not implemented yet. See [GPS-referenced PTP for camera synchronization](docs/ptp_time_sync.md).
-The rest of this README describes the current PPS-based firmware.
+The first step is in, on both boards: the board timestamps PTP messages in hardware and reports
+its offset from the master (`PTP` lines), without steering anything. The rest of this README describes
+the current PPS-based firmware.
 
 ```text
 PwrPak7 PPS --> TIM2 capture --+                       +--> CAM_TRIG_1..12 (one BSRR write)
@@ -123,6 +125,12 @@ ping 10.8.0.60
 nc -ul 5800   # on the computer (10.8.0.1): the same lines over UDP
 ```
 
+With a PTP master on the sensor network, a `PTP` line follows every Sync, about once per second.
+`nc -ul 5800 | grep ^PTP` shows them; `offset_ns` should change slowly and smoothly after the
+first line (see [report_protocol.md](docs/report_protocol.md#ptp-one-ptp-offset-measurement-diagnostic)).
+A drift of a few ppm is the crystal; thousands of ppm means the PTP clock rate is set wrong.
+No `PTP` lines with a master present means the frames are not arriving or not timestamped.
+
 Then run the computer side: `ros2 launch camera_trigger camera_trigger.launch.yaml`
 (`udp_bind_address: 10.8.0.1`, `udp_source_ip: 10.8.0.60`).
 
@@ -147,7 +155,8 @@ cmake --preset host && cmake --build --preset host && ctest --preset host
 |---|---|
 | `sched` | Simulated timer and PPS: lock time, accuracy against the ideal grid, 108 and 200 MHz, HSI error (0.8 %), PPS loss, holdover and rejoin, phase jump and realign, glitch edges, counter wrap-around, skipped pulses |
 | `report` | Lines byte for byte against the examples in the node's protocol doc, field limits, STAT, the record queue |
-| `net` | ARP request, reply and learning, UDP frame and checksums, ping replies, ignored traffic, MAC from the chip ID |
+| `net` | ARP request, reply and learning, UDP frame and checksums, ping replies, ignored traffic, MAC from the chip ID, PTP datagram filter |
+| `ptp` | PTP message decoding; Sync/Follow_Up pairing, corrections, one-step Sync, missing timestamps, wrong master/sequence/domain, out-of-range values |
 | `pins_*` | The default map compiles for both boards; each kind of bad map fails with its message |
 
 ## Configuration
@@ -164,6 +173,9 @@ In [config/cs_config.h](config/cs_config.h):
 | `CS_PPS_TIMEOUT_MS` | 1500 | locked to holdover after this long without a valid edge |
 | `CS_NET_IP` / `CS_NET_DEST_IP` | 10.8.0.60 / 10.8.0.1 | static; port 5800 |
 | `CS_UART_ENABLE` / `CS_NET_ENABLE` | 1 / 1 | report transports |
+| `CS_PTP_ENABLE` | 1 | PTP hardware timestamps and `PTP` lines (both boards) |
+| `CS_PTP_DOMAIN` | 0 | PTP domain to listen to |
+| `CS_PTP_STEP_NS` | 1 s | step the board's PTP clock onto the master beyond this offset |
 
 Rates, widths and windows are checked at compile time (for example, the window must be shorter
 than half the pulse period).

@@ -17,6 +17,7 @@
 //   BOOT,1,<fw_version>*XX
 //   TRG,1,<seq>,<pps_count>,<pulse_idx>,<pps_locked>,<strobe_mask>*XX
 //   STAT,1,<uptime_s>,<state>,<pps_err_ns>,<pps_glitches>,<skipped_pulses>,<stray_strobes>,<tx_drops>*XX
+//   PTP,1,<seq>,<master>,<t1_s>,<t1_ns>,<offset_ns>,<clock_class>,<utc_offset>,<steps>*XX  (diagnostic)
 //
 // XX is the XOR of every byte between the start of the line and '*', as two uppercase hex digits.
 // Every line ends with "\r\n" and is at most CS_REPORT_MAX_LINE bytes long.
@@ -28,6 +29,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "cs/cs_ptp.h"
 #include "cs/cs_sched.h"
 
 #ifdef __cplusplus
@@ -79,6 +81,9 @@ extern "C"
   size_t cs_report_trg(char * buf, size_t cap, const cs_pulse_t * p, bool strobes_measured, uint16_t strobe_mask);
   size_t cs_report_stat(char * buf, size_t cap, const cs_stat_t * st);
   size_t cs_report_record(char * buf, size_t cap, const cs_record_t * rec);
+  // One listen-only PTP measurement. `steps` is the number of times the board's PTP clock has been
+  // stepped onto the master so far. Returns 0 if t1 is negative.
+  size_t cs_report_ptp(char * buf, size_t cap, const cs_ptp_sample_t * s, uint32_t steps);
 
   const char * cs_report_state_name(cs_sync_state_t state);
 

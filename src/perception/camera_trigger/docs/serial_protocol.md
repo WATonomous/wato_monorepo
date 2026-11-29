@@ -76,8 +76,9 @@ BOOT,1,<fw_version>*XX
 ### Other line types
 
 Lines of any other type (for example `STAT`, planned for firmware health:
-[open item F2](open_items.md#f-deferred-from-pr-1)) are counted and ignored, so newer firmware can
-add line types without breaking the node.
+[open item F2](open_items.md#f-deferred-from-pr-1), or the firmware's diagnostic `PTP` offset
+measurement) are counted and ignored, so newer firmware can add line types without breaking the
+node.
 
 ## Examples
 

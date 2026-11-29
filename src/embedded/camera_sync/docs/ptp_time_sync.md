@@ -4,7 +4,8 @@
 PTP from a GPS-referenced grandmaster. The STM32 must synchronize its clock over Ethernet and
 schedule the common camera trigger grid from that clock. The goal is for camera capture times to
 be comparable with the host and other sensors, within a measured end-to-end error budget.
-The deployment target is the NUCLEO-F767ZI; the PTP connection is Ethernet.
+The final board is not decided yet, so the NUCLEO-F767ZI and NUCLEO-H753ZI builds keep the same
+features; the PTP connection is Ethernet.
 
 The team has set a **2.5 ms maximum pulse timestamp error**: when a pulse is marked time-valid,
 its published timestamp must be within 2.5 ms of the physical trigger edge in the GPS-referenced
@@ -32,9 +33,32 @@ measurement during validation.
 
 The merged firmware builds for the NUCLEO-F767ZI and NUCLEO-H753ZI. Today TIM2 captures PPS
 edges, estimates the timer rate and aligns a 20 Hz trigger grid to PPS. It holds the last rate on
-PPS loss and reports `pps_locked=0`; it has no PTP synchronization implementation. Its Ethernet
-code currently handles the trigger reporting path, ARP and ping, not PTP. See the
+PPS loss and reports `pps_locked=0`; it has no PTP synchronization implementation. See the
 [firmware README](../README.md) and [scheduler](../app/include/cs/cs_sched.h).
+
+**PTP measurement (F767 and H753, firmware 1.1.0): listen-only, no steering.** First part of
+task 2 of the [plan](../../../../docs/superpowers/plans/2026-11-26-camera-ptp.md); not yet run on
+hardware.
+
+- The Ethernet MAC's IEEE 1588 unit is on: a PTP clock at 20 ns resolution (fine-update mode,
+  digital rollover, rate set from HCLK), and a hardware receive timestamp on every frame. The MAC
+  passes multicast, so PTP messages to 224.0.1.129 reach software (`port/stm32/eth_port.c`).
+- The two chips have different MACs, so `eth_port.c` maps register names per family. On the H753
+  the timestamp arrives in a separate context descriptor after the frame. This HAL version reads
+  it one frame late and re-arms it without restoring its buffer address (the next frame would be
+  DMA'd to a garbage address), so the firmware reads the context descriptor itself and repairs it
+  before the HAL re-arms it. The H753 uses 8 receive descriptors instead of 4 for that reason.
+- To confirm on hardware: that the H753's PTP reference clock is HCLK (200 MHz). If not, the
+  `PTP` lines drift by thousands of ppm instead of a few.
+- Received PTP datagrams (`cs_net_ptp_datagram`) are decoded (`cs_ptp_decode`); each Sync is paired
+  with its Follow_Up by master and sequence, and `offset = t2 - t1` is computed with the correction
+  fields applied (`cs_ptp_rx_handle`, host-tested in `tests/test_ptp.c`).
+- Every sample is reported as a `PTP` line ([report protocol](report_protocol.md)). The board's PTP
+  clock is stepped onto the master only when more than 1 s off (boot, master change).
+
+Not yet: Delay_Req and Delay_Resp (so the offset includes the one-way network delay), master
+selection from Announce (the latest Announce is only reported), a clock servo, the mapping from the
+PTP clock to TIM2, triggering from PTP time, and the version 2 report.
 
 The host node currently interprets the version 1 report's `pps_count`, `pulse_idx` and
 `pps_locked` as a PPS-based grid and reconstructs timestamps using the host clock. Its

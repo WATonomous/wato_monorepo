@@ -18,13 +18,14 @@
 //   0  TIM2      trigger pulses, PPS capture, strobe windows (trigger.c)
 //   1  EXTI      strobe inputs
 //   15 SysTick   HAL millisecond tick
-// Main loop: formats report lines and sends them (UART, UDP), runs the network and the LEDs.
-// Nothing in the main loop can delay a pulse.
+// Main loop: formats report lines and sends them (UART, UDP), runs the network and the LEDs, and
+// measures the PTP offset (CS_PTP_ENABLE). Nothing in the main loop can delay a pulse.
 
 #include <string.h>
 
 #include "board.h"
 #include "cs/cs_net.h"
+#include "cs/cs_ptp.h"
 #include "cs/cs_report.h"
 #include "cs/cs_ring.h"
 #include "cs_config.h"
@@ -133,6 +134,35 @@ static void drain_records(void)
     }
   }
 }
+
+// ---- PTP measurement (listen-only) -----------------------------------------------------------
+
+#if CS_PTP_ENABLE
+static cs_ptp_rx_t g_ptp;
+static uint32_t g_ptp_steps;
+
+// Runs in the main loop (from cs_eth_poll_rx) for every PTP message received.
+static void on_ptp_message(const uint8_t * msg, size_t len, bool ts_valid, int64_t ts_ns)
+{
+  cs_ptp_message_t m;
+  cs_ptp_sample_t s;
+  if (!cs_ptp_decode(msg, len, &m) || !cs_ptp_rx_handle(&g_ptp, &m, ts_valid, ts_ns, &s)) {
+    return;
+  }
+  // Far off (boot, or a different master): step the clock onto the master. No servo yet, so
+  // smaller offsets are left alone and their change over time shows the crystal's drift.
+  if ((s.offset_ns > CS_PTP_STEP_NS || s.offset_ns < -CS_PTP_STEP_NS) && cs_eth_ptp_step(-s.offset_ns)) {
+    g_ptp_steps++;
+  }
+  if (CS_PTP_REPORT_ENABLE) {
+    char line[CS_REPORT_MAX_LINE];
+    const size_t n = cs_report_ptp(line, sizeof(line), &s, g_ptp_steps);
+    if (n > 0u) {
+      emit(line, n);
+    }
+  }
+}
+#endif
 
 // ---- Network housekeeping (every 100 ms) ----------------------------------------------------
 
@@ -252,6 +282,10 @@ int main(void)
     cs_net_mac_from_uid(uid, cfg.mac);
     cs_net_init(&g_net, &cfg);
     g_eth_ok = cs_eth_init(cfg.mac);
+#if CS_PTP_ENABLE
+    cs_ptp_rx_init(&g_ptp, CS_PTP_DOMAIN);
+    cs_eth_set_ptp_rx(on_ptp_message);
+#endif
   }
 
   cs_trigger_start(&g_ring, board_tim2_clock_hz());

@@ -93,6 +93,48 @@ static void test_stat_line(void)
   CHECK(strstr(buf, ",HOLDOVER,-2147483648,") != NULL);
 }
 
+static void expect_line(const char * buf, const char * body)
+{
+  unsigned sum = 0;
+  for (const char * c = body; *c; ++c) {
+    sum ^= (unsigned char)*c;
+  }
+  char expected[CS_REPORT_MAX_LINE];
+  snprintf(expected, sizeof(expected), "%s*%02X\r\n", body, sum);
+  CHECK_EQ_STR(buf, expected);
+}
+
+static void test_ptp_line(void)
+{
+  char buf[CS_REPORT_MAX_LINE];
+  cs_ptp_sample_t s;
+  memset(&s, 0, sizeof(s));
+  s.sequence = 513;
+  const uint8_t clock[8] = {0x00, 0x21, 0x66, 0xff, 0xfe, 0x04, 0xa1, 0xec};
+  memcpy(s.master.clock, clock, sizeof(clock));
+  s.master.port = 1;
+  s.t1_ns = 1795808088LL * 1000000000LL + 436769000LL;
+  s.offset_ns = -12345;
+  CHECK(cs_report_ptp(buf, sizeof(buf), &s, 0) > 0);
+  expect_line(buf, "PTP,1,513,002166FFFE04A1EC,1795808088,436769000,-12345,-,-,0");
+
+  s.announced = true;
+  s.clock_class = 6;
+  s.utc_offset_valid = true;
+  s.utc_offset = 37;
+  s.offset_ns = 1795808088436769000LL;  // first sample after boot: the board clock is near 0
+  CHECK(cs_report_ptp(buf, sizeof(buf), &s, 1) > 0);
+  expect_line(buf, "PTP,1,513,002166FFFE04A1EC,1795808088,436769000,1795808088436769000,6,37,1");
+
+  s.utc_offset_valid = false;
+  s.offset_ns = INT64_MIN;
+  CHECK(cs_report_ptp(buf, sizeof(buf), &s, 2) > 0);
+  CHECK(strstr(buf, ",-9223372036854775808,6,-,2*") != NULL);
+
+  s.t1_ns = -1;
+  CHECK_EQ_INT(cs_report_ptp(buf, sizeof(buf), &s, 0), 0);
+}
+
 static void test_boot_sanitizes_version(void)
 {
   char buf[CS_REPORT_MAX_LINE];
@@ -136,6 +178,7 @@ int main(void)
   RUN(test_trg_mask_is_three_hex_digits);
   RUN(test_max_values_fit);
   RUN(test_stat_line);
+  RUN(test_ptp_line);
   RUN(test_boot_sanitizes_version);
   RUN(test_small_buffer_returns_zero);
   RUN(test_ring_fifo_and_full);

@@ -19,7 +19,7 @@
 
 #include "cs/cs_net.h"
 
-#define CS_FW_VERSION "1.0.0"
+#define CS_FW_VERSION "1.1.0"
 
 // ---------------------------------------------------------------------------------------------
 // Trigger timing
@@ -57,6 +57,18 @@
 #define CS_STAT_ENABLE 1  // one STAT line per second, after the TRG line of pulse_idx 0
 
 // ---------------------------------------------------------------------------------------------
+// PTP, listen-only measurement (docs/ptp_time_sync.md). The Ethernet MAC timestamps received
+// frames in hardware; each Sync/Follow_Up pair gives the board-minus-master offset, reported as a
+// PTP line. The trigger grid still follows PPS: nothing here moves TIM2. Both boards.
+#define CS_PTP_ENABLE 1
+#define CS_PTP_DOMAIN 0  // PwrPak7 PTP_UDP profile default
+#define CS_PTP_TICK_NS 20  // PTP clock resolution: the clock advances 20 ns at a 50 MHz rate
+// Step the board's PTP clock onto the master when they differ by more than this (at boot, or
+// after a master change). Smaller offsets are reported and left alone: there is no servo yet.
+#define CS_PTP_STEP_NS 1000000000LL
+#define CS_PTP_REPORT_ENABLE 1  // one PTP line per Sync received
+
+// ---------------------------------------------------------------------------------------------
 // Checks
 _Static_assert(CS_PULSES_PER_SECOND >= 1 && CS_PULSES_PER_SECOND <= 1000, "CS_PULSES_PER_SECOND out of range");
 _Static_assert(
@@ -69,5 +81,9 @@ _Static_assert(
   CS_PPS_LOCK_TOL_PPM < CS_RESCHEDULE_GUARD_US,
   "the lock tolerance must be below the reschedule guard, or an early PPS edge skips slot 0");
 _Static_assert(CS_UART_ENABLE || CS_NET_ENABLE, "enable at least one report transport");
+_Static_assert(
+  CS_PTP_TICK_NS >= 10 && 1000000000 % CS_PTP_TICK_NS == 0,
+  "CS_PTP_TICK_NS must divide one second and be slower than HCLK");
+_Static_assert(!CS_PTP_ENABLE || CS_NET_ENABLE, "PTP needs the Ethernet port (CS_NET_ENABLE)");
 
 #endif  // CS_CONFIG_H_

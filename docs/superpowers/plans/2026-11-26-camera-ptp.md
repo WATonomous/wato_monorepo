@@ -10,10 +10,12 @@ quality to `camera_trigger_node`, which publishes it for frame association.
 
 **Tech stack:** NovAtel OEM7, IEEE 1588 PTPv2, STM32 F767/H753 C firmware, ROS 2 C++.
 
-**Deployment target:** NUCLEO-F767ZI over Ethernet. H753 remains an existing build target, but is
-not a prerequisite for the first F767 deployment. The vendored F7 HAL has PTP clock and RX/TX
-timestamp APIs guarded by `HAL_ETH_USE_PTP`; the active Ethernet port does not use them yet.
-Their behavior and accuracy still require hardware verification.
+**Deployment target:** not decided between the NUCLEO-F767ZI and the NUCLEO-H753ZI (both over
+Ethernet), so both builds keep the same features. The vendored F7 and H7 HALs have PTP clock and
+RX/TX timestamp APIs guarded by `HAL_ETH_USE_PTP`; the Ethernet port now uses them for receive
+timestamps on both boards (H7: with a workaround for the HAL's context-descriptor handling, see
+[ptp_time_sync.md](../../../src/embedded/camera_sync/docs/ptp_time_sync.md)). Their behavior and
+accuracy still require hardware verification.
 
 **Spec:** [GPS-referenced PTP target](../../../src/embedded/camera_sync/docs/ptp_time_sync.md).
 
