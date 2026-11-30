@@ -95,12 +95,22 @@ LatticePlanningNode::LatticePlanningNode(const rclcpp::NodeOptions & options)
   constants.c3_divisor = this->declare_parameter("spiral_coeffs.c3_divisor", 2.0);
 
   core_ = std::make_unique<LatticePlanningCore>(constants, pg_params);
+  costmap_topic_ = declare_parameter("costmap_sub_topic", "costmap");
+  blocked_path_cost_ = declare_parameter("cost_function.blocked_path_cost", 1000000.0);
+  trajectory_planner::TrajectoryConfig footprint;
+  footprint.footprint_x_min = declare_parameter("footprint_x_min", -0.5);
+  footprint.footprint_x_max = declare_parameter("footprint_x_max", 3.5);
+  footprint.footprint_y_min = declare_parameter("footprint_y_min", -1.2);
+  footprint.footprint_y_max = declare_parameter("footprint_y_max", 1.2);
+  collision_core_ = std::make_unique<trajectory_planner::TrajectoryCore>(footprint);
 }
 
 rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn LatticePlanningNode::on_configure(
   const rclcpp_lifecycle::State &)
 {
   RCLCPP_INFO(this->get_logger(), "Configuring Lattice Planning node");
+  tf_buffer_ = std::make_shared<tf2_ros::Buffer>(get_clock());
+  tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
   path_pub_ = this->create_publisher<nav_msgs::msg::Path>(final_path_topic, 10);
   authorized_path_pub_ = create_publisher<behaviour_msgs::msg::AuthorizedPath>("/behaviour/authorized_path", 10);
   authority_sub_ = create_subscription<behaviour_msgs::msg::ExecutionAuthority>(
@@ -133,6 +143,8 @@ rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn Lattic
   authorized_path_pub_->on_activate();
   available_paths_pub_->on_activate();
   publish_timer_->reset();
+  costmap_sub_ = create_subscription<nav_msgs::msg::OccupancyGrid>(
+    costmap_topic_, 10, [this](nav_msgs::msg::OccupancyGrid::ConstSharedPtr msg) { costmap_ = msg; });
   RCLCPP_INFO(this->get_logger(), "Node Activated");
   return rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn::SUCCESS;
 }
@@ -142,6 +154,8 @@ rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn Lattic
 {
   RCLCPP_INFO(this->get_logger(), "Deactivating Lattice Planning node");
   lanelet_ahead_sub_.reset();
+  odom_sub_.reset();
+  costmap_sub_.reset();
   bt_sub_.reset();
   publish_timer_->cancel();
   RCLCPP_INFO(this->get_logger(), "Node deactivated");
@@ -153,6 +167,8 @@ rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn Lattic
 {
   RCLCPP_INFO(this->get_logger(), "Cleaning up Lattice Planning node");
   lanelet_ahead_sub_.reset();
+  odom_sub_.reset();
+  costmap_sub_.reset();
   bt_sub_.reset();
   publish_timer_.reset();
   RCLCPP_INFO(this->get_logger(), "Node cleaned up");
@@ -164,6 +180,8 @@ rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn Lattic
 {
   RCLCPP_INFO(this->get_logger(), "Shutting down Lattice Planning node");
   lanelet_ahead_sub_.reset();
+  odom_sub_.reset();
+  costmap_sub_.reset();
   bt_sub_.reset();
   publish_timer_.reset();
   RCLCPP_INFO(this->get_logger(), "Node shut down");
@@ -180,6 +198,15 @@ void LatticePlanningNode::update_vehicle_odom(const nav_msgs::msg::Odometry::Con
 
   ps.header = msg->header;
   ps.pose = msg->pose.pose;
+  if (ps.header.frame_id != "map") {
+    if (!tf_buffer_) return;
+    try {
+      ps = tf_buffer_->transform(ps, "map", tf2::durationFromSec(0.05));
+      ps.header.stamp = msg->header.stamp;
+    } catch (const tf2::TransformException &) {
+      return;
+    }
+  }
   p = ps.pose.position;
   q = ps.pose.orientation;
   yaw = core_->normalise_angle(tf2::getYaw(q));
@@ -461,6 +488,41 @@ void LatticePlanningNode::plan_and_publish_path()
     return;
   }
 
+  // Reuse the trajectory consumer's footprint test when ranking alternatives.
+  // Curvature preference alone can keep selecting a smooth blocked pull-out.
+  const bool fresh_costmap = costmap_ &&
+                             behaviour_msgs::ExecutionGate::fresh(
+                               behaviour_msgs::ExecutionGate::stamp(costmap_->header.stamp), now().nanoseconds()) &&
+                             std::isfinite(costmap_->info.resolution) && costmap_->info.resolution > 0 &&
+                             costmap_->info.width > 0 && costmap_->info.height > 0 &&
+                             costmap_->data.size() == static_cast<size_t>(costmap_->info.width) * costmap_->info.height;
+  if (fresh_costmap) {
+    try {
+      std::optional<geometry_msgs::msg::TransformStamped> transform;
+      if (costmap_->header.frame_id != "map")
+        transform = tf_buffer_->lookupTransform(costmap_->header.frame_id, "map", rclcpp::Time(costmap_->header.stamp));
+      for (auto & candidate : paths) {
+        nav_msgs::msg::Path probe;
+        probe.header = costmap_->header;
+        for (const auto & point : candidate.path) {
+          geometry_msgs::msg::PoseStamped pose;
+          pose.pose.position.x = point.x;
+          pose.pose.position.y = point.y;
+          pose.pose.orientation.z = std::sin(point.theta / 2);
+          pose.pose.orientation.w = std::cos(point.theta / 2);
+          if (transform) {
+            geometry_msgs::msg::PoseStamped normalized;
+            tf2::doTransform(pose, normalized, *transform);
+            pose = normalized;
+          }
+          probe.poses.push_back(pose);
+        }
+        if (collision_core_->find_first_collision(probe, *costmap_)) candidate.cost = blocked_path_cost_;
+      }
+    } catch (const tf2::TransformException &) {
+      return;  // No new path can claim a clearance check in an unknown frame.
+    }
+  }
   Path lowest_cost = core_->get_lowest_cost_path(paths, preferred_lanelets, cf_params);
   publish_final_path(lowest_cost);
   publish_available_paths(paths);

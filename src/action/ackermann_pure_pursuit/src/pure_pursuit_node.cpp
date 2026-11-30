@@ -317,7 +317,19 @@ bool PurePursuitNode::buildPathInReferenceFrame(
   // applied to every point. Fails atomically if the transform is unavailable.
   geometry_msgs::msg::TransformStamped tf;
   try {
-    tf = tf_buffer_->lookupTransform(rear_axle_frame_, traj.header.frame_id, tf2::TimePointZero);
+    if (traj.header.frame_id == "map") {
+      tf = tf_buffer_->lookupTransform(rear_axle_frame_, "map", tf2::TimePointZero);
+    } else {
+      // A local trajectory belongs to its source-time frame. Transform that
+      // geometry through map into the current rear axle, rather than moving
+      // the old path and stop target along with today's vehicle frame.
+      tf = tf_buffer_->lookupTransform(
+        rear_axle_frame_,
+        rclcpp::Time(0, 0, get_clock()->get_clock_type()),
+        traj.header.frame_id,
+        rclcpp::Time(traj.header.stamp, get_clock()->get_clock_type()),
+        "map");
+    }
     const auto source = behaviour_msgs::ExecutionGate::stamp(tf.header.stamp);
     if (source != 0 && !behaviour_msgs::ExecutionGate::fresh(source, now().nanoseconds())) return false;
   } catch (const tf2::TransformException & ex) {

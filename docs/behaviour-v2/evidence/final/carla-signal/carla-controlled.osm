@@ -1,0 +1,1918 @@
+<osm version="0.6">
+  <way id="602">
+    <nd ref="10000" />
+    <nd ref="10001" />
+    <tag k="type" v="stop_line" />
+  </way>
+  <node id="10000" lat="45.502271110568" lon="-73.567613539490">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10001" lat="45.502302597138" lon="-73.567612274270">
+    <tag k="ele" v="298.0" />
+  </node>
+  <way id="100240">
+    <nd ref="10002" />
+    <nd ref="10003" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10002" lat="45.501415672572" lon="-73.565834948537">
+    <tag k="ele" v="302.5292772054672" />
+  </node>
+  <node id="10003" lat="45.501415672572" lon="-73.565834948537">
+    <tag k="ele" v="303.7161737680435" />
+  </node>
+  <way id="100241">
+    <nd ref="10004" />
+    <nd ref="10005" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10004" lat="45.501362727447" lon="-73.565831429136">
+    <tag k="ele" v="300.61805045604706" />
+  </node>
+  <node id="10005" lat="45.501362727447" lon="-73.565831429136">
+    <tag k="ele" v="302.72674667835236" />
+  </node>
+  <relation id="200024">
+    <member type="way" ref="100240" role="refers" />
+    <member type="way" ref="100241" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <way id="100230">
+    <nd ref="10006" />
+    <nd ref="10007" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10006" lat="45.501623739526" lon="-73.568822591809">
+    <tag k="ele" v="302.5693210363388" />
+  </node>
+  <node id="10007" lat="45.501623739526" lon="-73.568822591809">
+    <tag k="ele" v="303.7562175989151" />
+  </node>
+  <way id="100231">
+    <nd ref="10008" />
+    <nd ref="10009" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10008" lat="45.501676684595" lon="-73.568826113637">
+    <tag k="ele" v="300.65809404850006" />
+  </node>
+  <node id="10009" lat="45.501676684595" lon="-73.568826113637">
+    <tag k="ele" v="302.76679027080536" />
+  </node>
+  <relation id="200023">
+    <member type="way" ref="100230" role="refers" />
+    <member type="way" ref="100231" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <way id="100220">
+    <nd ref="10010" />
+    <nd ref="10011" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10010" lat="45.501484861013" lon="-73.567715910223">
+    <tag k="ele" v="302.56080520153046" />
+  </node>
+  <node id="10011" lat="45.501484861013" lon="-73.567715910223">
+    <tag k="ele" v="303.74770176410675" />
+  </node>
+  <way id="100221">
+    <nd ref="10012" />
+    <nd ref="10013" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10012" lat="45.501450667418" lon="-73.567716777500">
+    <tag k="ele" v="302.56080520153046" />
+  </node>
+  <node id="10013" lat="45.501450667418" lon="-73.567716777500">
+    <tag k="ele" v="303.74770176410675" />
+  </node>
+  <way id="100222">
+    <nd ref="10014" />
+    <nd ref="10015" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10014" lat="45.501397722330" lon="-73.567713256356">
+    <tag k="ele" v="301.35023283958435" />
+  </node>
+  <node id="10015" lat="45.501397722330" lon="-73.567713256356">
+    <tag k="ele" v="302.7582743167877" />
+  </node>
+  <relation id="200022">
+    <member type="way" ref="100220" role="refers" />
+    <member type="way" ref="100221" role="refers" />
+    <member type="way" ref="100222" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <way id="100210">
+    <nd ref="10016" />
+    <nd ref="10017" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10016" lat="45.500512620780" lon="-73.568119480808">
+    <tag k="ele" v="302.5896371603012" />
+  </node>
+  <node id="10017" lat="45.500512620780" lon="-73.568119480808">
+    <tag k="ele" v="303.7765337228775" />
+  </node>
+  <way id="100211">
+    <nd ref="10018" />
+    <nd ref="10019" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10018" lat="45.500546814423" lon="-73.568118613997">
+    <tag k="ele" v="302.5896371603012" />
+  </node>
+  <node id="10019" lat="45.500546814423" lon="-73.568118613997">
+    <tag k="ele" v="303.7765337228775" />
+  </node>
+  <way id="100212">
+    <nd ref="10020" />
+    <nd ref="10021" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10020" lat="45.500599759532" lon="-73.568122135805">
+    <tag k="ele" v="301.3790647983551" />
+  </node>
+  <node id="10021" lat="45.500599759532" lon="-73.568122135805">
+    <tag k="ele" v="302.7871062755585" />
+  </node>
+  <relation id="200021">
+    <member type="way" ref="100210" role="refers" />
+    <member type="way" ref="100211" role="refers" />
+    <member type="way" ref="100212" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <way id="100200">
+    <nd ref="10022" />
+    <nd ref="10023" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10022" lat="45.500399624078" lon="-73.567965497070">
+    <tag k="ele" v="302.5607393980026" />
+  </node>
+  <node id="10023" lat="45.500399624078" lon="-73.567965497070">
+    <tag k="ele" v="303.7476359605789" />
+  </node>
+  <way id="100201">
+    <nd ref="10024" />
+    <nd ref="10025" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10024" lat="45.500400233624" lon="-73.568014121071">
+    <tag k="ele" v="302.5607393980026" />
+  </node>
+  <node id="10025" lat="45.500400233624" lon="-73.568014121071">
+    <tag k="ele" v="303.7476359605789" />
+  </node>
+  <way id="100202">
+    <nd ref="10026" />
+    <nd ref="10027" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10026" lat="45.500399418628" lon="-73.568089367912">
+    <tag k="ele" v="300.6495124101639" />
+  </node>
+  <node id="10027" lat="45.500399418628" lon="-73.568089367912">
+    <tag k="ele" v="302.7582086324692" />
+  </node>
+  <relation id="200020">
+    <member type="way" ref="100200" role="refers" />
+    <member type="way" ref="100201" role="refers" />
+    <member type="way" ref="100202" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <way id="100190">
+    <nd ref="10028" />
+    <nd ref="10029" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10028" lat="45.501550500090" lon="-73.568711014504">
+    <tag k="ele" v="302.560803771019" />
+  </node>
+  <node id="10029" lat="45.501550500090" lon="-73.568711014504">
+    <tag k="ele" v="303.7477003335953" />
+  </node>
+  <way id="100191">
+    <nd ref="10030" />
+    <nd ref="10031" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10030" lat="45.501551109434" lon="-73.568759639558">
+    <tag k="ele" v="302.560803771019" />
+  </node>
+  <node id="10031" lat="45.501551109434" lon="-73.568759639558">
+    <tag k="ele" v="303.7477003335953" />
+  </node>
+  <way id="100192">
+    <nd ref="10032" />
+    <nd ref="10033" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10032" lat="45.501548632456" lon="-73.568834929989">
+    <tag k="ele" v="301.35023188591003" />
+  </node>
+  <node id="10033" lat="45.501548632456" lon="-73.568834929989">
+    <tag k="ele" v="302.7582733631134" />
+  </node>
+  <relation id="200019">
+    <member type="way" ref="100190" role="refers" />
+    <member type="way" ref="100191" role="refers" />
+    <member type="way" ref="100192" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <way id="100180">
+    <nd ref="10034" />
+    <nd ref="10035" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10034" lat="45.502256659288" lon="-73.568049700562">
+    <tag k="ele" v="302.56080520153046" />
+  </node>
+  <node id="10035" lat="45.502256659288" lon="-73.568049700562">
+    <tag k="ele" v="303.74770176410675" />
+  </node>
+  <way id="100181">
+    <nd ref="10036" />
+    <nd ref="10037" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10036" lat="45.502222465688" lon="-73.568050567221">
+    <tag k="ele" v="302.56080520153046" />
+  </node>
+  <node id="10037" lat="45.502222465688" lon="-73.568050567221">
+    <tag k="ele" v="303.74770176410675" />
+  </node>
+  <way id="100182">
+    <nd ref="10038" />
+    <nd ref="10039" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10038" lat="45.502169550245" lon="-73.568049407799">
+    <tag k="ele" v="300.6495782136917" />
+  </node>
+  <node id="10039" lat="45.502169550245" lon="-73.568049407799">
+    <tag k="ele" v="302.758274435997" />
+  </node>
+  <relation id="200018">
+    <member type="way" ref="100180" role="refers" />
+    <member type="way" ref="100181" role="refers" />
+    <member type="way" ref="100182" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <way id="100170">
+    <nd ref="10040" />
+    <nd ref="10041" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10040" lat="45.501529875128" lon="-73.568638449145">
+    <tag k="ele" v="302.5608071088791" />
+  </node>
+  <node id="10041" lat="45.501529875128" lon="-73.568638449145">
+    <tag k="ele" v="303.7477036714554" />
+  </node>
+  <way id="100171">
+    <nd ref="10042" />
+    <nd ref="10043" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10042" lat="45.501529265560" lon="-73.568589824116">
+    <tag k="ele" v="302.5608071088791" />
+  </node>
+  <node id="10043" lat="45.501529265560" lon="-73.568589824116">
+    <tag k="ele" v="303.7477036714554" />
+  </node>
+  <way id="100172">
+    <nd ref="10044" />
+    <nd ref="10045" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10044" lat="45.501531742136" lon="-73.568514533613">
+    <tag k="ele" v="301.35023522377014" />
+  </node>
+  <node id="10045" lat="45.501531742136" lon="-73.568514533613">
+    <tag k="ele" v="302.7582767009735" />
+  </node>
+  <relation id="200017">
+    <member type="way" ref="100170" role="refers" />
+    <member type="way" ref="100171" role="refers" />
+    <member type="way" ref="100172" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <way id="100160">
+    <nd ref="10046" />
+    <nd ref="10047" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10046" lat="45.501530645497" lon="-73.567983368902">
+    <tag k="ele" v="302.56080520153046" />
+  </node>
+  <node id="10047" lat="45.501530645497" lon="-73.567983368902">
+    <tag k="ele" v="303.74770176410675" />
+  </node>
+  <way id="100161">
+    <nd ref="10048" />
+    <nd ref="10049" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10048" lat="45.501531255064" lon="-73.568031993877">
+    <tag k="ele" v="302.56080520153046" />
+  </node>
+  <node id="10049" lat="45.501531255064" lon="-73.568031993877">
+    <tag k="ele" v="303.74770176410675" />
+  </node>
+  <way id="100162">
+    <nd ref="10050" />
+    <nd ref="10051" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10050" lat="45.501528778412" lon="-73.568107284355">
+    <tag k="ele" v="301.35023283958435" />
+  </node>
+  <node id="10051" lat="45.501528778412" lon="-73.568107284355">
+    <tag k="ele" v="302.7582743167877" />
+  </node>
+  <relation id="200016">
+    <member type="way" ref="100160" role="refers" />
+    <member type="way" ref="100161" role="refers" />
+    <member type="way" ref="100162" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <way id="100150">
+    <nd ref="10052" />
+    <nd ref="10053" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10052" lat="45.501563001740" lon="-73.568120560688">
+    <tag k="ele" v="302.56080520153046" />
+  </node>
+  <node id="10053" lat="45.501563001740" lon="-73.568120560688">
+    <tag k="ele" v="303.74770176410675" />
+  </node>
+  <way id="100151">
+    <nd ref="10054" />
+    <nd ref="10055" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10054" lat="45.501597195351" lon="-73.568119693847">
+    <tag k="ele" v="302.56080520153046" />
+  </node>
+  <node id="10055" lat="45.501597195351" lon="-73.568119693847">
+    <tag k="ele" v="303.74770176410675" />
+  </node>
+  <way id="100152">
+    <nd ref="10056" />
+    <nd ref="10057" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10056" lat="45.501650140403" lon="-73.568123215650">
+    <tag k="ele" v="301.35023283958435" />
+  </node>
+  <node id="10057" lat="45.501650140403" lon="-73.568123215650">
+    <tag k="ele" v="302.7582743167877" />
+  </node>
+  <relation id="200015">
+    <member type="way" ref="100150" role="refers" />
+    <member type="way" ref="100151" role="refers" />
+    <member type="way" ref="100152" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <way id="100140">
+    <nd ref="10058" />
+    <nd ref="10059" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10058" lat="45.501520064569" lon="-73.567832324133">
+    <tag k="ele" v="302.56080520153046" />
+  </node>
+  <node id="10059" lat="45.501520064569" lon="-73.567832324133">
+    <tag k="ele" v="303.74770176410675" />
+  </node>
+  <way id="100141">
+    <nd ref="10060" />
+    <nd ref="10061" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10060" lat="45.501519454813" lon="-73.567783699126">
+    <tag k="ele" v="302.56080520153046" />
+  </node>
+  <node id="10061" lat="45.501519454813" lon="-73.567783699126">
+    <tag k="ele" v="303.74770176410675" />
+  </node>
+  <way id="100142">
+    <nd ref="10062" />
+    <nd ref="10063" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10062" lat="45.501521931081" lon="-73.567708408681">
+    <tag k="ele" v="301.35023283958435" />
+  </node>
+  <node id="10063" lat="45.501521931081" lon="-73.567708408681">
+    <tag k="ele" v="302.7582743167877" />
+  </node>
+  <relation id="200014">
+    <member type="way" ref="100140" role="refers" />
+    <member type="way" ref="100141" role="refers" />
+    <member type="way" ref="100142" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <way id="100130">
+    <nd ref="10064" />
+    <nd ref="10065" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10064" lat="45.501499692046" lon="-73.566036694596">
+    <tag k="ele" v="302.5607513189316" />
+  </node>
+  <node id="10065" lat="45.501499692046" lon="-73.566036694596">
+    <tag k="ele" v="303.7476478815079" />
+  </node>
+  <way id="100131">
+    <nd ref="10066" />
+    <nd ref="10067" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10066" lat="45.501500302408" lon="-73.566085319553">
+    <tag k="ele" v="302.5607513189316" />
+  </node>
+  <node id="10067" lat="45.501500302408" lon="-73.566085319553">
+    <tag k="ele" v="303.7476478815079" />
+  </node>
+  <way id="100132">
+    <nd ref="10068" />
+    <nd ref="10069" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10068" lat="45.501497827004" lon="-73.566160609995">
+    <tag k="ele" v="301.35017943382263" />
+  </node>
+  <node id="10069" lat="45.501497827004" lon="-73.566160609995">
+    <tag k="ele" v="302.758220911026" />
+  </node>
+  <relation id="200013">
+    <member type="way" ref="100130" role="refers" />
+    <member type="way" ref="100131" role="refers" />
+    <member type="way" ref="100132" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <way id="100120">
+    <nd ref="10070" />
+    <nd ref="10071" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10070" lat="45.501488515191" lon="-73.565959409574">
+    <tag k="ele" v="302.5607513189316" />
+  </node>
+  <node id="10071" lat="45.501488515191" lon="-73.565959409574">
+    <tag k="ele" v="303.7476478815079" />
+  </node>
+  <way id="100121">
+    <nd ref="10072" />
+    <nd ref="10073" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10072" lat="45.501487904640" lon="-73.565910784731">
+    <tag k="ele" v="302.5607513189316" />
+  </node>
+  <node id="10073" lat="45.501487904640" lon="-73.565910784731">
+    <tag k="ele" v="303.7476478815079" />
+  </node>
+  <way id="100122">
+    <nd ref="10074" />
+    <nd ref="10075" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10074" lat="45.501490379672" lon="-73.565835494203">
+    <tag k="ele" v="301.35017943382263" />
+  </node>
+  <node id="10075" lat="45.501490379672" lon="-73.565835494203">
+    <tag k="ele" v="302.758220911026" />
+  </node>
+  <relation id="200012">
+    <member type="way" ref="100120" role="refers" />
+    <member type="way" ref="100121" role="refers" />
+    <member type="way" ref="100122" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <way id="100110">
+    <nd ref="10076" />
+    <nd ref="10077" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10076" lat="45.502162249803" lon="-73.567848273742">
+    <tag k="ele" v="302.56080663204193" />
+  </node>
+  <node id="10077" lat="45.502162249803" lon="-73.567848273742">
+    <tag k="ele" v="303.7477031946182" />
+  </node>
+  <way id="100111">
+    <nd ref="10078" />
+    <nd ref="10079" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10078" lat="45.502161640374" lon="-73.567799648221">
+    <tag k="ele" v="302.56080663204193" />
+  </node>
+  <node id="10079" lat="45.502161640374" lon="-73.567799648221">
+    <tag k="ele" v="303.7477031946182" />
+  </node>
+  <way id="100112">
+    <nd ref="10080" />
+    <nd ref="10081" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10080" lat="45.502164117140" lon="-73.567724356932">
+    <tag k="ele" v="301.3502342700958" />
+  </node>
+  <node id="10081" lat="45.502164117140" lon="-73.567724356932">
+    <tag k="ele" v="302.7582757472992" />
+  </node>
+  <relation id="200011">
+    <member type="way" ref="100110" role="refers" />
+    <member type="way" ref="100111" role="refers" />
+    <member type="way" ref="100112" role="refers" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <way id="100100">
+    <nd ref="10082" />
+    <nd ref="10083" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10082" lat="45.502285542454" lon="-73.567870650488">
+    <tag k="ele" v="302.56080520153046" />
+  </node>
+  <node id="10083" lat="45.502285542454" lon="-73.567870650488">
+    <tag k="ele" v="303.74770176410675" />
+  </node>
+  <way id="100101">
+    <nd ref="10084" />
+    <nd ref="10085" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10084" lat="45.502319736083" lon="-73.567869783473">
+    <tag k="ele" v="302.56080520153046" />
+  </node>
+  <node id="10085" lat="45.502319736083" lon="-73.567869783473">
+    <tag k="ele" v="303.74770176410675" />
+  </node>
+  <way id="100102">
+    <nd ref="10086" />
+    <nd ref="10087" />
+    <tag k="type" v="traffic_light" />
+  </way>
+  <node id="10086" lat="45.502372681114" lon="-73.567873305168">
+    <tag k="ele" v="301.35023283958435" />
+  </node>
+  <node id="10087" lat="45.502372681114" lon="-73.567873305168">
+    <tag k="ele" v="302.7582743167877" />
+  </node>
+  <relation id="214">
+    <member type="way" ref="100100" role="refers" />
+    <member type="way" ref="100101" role="refers" />
+    <member type="way" ref="100102" role="refers" />
+    <member type="way" ref="602" role="ref_line" />
+    <tag k="type" v="regulatory_element" />
+    <tag k="subtype" v="traffic_light" />
+  </relation>
+  <way id="1044">
+    <nd ref="10088" />
+    <nd ref="10089" />
+    <nd ref="10090" />
+    <nd ref="10091" />
+    <nd ref="10092" />
+    <nd ref="10093" />
+    <nd ref="10094" />
+    <nd ref="10095" />
+    <nd ref="10096" />
+    <nd ref="10097" />
+    <nd ref="10098" />
+    <nd ref="10099" />
+    <nd ref="10100" />
+    <nd ref="10101" />
+    <nd ref="10102" />
+    <nd ref="10103" />
+    <nd ref="10104" />
+    <nd ref="10105" />
+    <nd ref="10106" />
+    <nd ref="10107" />
+    <nd ref="10108" />
+    <tag k="type" v="line_thin" />
+    <tag k="subtype" v="solid" />
+  </way>
+  <node id="10088" lat="45.502261776379" lon="-73.567127379127">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10089" lat="45.502261933285" lon="-73.567140175428">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10090" lat="45.502262090120" lon="-73.567152971730">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10091" lat="45.502262247023" lon="-73.567165768032">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10092" lat="45.502262403855" lon="-73.567178564334">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10093" lat="45.502262560888" lon="-73.567191365759">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10094" lat="45.502262734056" lon="-73.567204161636">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10095" lat="45.502262937703" lon="-73.567216956599">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10096" lat="45.502263171551" lon="-73.567229750508">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10097" lat="45.502263435874" lon="-73.567242543227">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10098" lat="45.502263729984" lon="-73.567255334641">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10099" lat="45.502264034181" lon="-73.567268125578">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10100" lat="45.502264338377" lon="-73.567280916511">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10101" lat="45.502264642571" lon="-73.567293707443">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10102" lat="45.502264946627" lon="-73.567306498374">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10103" lat="45.502265239185" lon="-73.567319289862">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10104" lat="45.502265513931" lon="-73.567332082134">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10105" lat="45.502265771928" lon="-73.567344875130">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10106" lat="45.502266026323" lon="-73.567357676680">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10107" lat="45.502266280542" lon="-73.567370469830">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10108" lat="45.502266534828" lon="-73.567383262955">
+    <tag k="ele" v="298.0" />
+  </node>
+  <way id="1045">
+    <nd ref="10109" />
+    <nd ref="10110" />
+    <nd ref="10111" />
+    <nd ref="10112" />
+    <nd ref="10113" />
+    <nd ref="10114" />
+    <nd ref="10115" />
+    <nd ref="10116" />
+    <nd ref="10117" />
+    <nd ref="10118" />
+    <nd ref="10119" />
+    <nd ref="10120" />
+    <nd ref="10121" />
+    <nd ref="10122" />
+    <nd ref="10123" />
+    <nd ref="10124" />
+    <nd ref="10125" />
+    <nd ref="10126" />
+    <nd ref="10127" />
+    <nd ref="10128" />
+    <nd ref="10129" />
+    <tag k="type" v="line_thin" />
+    <tag k="subtype" v="solid" />
+  </way>
+  <node id="10109" lat="45.502293270704" lon="-73.567126598363">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10110" lat="45.502293427610" lon="-73.567139394670">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10111" lat="45.502293584445" lon="-73.567152190980">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10112" lat="45.502293741348" lon="-73.567164987289">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10113" lat="45.502293898181" lon="-73.567177783599">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10114" lat="45.502294055141" lon="-73.567190579283">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10115" lat="45.502294226276" lon="-73.567203223969">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10116" lat="45.502294427477" lon="-73.567215867777">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10117" lat="45.502294658605" lon="-73.567228510539">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10118" lat="45.502294919796" lon="-73.567241152114">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10119" lat="45.502295211127" lon="-73.567253820568">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10120" lat="45.502295515325" lon="-73.567266611509">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10121" lat="45.502295819521" lon="-73.567279402450">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10122" lat="45.502296123715" lon="-73.567292193389">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10123" lat="45.502296428063" lon="-73.567304996698">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10124" lat="45.502296722603" lon="-73.567317877728">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10125" lat="45.502296999297" lon="-73.567330759560">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10126" lat="45.502297258493" lon="-73.567343609773">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10127" lat="45.502297512888" lon="-73.567356411330">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10128" lat="45.502297767107" lon="-73.567369204487">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10129" lat="45.502298021393" lon="-73.567381997619">
+    <tag k="ele" v="298.0" />
+  </node>
+  <relation id="101">
+    <member type="way" ref="1044" role="left" />
+    <member type="way" ref="1045" role="right" />
+    <tag k="type" v="lanelet" />
+    <tag k="subtype" v="road" />
+    <tag k="location" v="urban" />
+    <tag k="one_way" v="yes" />
+    <tag k="speed_limit" v="18 km/h" />
+  </relation>
+  <way id="1046">
+    <nd ref="10108" />
+    <nd ref="10130" />
+    <nd ref="10131" />
+    <nd ref="10132" />
+    <nd ref="10133" />
+    <nd ref="10134" />
+    <nd ref="10135" />
+    <nd ref="10136" />
+    <nd ref="10137" />
+    <nd ref="10138" />
+    <nd ref="10139" />
+    <nd ref="10140" />
+    <nd ref="10141" />
+    <nd ref="10142" />
+    <nd ref="10143" />
+    <nd ref="10144" />
+    <nd ref="10145" />
+    <nd ref="10146" />
+    <nd ref="10000" />
+    <nd ref="10147" />
+    <nd ref="10148" />
+    <nd ref="10149" />
+    <tag k="type" v="line_thin" />
+    <tag k="subtype" v="solid" />
+  </way>
+  <node id="10130" lat="45.502266789044" lon="-73.567396056117">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10131" lat="45.502267043259" lon="-73.567408849244">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10132" lat="45.502267297472" lon="-73.567421642394">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10133" lat="45.502267551684" lon="-73.567434435521">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10134" lat="45.502267805895" lon="-73.567447228672">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10135" lat="45.502268060104" lon="-73.567460021811">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10136" lat="45.502268314311" lon="-73.567472814950">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10137" lat="45.502268568517" lon="-73.567485608090">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10138" lat="45.502268822722" lon="-73.567498401217">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10139" lat="45.502269076925" lon="-73.567511194369">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10140" lat="45.502269331195" lon="-73.567523987495">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10141" lat="45.502269585396" lon="-73.567536780647">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10142" lat="45.502269839595" lon="-73.567549573799">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10143" lat="45.502270093793" lon="-73.567562366927">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10144" lat="45.502270347988" lon="-73.567575160055">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10145" lat="45.502270602183" lon="-73.567587953208">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10146" lat="45.502270856377" lon="-73.567600746361">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10147" lat="45.502271364759" lon="-73.567626332643">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10148" lat="45.502271618948" lon="-73.567639125772">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10149" lat="45.502271873135" lon="-73.567651918925">
+    <tag k="ele" v="298.0" />
+  </node>
+  <way id="1047">
+    <nd ref="10129" />
+    <nd ref="10150" />
+    <nd ref="10151" />
+    <nd ref="10152" />
+    <nd ref="10153" />
+    <nd ref="10154" />
+    <nd ref="10155" />
+    <nd ref="10156" />
+    <nd ref="10157" />
+    <nd ref="10158" />
+    <nd ref="10159" />
+    <nd ref="10160" />
+    <nd ref="10161" />
+    <nd ref="10162" />
+    <nd ref="10163" />
+    <nd ref="10164" />
+    <nd ref="10165" />
+    <nd ref="10166" />
+    <nd ref="10001" />
+    <nd ref="10167" />
+    <nd ref="10168" />
+    <nd ref="10169" />
+    <tag k="type" v="line_thin" />
+    <tag k="subtype" v="solid" />
+  </way>
+  <node id="10150" lat="45.502298275610" lon="-73.567394790776">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10151" lat="45.502298529825" lon="-73.567407583910">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10152" lat="45.502298784038" lon="-73.567420377068">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10153" lat="45.502299038250" lon="-73.567433170201">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10154" lat="45.502299292461" lon="-73.567445963360">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10155" lat="45.502299546670" lon="-73.567458756506">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10156" lat="45.502299800878" lon="-73.567471549652">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10157" lat="45.502300055084" lon="-73.567484342799">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10158" lat="45.502300309289" lon="-73.567497135933">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10159" lat="45.502300563493" lon="-73.567509929092">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10160" lat="45.502300817763" lon="-73.567522722225">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10161" lat="45.502301071964" lon="-73.567535515384">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10162" lat="45.502301326163" lon="-73.567548308544">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10163" lat="45.502301580361" lon="-73.567561101679">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10164" lat="45.502301834557" lon="-73.567573894814">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10165" lat="45.502302088752" lon="-73.567586687974">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10166" lat="45.502302342946" lon="-73.567599481134">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10167" lat="45.502302851329" lon="-73.567625067430">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10168" lat="45.502303105518" lon="-73.567637860566">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10169" lat="45.502303359706" lon="-73.567650653727">
+    <tag k="ele" v="298.0" />
+  </node>
+  <relation id="102">
+    <member type="way" ref="1046" role="left" />
+    <member type="way" ref="1047" role="right" />
+    <member type="relation" ref="214" role="regulatory_element" />
+    <tag k="type" v="lanelet" />
+    <tag k="subtype" v="road" />
+    <tag k="location" v="urban" />
+    <tag k="one_way" v="yes" />
+    <tag k="speed_limit" v="18 km/h" />
+  </relation>
+  <way id="1048">
+    <nd ref="10149" />
+    <nd ref="10170" />
+    <nd ref="10171" />
+    <nd ref="10172" />
+    <nd ref="10173" />
+    <nd ref="10174" />
+    <nd ref="10175" />
+    <nd ref="10176" />
+    <nd ref="10177" />
+    <nd ref="10178" />
+    <nd ref="10179" />
+    <nd ref="10180" />
+    <nd ref="10181" />
+    <nd ref="10182" />
+    <nd ref="10183" />
+    <nd ref="10184" />
+    <nd ref="10185" />
+    <nd ref="10186" />
+    <nd ref="10187" />
+    <nd ref="10188" />
+    <nd ref="10189" />
+    <nd ref="10190" />
+    <nd ref="10191" />
+    <nd ref="10192" />
+    <nd ref="10193" />
+    <nd ref="10194" />
+    <nd ref="10195" />
+    <nd ref="10196" />
+    <nd ref="10197" />
+    <nd ref="10198" />
+    <nd ref="10199" />
+    <nd ref="10200" />
+    <nd ref="10201" />
+    <nd ref="10202" />
+    <nd ref="10203" />
+    <nd ref="10204" />
+    <nd ref="10205" />
+    <nd ref="10206" />
+    <nd ref="10207" />
+    <nd ref="10208" />
+    <tag k="type" v="line_thin" />
+    <tag k="subtype" v="solid" />
+  </way>
+  <node id="10170" lat="45.502272127390" lon="-73.567664712077">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10171" lat="45.502272381575" lon="-73.567677505231">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10172" lat="45.502272635758" lon="-73.567690298336">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10173" lat="45.502272889940" lon="-73.567703091490">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10174" lat="45.502273144120" lon="-73.567715884644">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10175" lat="45.502273398299" lon="-73.567728677799">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10176" lat="45.502273652476" lon="-73.567741470905">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10177" lat="45.502273906653" lon="-73.567754264059">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10178" lat="45.502274160827" lon="-73.567767057214">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10179" lat="45.502274415001" lon="-73.567779850369">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10180" lat="45.502274669173" lon="-73.567792643524">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10181" lat="45.502274923412" lon="-73.567805436678">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10182" lat="45.502275177580" lon="-73.567818229785">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10183" lat="45.502275431748" lon="-73.567831022940">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10184" lat="45.502275685914" lon="-73.567843816096">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10185" lat="45.502275940078" lon="-73.567856609203">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10186" lat="45.502276194241" lon="-73.567869402359">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10187" lat="45.502276448403" lon="-73.567882195515">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10188" lat="45.502276702564" lon="-73.567894988672">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10189" lat="45.502276956723" lon="-73.567907781828">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10190" lat="45.502277210880" lon="-73.567920574985">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10191" lat="45.502277465036" lon="-73.567933368093">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10192" lat="45.502277719191" lon="-73.567946161250">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10193" lat="45.502277973413" lon="-73.567958954405">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10194" lat="45.502278227564" lon="-73.567971747514">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10195" lat="45.502278481714" lon="-73.567984540671">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10196" lat="45.502278735863" lon="-73.567997333829">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10197" lat="45.502278990011" lon="-73.568010126986">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10198" lat="45.502279244157" lon="-73.568022920144">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10199" lat="45.502279498302" lon="-73.568035713302">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10200" lat="45.502279752444" lon="-73.568048506412">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10201" lat="45.502280006586" lon="-73.568061299570">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10202" lat="45.502280260727" lon="-73.568074092728">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10203" lat="45.502280514866" lon="-73.568086885887">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10204" lat="45.502280769071" lon="-73.568099678995">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10205" lat="45.502281023207" lon="-73.568112472154">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10206" lat="45.502281277342" lon="-73.568125265313">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10207" lat="45.502281531475" lon="-73.568138058472">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10208" lat="45.502281785606" lon="-73.568150851534">
+    <tag k="ele" v="298.0" />
+  </node>
+  <way id="1049">
+    <nd ref="10169" />
+    <nd ref="10209" />
+    <nd ref="10210" />
+    <nd ref="10211" />
+    <nd ref="10212" />
+    <nd ref="10213" />
+    <nd ref="10214" />
+    <nd ref="10215" />
+    <nd ref="10216" />
+    <nd ref="10217" />
+    <nd ref="10218" />
+    <nd ref="10219" />
+    <nd ref="10220" />
+    <nd ref="10221" />
+    <nd ref="10222" />
+    <nd ref="10223" />
+    <nd ref="10224" />
+    <nd ref="10225" />
+    <nd ref="10226" />
+    <nd ref="10227" />
+    <nd ref="10228" />
+    <nd ref="10229" />
+    <nd ref="10230" />
+    <nd ref="10231" />
+    <nd ref="10232" />
+    <nd ref="10233" />
+    <nd ref="10234" />
+    <nd ref="10235" />
+    <nd ref="10236" />
+    <nd ref="10237" />
+    <nd ref="10238" />
+    <nd ref="10239" />
+    <nd ref="10240" />
+    <nd ref="10241" />
+    <nd ref="10242" />
+    <nd ref="10243" />
+    <nd ref="10244" />
+    <nd ref="10245" />
+    <nd ref="10246" />
+    <nd ref="10247" />
+    <tag k="type" v="line_thin" />
+    <tag k="subtype" v="solid" />
+  </way>
+  <node id="10209" lat="45.502303613961" lon="-73.567663446886">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10210" lat="45.502303868146" lon="-73.567676240047">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10211" lat="45.502304122329" lon="-73.567689033159">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10212" lat="45.502304376511" lon="-73.567701826320">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10213" lat="45.502304630692" lon="-73.567714619482">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10214" lat="45.502304884871" lon="-73.567727412643">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10215" lat="45.502305139048" lon="-73.567740205756">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10216" lat="45.502305393225" lon="-73.567752998918">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10217" lat="45.502305647400" lon="-73.567765792080">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10218" lat="45.502305901573" lon="-73.567778585242">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10219" lat="45.502306155745" lon="-73.567791378404">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10220" lat="45.502306409985" lon="-73.567804171565">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10221" lat="45.502306664153" lon="-73.567816964679">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10222" lat="45.502306918321" lon="-73.567829757841">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10223" lat="45.502307172488" lon="-73.567842551004">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10224" lat="45.502307426652" lon="-73.567855344119">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10225" lat="45.502307680815" lon="-73.567868137282">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10226" lat="45.502307934978" lon="-73.567880930445">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10227" lat="45.502308189138" lon="-73.567893723609">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10228" lat="45.502308443297" lon="-73.567906516772">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10229" lat="45.502308697455" lon="-73.567919309936">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10230" lat="45.502308951611" lon="-73.567932103051">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10231" lat="45.502309205766" lon="-73.567944896215">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10232" lat="45.502309459988" lon="-73.567957689378">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10233" lat="45.502309714140" lon="-73.567970482493">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10234" lat="45.502309968290" lon="-73.567983275658">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10235" lat="45.502310222440" lon="-73.567996068822">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10236" lat="45.502310476587" lon="-73.568008861987">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10237" lat="45.502310730734" lon="-73.568021655152">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10238" lat="45.502310984879" lon="-73.568034448317">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10239" lat="45.502311239022" lon="-73.568047241434">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10240" lat="45.502311493164" lon="-73.568060034599">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10241" lat="45.502311747304" lon="-73.568072827765">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10242" lat="45.502312001444" lon="-73.568085620931">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10243" lat="45.502312255649" lon="-73.568098414046">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10244" lat="45.502312509786" lon="-73.568111207212">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10245" lat="45.502312763921" lon="-73.568124000378">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10246" lat="45.502313018054" lon="-73.568136793545">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10247" lat="45.502313272185" lon="-73.568149586613">
+    <tag k="ele" v="298.0" />
+  </node>
+  <relation id="103">
+    <member type="way" ref="1048" role="left" />
+    <member type="way" ref="1049" role="right" />
+    <tag k="type" v="lanelet" />
+    <tag k="subtype" v="road" />
+    <tag k="location" v="urban" />
+    <tag k="one_way" v="yes" />
+    <tag k="speed_limit" v="18 km/h" />
+    <tag k="turn_direction" v="straight" />
+  </relation>
+  <way id="1050">
+    <nd ref="10208" />
+    <nd ref="10248" />
+    <nd ref="10249" />
+    <nd ref="10250" />
+    <nd ref="10251" />
+    <nd ref="10252" />
+    <nd ref="10253" />
+    <nd ref="10254" />
+    <nd ref="10255" />
+    <nd ref="10256" />
+    <nd ref="10257" />
+    <nd ref="10258" />
+    <nd ref="10259" />
+    <nd ref="10260" />
+    <nd ref="10261" />
+    <nd ref="10262" />
+    <nd ref="10263" />
+    <nd ref="10264" />
+    <nd ref="10265" />
+    <nd ref="10266" />
+    <nd ref="10267" />
+    <nd ref="10268" />
+    <nd ref="10269" />
+    <nd ref="10270" />
+    <nd ref="10271" />
+    <nd ref="10272" />
+    <nd ref="10273" />
+    <nd ref="10274" />
+    <nd ref="10275" />
+    <tag k="type" v="line_thin" />
+    <tag k="subtype" v="solid" />
+  </way>
+  <node id="10248" lat="45.502282039736" lon="-73.568163644694">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10249" lat="45.502282293865" lon="-73.568176437853">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10250" lat="45.502282545830" lon="-73.568189231068">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10251" lat="45.502282637215" lon="-73.568202028159">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10252" lat="45.502282469887" lon="-73.568214823800">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10253" lat="45.502282043849" lon="-73.568227607251">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10254" lat="45.502281359553" lon="-73.568240368048">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10255" lat="45.502280417450" lon="-73.568253095537">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10256" lat="45.502279218473" lon="-73.568265779243">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10257" lat="45.502277763451" lon="-73.568278408697">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10258" lat="45.502276053765" lon="-73.568290973412">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10259" lat="45.502274090692" lon="-73.568303463006">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10260" lat="45.502271875854" lon="-73.568315867183">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10261" lat="45.502269411149" lon="-73.568328175738">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10262" lat="45.502266698612" lon="-73.568340378364">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10263" lat="45.502263740450" lon="-73.568352465046">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10264" lat="45.502260539115" lon="-73.568364425759">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10265" lat="45.502257097298" lon="-73.568376250571">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10266" lat="45.502253417795" lon="-73.568387929842">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10267" lat="45.502249503645" lon="-73.568399453825">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10268" lat="45.502245358126" lon="-73.568410812965">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10269" lat="45.502240984623" lon="-73.568421997898">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10270" lat="45.502236386800" lon="-73.568432999448">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10271" lat="45.502231568453" lon="-73.568443808341">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10272" lat="45.502226533524" lon="-73.568454415784">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10273" lat="45.502221286162" lon="-73.568464812980">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10274" lat="45.502215830790" lon="-73.568474991320">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10275" lat="45.502210171836" lon="-73.568484942393">
+    <tag k="ele" v="298.0" />
+  </node>
+  <way id="1051">
+    <nd ref="10247" />
+    <nd ref="10276" />
+    <nd ref="10277" />
+    <nd ref="10278" />
+    <nd ref="10279" />
+    <nd ref="10280" />
+    <nd ref="10281" />
+    <nd ref="10282" />
+    <nd ref="10283" />
+    <nd ref="10284" />
+    <nd ref="10285" />
+    <nd ref="10286" />
+    <nd ref="10287" />
+    <nd ref="10288" />
+    <nd ref="10289" />
+    <nd ref="10290" />
+    <nd ref="10291" />
+    <nd ref="10292" />
+    <nd ref="10293" />
+    <nd ref="10294" />
+    <nd ref="10295" />
+    <nd ref="10296" />
+    <nd ref="10297" />
+    <nd ref="10298" />
+    <nd ref="10299" />
+    <nd ref="10300" />
+    <nd ref="10301" />
+    <nd ref="10302" />
+    <nd ref="10303" />
+    <tag k="type" v="line_thin" />
+    <tag k="subtype" v="solid" />
+  </way>
+  <node id="10276" lat="45.502313526316" lon="-73.568162379780">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10277" lat="45.502313780445" lon="-73.568175172947">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10278" lat="45.502314035486" lon="-73.568188132110">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10279" lat="45.502314136049" lon="-73.568202217286">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10280" lat="45.502313951868" lon="-73.568216300696">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10281" lat="45.502313482935" lon="-73.568230370818">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10282" lat="45.502312729792" lon="-73.568244416014">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10283" lat="45.502311692842" lon="-73.568258424655">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10284" lat="45.502310373172" lon="-73.568272384894">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10285" lat="45.502308771741" lon="-73.568286285478">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10286" lat="45.502306889983" lon="-73.568300114943">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10287" lat="45.502304729264" lon="-73.568313861536">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10288" lat="45.502302291575" lon="-73.568327514365">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10289" lat="45.502299578759" lon="-73.568341061666">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10290" lat="45.502296593222" lon="-73.568354492536">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10291" lat="45.502293337296" lon="-73.568367795783">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10292" lat="45.502289813726" lon="-73.568380960400">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10293" lat="45.502286025499" lon="-73.568393975275">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10294" lat="45.502281975678" lon="-73.568406830175">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10295" lat="45.502277667525" lon="-73.568419513981">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10296" lat="45.502273104792" lon="-73.568432016538">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10297" lat="45.502268291054" lon="-73.568444327112">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10298" lat="45.502263230444" lon="-73.568456435929">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10299" lat="45.502257927164" lon="-73.568468332922">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10300" lat="45.502252385481" lon="-73.568480007924">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10301" lat="45.502246609948" lon="-73.568491451540">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10302" lat="45.502240605460" lon="-73.568502654371">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10303" lat="45.502234376980" lon="-73.568513607012">
+    <tag k="ele" v="298.0" />
+  </node>
+  <relation id="104">
+    <member type="way" ref="1050" role="left" />
+    <member type="way" ref="1051" role="right" />
+    <tag k="type" v="lanelet" />
+    <tag k="subtype" v="road" />
+    <tag k="location" v="urban" />
+    <tag k="one_way" v="yes" />
+    <tag k="speed_limit" v="18 km/h" />
+  </relation>
+  <way id="1052">
+    <nd ref="10304" />
+    <nd ref="10305" />
+    <nd ref="10306" />
+    <nd ref="10307" />
+    <nd ref="10308" />
+    <nd ref="10309" />
+    <nd ref="10310" />
+    <nd ref="10311" />
+    <nd ref="10312" />
+    <nd ref="10313" />
+    <nd ref="10314" />
+    <nd ref="10315" />
+    <nd ref="10316" />
+    <nd ref="10317" />
+    <nd ref="10318" />
+    <nd ref="10319" />
+    <nd ref="10320" />
+    <nd ref="10321" />
+    <nd ref="10322" />
+    <nd ref="10323" />
+    <nd ref="10324" />
+    <nd ref="10325" />
+    <nd ref="10326" />
+    <nd ref="10327" />
+    <nd ref="10328" />
+    <nd ref="10329" />
+    <nd ref="10330" />
+    <nd ref="10331" />
+    <nd ref="10332" />
+    <nd ref="10333" />
+    <nd ref="10334" />
+    <nd ref="10335" />
+    <nd ref="10336" />
+    <nd ref="10337" />
+    <nd ref="10338" />
+    <nd ref="10339" />
+    <nd ref="10340" />
+    <nd ref="10341" />
+    <nd ref="10342" />
+    <nd ref="10343" />
+    <nd ref="10344" />
+    <nd ref="10345" />
+    <nd ref="10346" />
+    <nd ref="10347" />
+    <nd ref="10348" />
+    <nd ref="10349" />
+    <tag k="type" v="line_thin" />
+    <tag k="subtype" v="solid" />
+  </way>
+  <node id="10304" lat="45.501999787583" lon="-73.567893681603">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10305" lat="45.502008784414" lon="-73.567893356875">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10306" lat="45.502017781245" lon="-73.567893032148">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10307" lat="45.502026778110" lon="-73.567892707419">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10308" lat="45.502035774975" lon="-73.567892382691">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10309" lat="45.502044771806" lon="-73.567892057963">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10310" lat="45.502053768672" lon="-73.567891733234">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10311" lat="45.502062765502" lon="-73.567891408506">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10312" lat="45.502071762368" lon="-73.567891083777">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10313" lat="45.502080759199" lon="-73.567890759048">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10314" lat="45.502089756064" lon="-73.567890434319">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10315" lat="45.502098752929" lon="-73.567890109589">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10316" lat="45.502107749794" lon="-73.567889784859">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10317" lat="45.502116746625" lon="-73.567889460130">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10318" lat="45.502125743490" lon="-73.567889135400">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10319" lat="45.502134740321" lon="-73.567888810671">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10320" lat="45.502143737253" lon="-73.567888494045">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10321" lat="45.502152734071" lon="-73.567888710440">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10322" lat="45.502161701057" lon="-73.567889773507">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10323" lat="45.502170598905" lon="-73.567891678579">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10324" lat="45.502179388504" lon="-73.567894417224">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10325" lat="45.502188031280" lon="-73.567897977432">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10326" lat="45.502196489370" lon="-73.567902343660">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10327" lat="45.502204725587" lon="-73.567907496636">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10328" lat="45.502212703800" lon="-73.567913413837">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10329" lat="45.502220389002" lon="-73.567920069248">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10330" lat="45.502227747453" lon="-73.567927433693">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10331" lat="45.502234746917" lon="-73.567935474836">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10332" lat="45.502241354776" lon="-73.567944160006">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10333" lat="45.502247530260" lon="-73.567953466361">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10334" lat="45.502253242435" lon="-73.567963353034">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10335" lat="45.502258464448" lon="-73.567973773438">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10336" lat="45.502263171683" lon="-73.567984678538">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10337" lat="45.502267341967" lon="-73.567996016991">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10338" lat="45.502270955746" lon="-73.568007735434">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10339" lat="45.502273995880" lon="-73.568019778636">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10340" lat="45.502276448233" lon="-73.568032089971">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10341" lat="45.502278301124" lon="-73.568044611483">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10342" lat="45.502279545848" lon="-73.568057284209">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10343" lat="45.502280176542" lon="-73.568070048483">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10344" lat="45.502280434558" lon="-73.568082841397">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10345" lat="45.502280688696" lon="-73.568095634556">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10346" lat="45.502280942833" lon="-73.568108427715">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10347" lat="45.502281196968" lon="-73.568121220874">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10348" lat="45.502281451299" lon="-73.568134024282">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10349" lat="45.502281705430" lon="-73.568146817344">
+    <tag k="ele" v="298.0" />
+  </node>
+  <way id="1053">
+    <nd ref="10350" />
+    <nd ref="10351" />
+    <nd ref="10352" />
+    <nd ref="10353" />
+    <nd ref="10354" />
+    <nd ref="10355" />
+    <nd ref="10356" />
+    <nd ref="10357" />
+    <nd ref="10358" />
+    <nd ref="10359" />
+    <nd ref="10360" />
+    <nd ref="10361" />
+    <nd ref="10362" />
+    <nd ref="10363" />
+    <nd ref="10364" />
+    <nd ref="10365" />
+    <nd ref="10366" />
+    <nd ref="10367" />
+    <nd ref="10368" />
+    <nd ref="10369" />
+    <nd ref="10370" />
+    <nd ref="10371" />
+    <nd ref="10372" />
+    <nd ref="10373" />
+    <nd ref="10374" />
+    <nd ref="10375" />
+    <nd ref="10376" />
+    <nd ref="10377" />
+    <nd ref="10378" />
+    <nd ref="10379" />
+    <nd ref="10380" />
+    <nd ref="10381" />
+    <nd ref="10382" />
+    <nd ref="10383" />
+    <nd ref="10384" />
+    <nd ref="10385" />
+    <nd ref="10386" />
+    <nd ref="10387" />
+    <nd ref="10388" />
+    <nd ref="10389" />
+    <nd ref="10390" />
+    <nd ref="10391" />
+    <nd ref="10392" />
+    <nd ref="10393" />
+    <nd ref="10394" />
+    <nd ref="10395" />
+    <tag k="type" v="line_thin" />
+    <tag k="subtype" v="solid" />
+  </way>
+  <node id="10350" lat="45.501998988383" lon="-73.567848902361">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10351" lat="45.502007985214" lon="-73.567848577627">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10352" lat="45.502016982044" lon="-73.567848252892">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10353" lat="45.502025978910" lon="-73.567847928156">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10354" lat="45.502034975775" lon="-73.567847603421">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10355" lat="45.502043972605" lon="-73.567847278686">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10356" lat="45.502052969470" lon="-73.567846953950">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10357" lat="45.502061966301" lon="-73.567846629214">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10358" lat="45.502070963166" lon="-73.567846304478">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10359" lat="45.502079959997" lon="-73.567845979742">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10360" lat="45.502088956862" lon="-73.567845655006">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10361" lat="45.502097953658" lon="-73.567845330271">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10362" lat="45.502106950523" lon="-73.567845005534">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10363" lat="45.502115947354" lon="-73.567844680798">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10364" lat="45.502124944219" lon="-73.567844356061">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10365" lat="45.502133941049" lon="-73.567844031324">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10366" lat="45.502143226510" lon="-73.567843706202">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10367" lat="45.502154309777" lon="-73.567843972708">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10368" lat="45.502165356268" lon="-73.567845282356">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10369" lat="45.502176317597" lon="-73.567847629146">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10370" lat="45.502187145563" lon="-73.567851002924">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10371" lat="45.502197792698" lon="-73.567855388781">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10372" lat="45.502208212305" lon="-73.567860767588">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10373" lat="45.502218358555" lon="-73.567867115606">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10374" lat="45.502228187012" lon="-73.567874405054">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10375" lat="45.502237654489" lon="-73.567882603873">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10376" lat="45.502246719469" lon="-73.567891676153">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10377" lat="45.502255342138" lon="-73.567901582131">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10378" lat="45.502263509052" lon="-73.567912317656">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10379" lat="45.502271167829" lon="-73.567923859300">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10380" lat="45.502278252006" lon="-73.567936120611">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10381" lat="45.502284728276" lon="-73.567949043937">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10382" lat="45.502290566172" lon="-73.567962568378">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10383" lat="45.502295738079" lon="-73.567976630132">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10384" lat="45.502300219887" lon="-73.567991163255">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10385" lat="45.502303990204" lon="-73.568006099146">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10386" lat="45.502307031599" lon="-73.568021367592">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10387" lat="45.502309329573" lon="-73.568036896643">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10388" lat="45.502310873250" lon="-73.568052613233">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10389" lat="45.502311655455" lon="-73.568068443372">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10390" lat="45.502311921136" lon="-73.568081576439">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10391" lat="45.502312175274" lon="-73.568094369604">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10392" lat="45.502312429411" lon="-73.568107162770">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10393" lat="45.502312683546" lon="-73.568119955937">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10394" lat="45.502312937877" lon="-73.568132759352">
+    <tag k="ele" v="298.0" />
+  </node>
+  <node id="10395" lat="45.502313192009" lon="-73.568145552421">
+    <tag k="ele" v="298.0" />
+  </node>
+  <relation id="201">
+    <member type="way" ref="1052" role="left" />
+    <member type="way" ref="1053" role="right" />
+    <tag k="type" v="lanelet" />
+    <tag k="subtype" v="road" />
+    <tag k="location" v="urban" />
+    <tag k="one_way" v="yes" />
+    <tag k="speed_limit" v="18 km/h" />
+    <tag k="turn_direction" v="straight" />
+  </relation>
+</osm>

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # Copyright (c) 2025-present WATonomous. All rights reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -29,6 +28,7 @@ class MapWriter:
         self.next_node = 10000
         self.next_way = 1000
         self.nodes = {}
+        self.boundaries = {}
         self.forward = Transformer.from_crs(4326, 32618, always_xy=True)
         self.reverse = Transformer.from_crs(32618, 4326, always_xy=True)
         self.origin_e, self.origin_n = self.forward.transform(ORIGIN[1], ORIGIN[0])
@@ -50,7 +50,16 @@ class MapWriter:
         return value
 
     def way(self, points, way_id=None, **tags):
+        key = (
+            tuple(tuple(round(v, 6) for v in point) for point in points),
+            tuple(sorted(tags.items())),
+        )
+        boundary = way_id is None and tags.get("type") == "line_thin"
+        if boundary and key in self.boundaries:
+            return self.boundaries[key]
         value = way_id or self.next_way
+        if boundary:
+            self.boundaries[key] = value
         self.next_way += 1
         way = ET.SubElement(self.root, "way", id=str(value))
         for point in points:
@@ -59,9 +68,17 @@ class MapWriter:
             ET.SubElement(way, "tag", k=key, v=str(item))
         return value
 
-    def lane(self, lane_id, left, right, controls=(), intersection=False):
-        left_way = self.way(left, type="line_thin", subtype="solid")
-        right_way = self.way(right, type="line_thin", subtype="solid")
+    def lane(
+        self,
+        lane_id,
+        left,
+        right,
+        controls=(),
+        intersection=False,
+        boundary_subtype="solid",
+    ):
+        left_way = self.way(left, type="line_thin", subtype=boundary_subtype)
+        right_way = self.way(right, type="line_thin", subtype=boundary_subtype)
         relation = ET.SubElement(self.root, "relation", id=str(lane_id))
         for way_id, role in [(left_way, "left"), (right_way, "right")]:
             ET.SubElement(relation, "member", type="way", ref=str(way_id), role=role)
@@ -148,4 +165,20 @@ def controlled_map(path, stop_sign=False, yield_sign=False):
         controls=[215],
         intersection=True,
     )
+    writer.save(path)
+
+
+def manoeuvre_map(path, lane_change=False):
+    writer = MapWriter()
+    for lane_id, begin, end, y in [
+        (101, 0, 80, 0),
+        (201, 0, 80, -3.5),
+        (202, 80, 160, -3.5),
+    ] + ([] if lane_change else [(102, 80, 160, 0)]):
+        writer.lane(
+            lane_id,
+            [(x, y + 1.75, 0) for x in range(begin, end + 1)],
+            [(x, y - 1.75, 0) for x in range(begin, end + 1)],
+            boundary_subtype="dashed",
+        )
     writer.save(path)

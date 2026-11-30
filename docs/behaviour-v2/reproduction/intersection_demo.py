@@ -31,7 +31,13 @@ from pathlib import Path
 
 import rclpy
 from ackermann_msgs.msg import AckermannDriveStamped
-from behaviour_msgs.msg import ExecuteBehaviour, IntersectionDecision, MissionState
+from behaviour_msgs.msg import (
+    ExecuteBehaviour,
+    IntersectionDecision,
+    MissionState,
+    AuthorizedPath,
+)
+from lattice_planning_msgs.msg import PathArray
 from behaviour_msgs.srv import MissionCommand
 from behaviour_ui.operator_ui import OperatorWindow
 from geometry_msgs.msg import TransformStamped
@@ -44,9 +50,9 @@ from std_srvs.srv import Trigger
 from tf2_ros import TransformBroadcaster
 from vision_msgs.msg import ObjectHypothesisWithPose
 from wato_trajectory_msgs.msg import Trajectory
-from world_model_msgs.msg import WorldObject, WorldObjectArray
+from world_model_msgs.msg import WorldObject, WorldObjectArray, AreaOccupancy
 
-from intersection_map import ORIGIN, controlled_map
+from intersection_map import ORIGIN, controlled_map, manoeuvre_map
 
 
 def main():
@@ -57,12 +63,20 @@ def main():
     control = parser.add_mutually_exclusive_group()
     control.add_argument("--stop-sign", action="store_true")
     control.add_argument("--yield-sign", action="store_true")
+    control.add_argument("--lane-change", action="store_true")
+    control.add_argument("--overtake", action="store_true")
+    parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--costmap-frame", choices=["map", "base_link"], default="map")
     parser.add_argument("--output", default="/tmp/eve-intersection-demo")
     args = parser.parse_args()
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     map_path = output / "controlled.osm"
-    controlled_map(map_path, args.stop_sign, args.yield_sign)
+    manoeuvre = args.lane_change or args.overtake
+    if manoeuvre:
+        manoeuvre_map(map_path, args.lane_change)
+    else:
+        controlled_map(map_path, args.stop_sign, args.yield_sign)
     application = QtWidgets.QApplication([])
     application.setQuitOnLastWindowClosed(False)
     rclpy.init()
@@ -85,6 +99,8 @@ def main():
         ExecuteBehaviour, "/behaviour/execute_behaviour", 10
     )
     state = [None]
+    areas_snapshot = [None]
+    selected_paths, available_paths = [], []
     commands, trajectories, behaviours, processes, records = [], [], [], [], []
     qos = QoSProfile(
         depth=1,
@@ -92,6 +108,18 @@ def main():
         reliability=ReliabilityPolicy.RELIABLE,
     )
     subscriptions = [
+        driver.create_subscription(
+            AuthorizedPath, "/behaviour/authorized_path", selected_paths.append, 10
+        ),
+        driver.create_subscription(
+            PathArray, "/available_paths", available_paths.append, 10
+        ),
+        driver.create_subscription(
+            AreaOccupancy,
+            "/world_modeling/area_occupancy",
+            lambda v: areas_snapshot.__setitem__(0, v),
+            10,
+        ),
         driver.create_subscription(
             MissionState,
             "/behaviour/state",
@@ -191,16 +219,21 @@ def main():
             transforms.append(transform)
         tf.sendTransform(transforms)
         grid = OccupancyGrid()
-        grid.header = odom.header
+        grid.header = copy.deepcopy(odom.header)
+        grid.header.frame_id = args.costmap_frame
         grid.info.resolution = 0.25
-        grid.info.width, grid.info.height = 400, 200
+        grid.info.width, grid.info.height = 800 if manoeuvre else 400, 200
         grid.info.origin.position.x = grid.info.origin.position.y = -10.0
         grid.info.origin.orientation.w = 1.0
-        grid.data = [0] * (400 * 200)
+        grid.data = [0] * (grid.info.width * grid.info.height)
+        if args.overtake:
+            for gx in range(96, 104):  # x = 14..16 m, stopped vehicle on nominal lane.
+                for gy in range(35, 45):
+                    grid.data[gy * grid.info.width + gx] = 100
         costmap_pub.publish(grid)
         objects = WorldObjectArray()
         objects.header = odom.header
-        if colour != "missing":
+        if not manoeuvre and colour != "missing":
             head = sample(
                 stamp,
                 "ego-head",
@@ -224,9 +257,15 @@ def main():
                 objects.objects.append(
                     sample(stamp, "conflicting-head", "traffic_light", 40, -3, 4, "red")
                 )
-        objects.objects.append(
-            sample(stamp, "cross-head", "traffic_light", 43, 3.5, 4, "green")
-        )
+        if not manoeuvre:
+            objects.objects.append(
+                sample(stamp, "cross-head", "traffic_light", 43, 3.5, 4, "green")
+            )
+        elif args.overtake:
+            obstacle = sample(stamp, "stopped-car", "vehicle", 15, 0)
+            obstacle.detection.bbox.center.orientation.z = 0.0
+            obstacle.detection.bbox.center.orientation.w = 1.0
+            objects.objects.append(obstacle)
         if actor_mode == "priority":
             objects.objects.append(sample(stamp, "priority-car", "vehicle", 45, -8))
         if actor_mode == "pedestrian":
@@ -258,6 +297,23 @@ def main():
                 )
                 return
         details = {
+            "last_intents": [
+                (v.behaviour, list(v.preferred_lanelet_ids)) for v in behaviours[-5:]
+            ],
+            "areas": [
+                dict(
+                    name=a.name,
+                    occupied=a.is_occupied,
+                    source=a.header.stamp.sec,
+                    objects=[
+                        (o.detection.id, o.detection.results[0].hypothesis.class_id)
+                        for o in a.objects
+                    ],
+                )
+                for a in areas_snapshot[0].areas
+            ]
+            if areas_snapshot[0]
+            else [],
             "step": label,
             "x": x,
             "y": y,
@@ -274,9 +330,17 @@ def main():
                 execution=decision.execution_reason,
                 applied=decision.constraint_applied,
             )
-        if trajectories:
-            from rosidl_runtime_py.convert import message_to_ordereddict
+        from rosidl_runtime_py.convert import message_to_ordereddict
 
+        for name, messages in [
+            ("selected-path", selected_paths),
+            ("available-paths", available_paths),
+        ]:
+            if messages:
+                (output / f"failed-{name}.json").write_text(
+                    json.dumps(message_to_ordereddict(messages[-1]), indent=2) + "\n"
+                )
+        if trajectories:
             (output / "failed-trajectory.json").write_text(
                 json.dumps(message_to_ordereddict(trajectories[-1]), indent=2) + "\n"
             )
@@ -296,6 +360,8 @@ def main():
             command.extend(["-p", parameter])
         for remap in remaps:
             command.extend(["-r", remap])
+        if args.debug and package == "behaviour":
+            command.extend(["--log-level", "world_modeling.behaviour_node:=debug"])
         log = (output / f"{name}.log").open("w")
         process = subprocess.Popen(
             command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
@@ -315,6 +381,25 @@ def main():
         return state[0] and state[0].decision.reason == value
 
     try:
+        area_parameters = []
+        if manoeuvre:
+            area_parameters = [
+                "area_occupancy_frame:=base_link",
+                "occupancy_areas:=[left_lane_change_corridor,right_lane_change_corridor,overtake_front]",
+            ]
+            for name, cx, cy, length, width in [
+                ("left_lane_change_corridor", 2.0, 3.5, 14.0, 2.5),
+                ("right_lane_change_corridor", 2.0, -3.5, 14.0, 2.5),
+                ("overtake_front", 8.0, 0.0, 16.0, 2.5),
+            ]:
+                for key, value in dict(
+                    type="rectangle",
+                    center_x=cx,
+                    center_y=cy,
+                    length=length,
+                    width=width,
+                ).items():
+                    area_parameters.append(f"occupancy_area.{name}.{key}:={value}")
         start(
             "world_model",
             "world_model_node",
@@ -324,6 +409,7 @@ def main():
             f"origin_lon:={ORIGIN[1]}",
             f"origin_alt:={ORIGIN[2]}",
             "base_frame:=base_link",
+            *area_parameters,
             remaps=[
                 "__ns:=/world_modeling",
                 "world_objects:=/world_modeling/world_objects_enriched",
@@ -351,6 +437,7 @@ def main():
             "lattice_planning_node",
             "lattice_planning_node",
             "lanelet_ahead_topic:=/world_modeling/lanelet_ahead",
+            "costmap_sub_topic:=/intersection_fixture/costmap",
             "odom_topic:=/intersection_fixture/odom",
             "bt_topic:=/behaviour/execute_behaviour",
         )
@@ -360,6 +447,7 @@ def main():
             "trajectory_planner_node",
             "traj_pub_topic:=/intersection_fixture/trajectory",
             "costmap_sub_topic:=/intersection_fixture/costmap",
+            *(["stop_distance:=5.0"] if args.overtake else []),
             "lane_context_sub_topic:=/world_modeling/lane_context",
             "odom_sub_topic:=/intersection_fixture/odom",
             "bt_sub_topic:=/behaviour/execute_behaviour",
@@ -392,7 +480,7 @@ def main():
             "Reconciliation hold",
         )
         assert max(abs(value.drive.speed) for value in commands[-10:]) == 0
-        view.select_goal(75, 0)
+        view.select_goal(150 if manoeuvre else 75, -3.5 if args.lane_change else 0)
         wait(
             lambda: view.buttons[MissionCommand.Request.SUBMIT_GOAL].isEnabled(),
             "Submit available",
@@ -407,6 +495,44 @@ def main():
             lambda: state[0].phase == MissionState.NAVIGATING and speed > 0.1,
             "Authorized moving approach",
         )
+        if manoeuvre:
+            wait(
+                lambda: y < -2.8 and state[0].phase == MissionState.NAVIGATING,
+                "Verified lane change or overtake divergence",
+                70,
+            )
+            assert any(
+                ("overtake" if args.overtake else "lane change") in command.behaviour
+                for command in behaviours
+            )
+            view.grab().save(str(output / "changed-lane.png"))
+            if args.overtake:
+                wait(
+                    lambda: x > 35
+                    and abs(y) < 0.7
+                    and state[0].phase == MissionState.NAVIGATING,
+                    "Overtake returns to the committed route",
+                    70,
+                )
+            else:
+                wait(
+                    lambda: x > 35 and abs(y + 3.5) < 0.7,
+                    "Lane change continues on its route",
+                )
+            view.buttons[MissionCommand.Request.STOP].click()
+            wait(lambda: state[0].phase == MissionState.STOPPED, "Manoeuvre Stop")
+            records.append(
+                dict(
+                    case="Overtake" if args.overtake else "Lane change",
+                    controller=args.controller,
+                    x=x,
+                    y=y,
+                    phase=state[0].phase,
+                )
+            )
+            (output / "results.json").write_text(json.dumps(records, indent=2) + "\n")
+            print(json.dumps(records, indent=2), flush=True)
+            return
         old_trajectory, old_command = None, None
         if not args.stop_sign and not args.yield_sign:
             wait(

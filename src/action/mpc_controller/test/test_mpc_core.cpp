@@ -221,4 +221,20 @@ TEST_CASE_METHOD(test::TestExecutorFixture, "MpcCore failed solve has determinis
   CHECK(solution.steering_angle == 0);
 }
 
+TEST_CASE_METHOD(test::TestExecutorFixture, "MpcCore recovers after an infeasible previous speed", "[mpc]")
+{
+  auto config = make_test_config();
+  config.max_solver_iterations = 1000;
+  MpcCore mpc(config, 2.5);
+  auto trajectory = make_straight_trajectory(20.0, 0.5, 0.0);
+  StateVec state = StateVec::Zero();
+  auto reference = mpc.sample_reference(trajectory, state);
+  state(3) = 10.0;
+  REQUIRE_FALSE(mpc.solve(state, reference, 0.0, 0.0).solved);
+  state(3) = 0.0;
+  const auto recovered = mpc.solve(state, reference, 0.0, 0.0);
+  REQUIRE(recovered.solved);
+  CHECK(recovered.target_speed <= 0.01);
+}
+
 }  // namespace wato

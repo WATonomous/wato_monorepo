@@ -33,6 +33,26 @@ Reset clears completion state. Relative maneuvers anchor at the next odometry
 pose. Absolute maneuvers keep their authored geometry and restart path matching.
 The vehicle must return to the start to repeat an absolute open maneuver.
 
+## Execution authority
+
+The rig publishes tagged commands and trajectories under a unique controller-rig
+session. Its launch remaps the consumer's authority and feedback to private topics:
+
+- `/action/fake_planner/fake_planner_node/execution_authority`
+- `/action/fake_planner/fake_planner_node/execution_feedback`
+
+Release waits for fresh odometry and controller hold feedback before motion. Stop,
+Reset, respawn re-anchoring and clock rollback invalidate the previous epoch.
+Missing odometry or feedback while released also invalidates work and requires a
+new explicit start after recovery. Old trajectories remain rejected even when
+their timestamps are refreshed. Preview markers continue while held.
+
+Use the controller rig as the standalone action configuration, as in the commands
+above. It does not publish production `/behaviour/authority`. The simulation wrapper
+uses simulation tuning for both controllers; the vehicle wrapper retains vehicle
+tuning. Both consumers transform source-frame trajectories through the map frame,
+so an offset odometry frame is supported.
+
 ## Launch arguments
 
 | Argument | Purpose |
@@ -40,7 +60,8 @@ The vehicle must return to the start to repeat an absolute open maneuver.
 | `maneuver` | Select `steady_state_slalom`, `sine_with_dwell`, or `brake_in_curve` |
 | `maneuver_file` | Load another JSON file |
 | `controller` | Manual shared/vehicle rig: `pure_pursuit` or `mpc` |
-| `pure_pursuit_config` | Controller tuning file |
+| `pure_pursuit_config` | Pure pursuit tuning file |
+| `mpc_config` | MPC tuning file |
 | `anchoring` | `auto`, `relative`, or `absolute` |
 | `start_on_activate` | Release immediately when true; wrappers default to false |
 | `odom_topic` | Vehicle pose and velocity input |
@@ -62,7 +83,7 @@ uses the first odometry pose. Open paths brake into a stop pad. Closed paths
 wrap around for repeated laps.
 
 The controller receives a rolling window around the vehicle. A release ramp
-limits initial speed. A completed open maneuver stops publishing commands;
+limits initial speed. A completed open maneuver requests hold and stops publishing motion commands;
 preview markers remain visible.
 
 See [DEVELOPING.md](DEVELOPING.md) for the code structure and test commands.

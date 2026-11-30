@@ -522,6 +522,7 @@ def main():
             "lattice_planning_node",
             "lattice_planning_node",
             "lanelet_ahead_topic:=/world_modeling/lanelet_ahead",
+            "costmap_sub_topic:=/intersection_fixture/costmap",
             "odom_topic:=/intersection_fixture/odom",
             "bt_topic:=/behaviour/execute_behaviour",
         )

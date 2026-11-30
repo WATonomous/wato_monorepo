@@ -1,0 +1,16 @@
+[
+  {
+    "case": "Existing launch and controller track offset-frame slalom",
+    "controller": "mpc",
+    "x": 15.044589247051087,
+    "y": -0.07899587246950524
+  },
+  {
+    "case": "Freshly stamped old rig work cannot resume after Stop",
+    "epoch": 3
+  },
+  {
+    "case": "Fresh-source watchdog and explicit rearm",
+    "epoch": 6
+  }
+]

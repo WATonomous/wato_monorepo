@@ -27,7 +27,9 @@ namespace behaviour_msgs
 {
 inline bool laneChangeIntent(const std::string & behaviour)
 {
-  return behaviour.find("lane change") != std::string::npos;
+  return behaviour == "lane change left" || behaviour == "lane change right" ||
+         behaviour == "overtake: pull out left" || behaviour == "overtake: pull out right" ||
+         behaviour == "overtake: merge back left" || behaviour == "overtake: merge back right";
 }
 
 inline bool detourIntent(const std::string & behaviour)

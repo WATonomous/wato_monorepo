@@ -34,10 +34,13 @@ from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry, OccupancyGrid
 from ackermann_msgs.msg import AckermannDriveStamped
 from wato_trajectory_msgs.msg import Trajectory, ControllerStatus
-from lifecycle_msgs.srv import ChangeState
+from lifecycle_msgs.srv import ChangeState, GetState
 from std_srvs.srv import Trigger
 from costmap_msgs.srv import SpawnWall, DespawnWall
 from lanelet_msgs.msg import RouteAhead
+from lanelet_msgs.srv import PrepareRoute, CommitRoute
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.task import Future
 from tf2_ros import TransformBroadcaster
 
 from behaviour_msgs.msg import (
@@ -55,6 +58,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", default="/tmp/eve-operator-demo")
     parser.add_argument("--check-delayed-cleanup", action="store_true")
+    parser.add_argument("--check-route-delays", action="store_true")
+    parser.add_argument("--check-restarts", action="store_true")
     parser.add_argument(
         "--controller", choices=("pure_pursuit", "mpc"), default="pure_pursuit"
     )
@@ -85,10 +90,41 @@ def main():
     route_relay_sub = driver.create_subscription(
         RouteAhead, "/eve_fixture/raw_route_ahead", relay_route, 10
     )
+    proxy_group = ReentrantCallbackGroup()
+    held_replies = {"prepare": [], "commit": []}
+    hold_reply = {"prepare": False, "commit": False}
+    proxy_services = []
+    if args.check_route_delays:
+        for kind, service_type in [("prepare", PrepareRoute), ("commit", CommitRoute)]:
+            backend = driver.create_client(
+                service_type, f"/eve_fixture/{kind}_route", callback_group=proxy_group
+            )
+
+            def proxy(kind, backend):
+                async def callback(request, response):
+                    result = await backend.call_async(request)
+                    if hold_reply[kind]:
+                        hold_reply[kind] = False
+                        gate = Future()
+                        held_replies[kind].append((result, gate))
+                        await gate
+                    return result
+
+                return callback
+
+            proxy_services.append(
+                driver.create_service(
+                    service_type,
+                    f"/world_modeling/{kind}_route",
+                    proxy(kind, backend),
+                    callback_group=proxy_group,
+                )
+            )
     transform = TransformBroadcaster(driver)
     state = [None]
     windows = []
     processes = []
+    launched = {}
     records = []
     ego_x = [3.0]
     ego_speed = [0.0]
@@ -215,6 +251,12 @@ def main():
         while time.monotonic() < end:
             spin()
             if predicate():
+                print(
+                    json.dumps(
+                        dict(step=message, phase=state[0].phase if state[0] else None)
+                    ),
+                    flush=True,
+                )
                 return
         current = (
             None
@@ -277,15 +319,59 @@ def main():
             command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
         )
         processes.append((process, log))
+        launched[name] = (process, log, command)
+        return process
+
+    def restart(name):
+        process, log, command = launched[name]
+        processes.remove((process, log))
+        os.killpg(process.pid, signal.SIGINT)
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=5)
+        log.close()
+        log = (output / f"{name}-restart.log").open("w")
+        process = subprocess.Popen(
+            command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
+        )
+        processes.append((process, log))
+        launched[name] = (process, log, command)
 
     def transition(name, value):
         client = driver.create_client(ChangeState, f"/{name}/change_state")
-        wait(client.service_is_ready, f"Lifecycle service {name}")
+        probe = driver.create_client(GetState, f"/{name}/get_state")
+        wait(
+            lambda: client.service_is_ready() and probe.service_is_ready(),
+            f"Lifecycle service {name}",
+        )
         request = ChangeState.Request()
         request.transition.id = value
         future = client.call_async(request)
-        wait(future.done, f"Lifecycle transition {name}")
-        assert future.result().success, f"Lifecycle transition failed: {name} {value}"
+        target = {1: 2, 3: 3}[value]
+        query = [None, 0.0]
+
+        def completed():
+            if future.done():
+                assert future.result().success, (
+                    f"Lifecycle transition failed: {name} {value}"
+                )
+                return True
+            # Discovery during process restart can lose a service reply after
+            # the transition completed. Verify actual lifecycle state instead
+            # of repeating a potentially applied transition.
+            if query[0] is not None and query[0].done():
+                if query[0].result().current_state.id == target:
+                    return True
+                query[0] = None
+            if query[0] is None and time.monotonic() - query[1] > 0.25:
+                query[:] = [probe.call_async(GetState.Request()), time.monotonic()]
+            return False
+
+        wait(completed, f"Lifecycle transition {name}")
+        driver.destroy_client(client)
+        driver.destroy_client(probe)
 
     def window():
         node = Node(f"operator_fixture_{len(windows)}")
@@ -296,8 +382,10 @@ def main():
         return view
 
     def click(view, command):
-        assert view.buttons[command].isEnabled(), (
-            f"Button disabled for command {command}"
+        wait(
+            lambda: view.buttons[command].isEnabled(),
+            f"Operator command {command} enabled",
+            timeout=5,
         )
         view.buttons[command].click()
 
@@ -333,6 +421,14 @@ def main():
             remaps=(
                 "__ns:=/world_modeling",
                 "route_ahead:=/eve_fixture/raw_route_ahead",
+                *(
+                    (
+                        "prepare_route:=/eve_fixture/prepare_route",
+                        "commit_route:=/eve_fixture/commit_route",
+                    )
+                    if args.check_route_delays
+                    else ()
+                ),
             ),
         )
         controller_package = (
@@ -427,6 +523,70 @@ def main():
                 "Restart hold and cleanup complete",
             )
         view = window()
+        if args.check_route_delays:
+            hold_reply["prepare"] = True
+            view.select_goal(6.0, -1.5)
+            click(view, MissionCommand.Request.SUBMIT_GOAL)
+            wait(
+                lambda: bool(held_replies["prepare"]),
+                "A computed with its reply withheld",
+            )
+            late_a = held_replies["prepare"][-1][0].candidate.id
+            ready_b = submit(view, 7.0)
+            held_replies["prepare"][-1][1].set_result(True)
+            until = time.monotonic() + 0.8
+            while time.monotonic() < until:
+                spin()
+            assert (
+                state[0].candidate_id == ready_b
+                and view.state.candidate_id == ready_b
+                and late_a != ready_b
+            )
+            records.append(
+                dict(
+                    case="Late real ROS prepare A cannot replace displayed B",
+                    A=late_a,
+                    B=ready_b,
+                )
+            )
+            click(view, MissionCommand.Request.CANCEL_PREVIEW)
+            wait(
+                lambda: state[0].phase == MissionState.STANDBY
+                and not state[0].candidate_id,
+                "Cancel delayed-reply B",
+            )
+            hold_reply["commit"] = True
+            submit(view, 7.0)
+            click(view, MissionCommand.Request.CONFIRM)
+            wait(
+                lambda: bool(held_replies["commit"]),
+                "Exact commit applied with acknowledgment withheld",
+            )
+            wait(
+                lambda: state[0].phase == MissionState.STOPPED,
+                "Lost acknowledgment establishes held Stop",
+                timeout=20,
+            )
+            assert state[0].hold and state[0].reason == "COMMIT_UNCERTAIN"
+            held_replies["commit"][-1][1].set_result(True)
+            until = time.monotonic() + 0.8
+            while time.monotonic() < until:
+                spin()
+            assert (
+                state[0].phase == MissionState.STOPPED
+                and max(abs(v.drive.speed) for v in commands[-10:]) == 0
+            )
+            records.append(
+                dict(
+                    case="Real commit acknowledgment loss and late acknowledgment stay held",
+                    reason=state[0].reason,
+                )
+            )
+            click(view, MissionCommand.Request.RESET)
+            wait(
+                lambda: state[0].phase == MissionState.STANDBY,
+                "Reset after uncertain commit",
+            )
         candidate_a = submit(view, 6.0)
         candidate_b = submit(view, 7.0)
         assert candidate_a != candidate_b
@@ -666,6 +826,59 @@ def main():
                 "reset_revision": state[0].route_revision,
             }
         )
+        if args.check_restarts:
+            ego_x[0] = 3.0
+            for _ in range(15):
+                spin()
+            submit(view, 7.0)
+            click(view, MissionCommand.Request.CONFIRM)
+            wait(
+                lambda: state[0].phase == MissionState.NAVIGATING
+                and any(v.drive.speed > 0 for v in commands[-5:]),
+                "Navigate before backend restart",
+            )
+            old_session = state[0].session
+            restart("behaviour_node")
+            wait(
+                lambda: state[0].session != old_session
+                and state[0].phase == MissionState.STANDBY,
+                "Restart reconciles new session and hold",
+                timeout=30,
+            )
+            assert max(abs(v.drive.speed) for v in commands[-10:]) == 0
+            records.append(
+                dict(
+                    case="Backend restart reconciles hold before fresh Standby",
+                    old_session=old_session,
+                    new_session=state[0].session,
+                )
+            )
+            submit(view, 7.0)
+            click(view, MissionCommand.Request.CONFIRM)
+            wait(
+                lambda: state[0].phase == MissionState.NAVIGATING,
+                "Navigate before world model restart",
+            )
+            restart("world_model")
+            transition("world_modeling/world_model", 1)
+            transition("world_modeling/world_model", 3)
+            wait(
+                lambda: all(v.drive.speed == 0 for v in commands[-10:]),
+                "World model restart holds motion",
+            )
+            click(view, MissionCommand.Request.STOP)
+            wait(
+                lambda: state[0].phase == MissionState.STOPPED,
+                "Stop after world model restart",
+            )
+            click(view, MissionCommand.Request.RESET)
+            wait(
+                lambda: state[0].phase == MissionState.STANDBY,
+                "Reset reconciles new world model",
+            )
+            records.append(
+                dict(case="World model restart holds; Stop and explicit Reset recover")
+            )
         (output / "results.json").write_text(json.dumps(records, indent=2) + "\n")
         print(json.dumps(records, indent=2), flush=True)
     finally:

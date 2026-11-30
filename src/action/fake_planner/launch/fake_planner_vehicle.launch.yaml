@@ -38,6 +38,11 @@ launch:
       description: Wall clock. There is no /clock publisher on the car.
 
   - arg:
+      name: mpc_config
+      default: "$(find-pkg-share action_bringup)/config/action.yaml"
+      description: MPC tuning for this environment
+
+  - arg:
       name: pure_pursuit_config
       default: "$(find-pkg-share action_bringup)/config/action.yaml"
       description: The deployed pure pursuit tuning, so the rig tests the controller as the car runs it.
@@ -143,6 +148,8 @@ launch:
           value: "$(var controller)"
         - name: pure_pursuit_config
           value: "$(var pure_pursuit_config)"
+        - name: mpc_config
+          value: "$(var mpc_config)"
         - name: maneuver
           value: "$(var maneuver)"
         - name: maneuver_file

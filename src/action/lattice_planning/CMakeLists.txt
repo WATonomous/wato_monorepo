@@ -34,6 +34,8 @@ find_package(nav_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
 find_package(tf2 REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(trajectory_planner REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(Eigen3 REQUIRED)
 
@@ -64,6 +66,8 @@ target_link_libraries(lattice_planning_component
     ${geometry_msgs_TARGETS}
     ${visualization_msgs_TARGETS}
     tf2::tf2
+    tf2_ros::tf2_ros
+    trajectory_planner::trajectory_planner_core
     tf2_geometry_msgs::tf2_geometry_msgs
     Eigen3::Eigen
 )

@@ -80,6 +80,7 @@ public:
       preferred_lanelet_ids.has_value() ? preferred_lanelet_ids.value() : std::vector<int64_t>{};
 
     behaviour_msgs::authorizeIntent(*authority, msg);
+    config().blackboard->rootBlackboard()->set("execution_intent", msg);
 
     RCLCPP_DEBUG(node_->get_logger(), "[%s] Publishing behaviour: %s", name().c_str(), msg.behaviour.c_str());
     RCLCPP_DEBUG(

@@ -120,10 +120,10 @@ Path LatticePlanningCore::get_lowest_cost_path(
   };
 
   Path lowest_cost_path = paths[0];
-  double prev_cost = path_cost_function(paths[0], is_preferred(paths[0]), cf_params);
+  double prev_cost = paths[0].cost + path_cost_function(paths[0], is_preferred(paths[0]), cf_params);
 
   for (size_t i = 1; i < paths.size(); i++) {
-    double path_cost = path_cost_function(paths[i], is_preferred(paths[i]), cf_params);
+    double path_cost = paths[i].cost + path_cost_function(paths[i], is_preferred(paths[i]), cf_params);
 
     if (path_cost < prev_cost) {
       lowest_cost_path = paths[i];

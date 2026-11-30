@@ -425,6 +425,9 @@ MpcSolution MpcCore::solve_qp(
 
   auto osqp_status = solver_->workspace()->info->status_val;
   if (osqp_status != 1 && osqp_status != 2) {  // OSQP_SOLVED or OSQP_SOLVED_INACCURATE
+    // Never keep shifting the last successful solution into a changed stop
+    // problem after failure. Reconcile a fresh workspace on the next cycle.
+    solver_initialized_ = has_prev_solution_ = false;
     result.reason = solver_->workspace()->info->status;
     return result;
   }

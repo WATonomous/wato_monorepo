@@ -1,0 +1,696 @@
+Starting >>> lanelet_msgs
+Starting >>> behaviortree_ros2_vendor
+Finished <<< behaviortree_ros2_vendor [0.32s]
+Starting >>> behaviour_msgs
+Finished <<< lanelet_msgs [0.48s]
+Starting >>> costmap_msgs
+Finished <<< costmap_msgs [0.42s]
+Starting >>> lattice_planning_msgs
+Finished <<< lattice_planning_msgs [0.43s]
+Starting >>> osqp_eigen_vendor
+Finished <<< osqp_eigen_vendor [0.07s]
+Starting >>> wato_trajectory_msgs
+Finished <<< wato_trajectory_msgs [0.43s]
+Starting >>> world_model_msgs
+Finished <<< world_model_msgs [0.47s]
+Finished <<< behaviour_msgs [2.05s]
+
+Summary: 8 packages finished [2.48s]
+Starting >>> wato_test
+Starting >>> carla_common
+[0.415s] WARNING:colcon.colcon_ros.task.ament_python.build:Package 'carla_common' doesn't explicitly install a marker in the package index (colcon-ros currently does it implicitly but that fallback will be removed in the future)
+[0.415s] WARNING:colcon.colcon_ros.task.ament_python.build:Package 'carla_common' doesn't explicitly install the 'package.xml' file (colcon-ros currently does it implicitly but that fallback will be removed in the future)
+Finished <<< wato_test [0.25s]
+Starting >>> wato_lifecycle_manager
+Finished <<< wato_lifecycle_manager [0.17s]
+Starting >>> trajectory_planner
+Finished <<< carla_common [1.08s]
+Starting >>> ackermann_pure_pursuit
+Finished <<< ackermann_pure_pursuit [18.5s]
+Starting >>> mpc_controller
+Finished <<< trajectory_planner [25.8s]
+Starting >>> lattice_planning
+Finished <<< mpc_controller [24.2s]
+Starting >>> behaviour
+Finished <<< lattice_planning [21.6s]
+Starting >>> behaviour_ui
+Finished <<< behaviour_ui [1.10s]
+Starting >>> world_model
+Finished <<< world_model [17.3s]
+Starting >>> action_bringup
+Finished <<< action_bringup [0.41s]
+Starting >>> carla_control
+Finished <<< carla_control [1.13s]
+Starting >>> carla_localization
+Finished <<< carla_localization [1.10s]
+Starting >>> carla_perception
+Finished <<< carla_perception [1.13s]
+Starting >>> fake_planner
+--- stderr: behaviour
+In file included from /repo/src/world_modeling/behaviour/behaviour/include/behaviour/nodes/common/registrar.hpp:37,
+                 from /repo/src/world_modeling/behaviour/behaviour/src/behaviour_tree.cpp:23:
+/repo/src/world_modeling/behaviour/behaviour/include/behaviour/nodes/common/actions/get_shortest_route_service.hpp: In member function ‘virtual bool behaviour::GetShortestRouteService::setRequest(lanelet_msgs::srv::GetShortestRoute_Request_<std::allocator<void> >::SharedPtr&)’:
+/repo/src/world_modeling/behaviour/behaviour/include/behaviour/nodes/common/actions/get_shortest_route_service.hpp:55:40: warning: unused parameter ‘request’ [-Wunused-parameter]
+   55 |   bool setRequest(Request::SharedPtr & request) override
+      |                   ~~~~~~~~~~~~~~~~~~~~~^~~~~~~
+---
+Finished <<< behaviour [51.9s]
+Starting >>> world_modeling_bringup
+Finished <<< world_modeling_bringup [0.09s]
+Finished <<< fake_planner [30.4s]
+
+Summary: 16 packages finished [1min 40s]
+  1 package had stderr output: behaviour
+Starting >>> ackermann_pure_pursuit
+Starting >>> mpc_controller
+Starting >>> behaviour
+Starting >>> trajectory_planner
+Starting >>> world_model
+UpdateCTestConfiguration  from :/ws/build/trajectory_planner/CTestConfiguration.ini
+Parse Config file:/ws/build/trajectory_planner/CTestConfiguration.ini
+   Site: minirig
+   Build name: (empty)
+UpdateCTestConfiguration  from :/ws/build/ackermann_pure_pursuit/CTestConfiguration.ini
+Parse Config file:/ws/build/ackermann_pure_pursuit/CTestConfiguration.ini
+   Site: minirig
+   Build name: (empty)
+UpdateCTestConfiguration  from :/ws/build/mpc_controller/CTestConfiguration.ini
+Parse Config file:/ws/build/mpc_controller/CTestConfiguration.ini
+   Site: minirig
+   Build name: (empty)
+ Add coverage exclude regular expressions.
+ Add coverage exclude regular expressions.
+Create new tag: 20261130-0200 - Experimental
+UpdateCTestConfiguration  from :/ws/build/trajectory_planner/CTestConfiguration.ini
+Parse Config file:/ws/build/trajectory_planner/CTestConfiguration.ini
+Test project /ws/build/trajectory_planner
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: test_trajectory_core
+
+1: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_ros/cmake/run_test_isolated.py" "/ws/build/trajectory_planner/test_results/trajectory_planner/test_trajectory_core.xml" "--package-name" "trajectory_planner" "--generate-result-on-success" "--env" "CATCH_CONFIG_CONSOLE_WIDTH=120" "NO_COLOR=1" "--command" "/ws/build/trajectory_planner/test_trajectory_core" "-r" "junit" "-o" "test_results/trajectory_planner/test_trajectory_core_output.xml"
+1: Working Directory: /ws/build/trajectory_planner
+1: Environment variable modifications:
+1:  ROS_DOMAIN_ID=unset:
+1: Test timeout computed to be: 60
+ Add coverage exclude regular expressions.
+Create new tag: 20261130-0200 - Experimental
+UpdateCTestConfiguration  from :/ws/build/mpc_controller/CTestConfiguration.ini
+Parse Config file:/ws/build/mpc_controller/CTestConfiguration.ini
+Test project /ws/build/mpc_controller
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: test_bicycle_model
+
+1: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_ros/cmake/run_test_isolated.py" "/ws/build/mpc_controller/test_results/mpc_controller/test_bicycle_model.xml" "--package-name" "mpc_controller" "--generate-result-on-success" "--env" "CATCH_CONFIG_CONSOLE_WIDTH=120" "NO_COLOR=1" "--command" "/ws/build/mpc_controller/test_bicycle_model" "-r" "junit" "-o" "test_results/mpc_controller/test_bicycle_model_output.xml"
+1: Working Directory: /ws/build/mpc_controller
+1: Environment variable modifications:
+1:  ROS_DOMAIN_ID=unset:
+1: Test timeout computed to be: 60
+Create new tag: 20261130-0200 - Experimental
+UpdateCTestConfiguration  from :/ws/build/ackermann_pure_pursuit/CTestConfiguration.ini
+Parse Config file:/ws/build/ackermann_pure_pursuit/CTestConfiguration.ini
+Test project /ws/build/ackermann_pure_pursuit
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: pure_pursuit_math_test
+
+1: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_ros/cmake/run_test_isolated.py" "/ws/build/ackermann_pure_pursuit/test_results/ackermann_pure_pursuit/pure_pursuit_math_test.xml" "--package-name" "ackermann_pure_pursuit" "--generate-result-on-success" "--env" "CATCH_CONFIG_CONSOLE_WIDTH=120" "NO_COLOR=1" "--command" "/ws/build/ackermann_pure_pursuit/pure_pursuit_math_test" "-r" "junit" "-o" "test_results/ackermann_pure_pursuit/pure_pursuit_math_test_output.xml"
+1: Working Directory: /ws/build/ackermann_pure_pursuit
+1: Environment variable modifications:
+1:  ROS_DOMAIN_ID=unset:
+1: Test timeout computed to be: 60
+UpdateCTestConfiguration  from :/ws/build/world_model/CTestConfiguration.ini
+Parse Config file:/ws/build/world_model/CTestConfiguration.ini
+   Site: minirig
+   Build name: (empty)
+ Add coverage exclude regular expressions.
+Create new tag: 20261130-0200 - Experimental
+UpdateCTestConfiguration  from :/ws/build/world_model/CTestConfiguration.ini
+Parse Config file:/ws/build/world_model/CTestConfiguration.ini
+Test project /ws/build/world_model
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: test_world_model
+
+1: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_ros/cmake/run_test_isolated.py" "/ws/build/world_model/test_results/world_model/test_world_model.xml" "--package-name" "world_model" "--generate-result-on-success" "--env" "CATCH_CONFIG_CONSOLE_WIDTH=120" "NO_COLOR=1" "--command" "/ws/build/world_model/test_world_model" "-r" "junit" "-o" "test_results/world_model/test_world_model_output.xml"
+1: Working Directory: /ws/build/world_model
+1: Environment variable modifications:
+1:  ROS_DOMAIN_ID=unset:
+1: Test timeout computed to be: 60
+UpdateCTestConfiguration  from :/ws/build/behaviour/CTestConfiguration.ini
+Parse Config file:/ws/build/behaviour/CTestConfiguration.ini
+   Site: minirig
+   Build name: (empty)
+ Add coverage exclude regular expressions.
+Create new tag: 20261130-0200 - Experimental
+UpdateCTestConfiguration  from :/ws/build/behaviour/CTestConfiguration.ini
+Parse Config file:/ws/build/behaviour/CTestConfiguration.ini
+Test project /ws/build/behaviour
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: test_behaviour_core
+
+1: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_test/cmake/run_test.py" "/ws/build/behaviour/test_results/behaviour/test_behaviour_core.gtest.xml" "--package-name" "behaviour" "--output-file" "/ws/build/behaviour/ament_cmake_gtest/test_behaviour_core.txt" "--command" "/ws/build/behaviour/test_behaviour_core" "--gtest_output=xml:/ws/build/behaviour/test_results/behaviour/test_behaviour_core.gtest.xml"
+1: Working Directory: /ws/build/behaviour
+1: Test timeout computed to be: 60
+1: Running with ROS_DOMAIN_ID 1
+1: Running with ROS_DOMAIN_ID 2
+1: Running with ROS_DOMAIN_ID 3
+1: -- run_test.py: extra environment variables:
+1:  - CATCH_CONFIG_CONSOLE_WIDTH=120
+1:  - NO_COLOR=1
+1: -- run_test.py: invoking following command in '/ws/build/mpc_controller':
+1:  - /ws/build/mpc_controller/test_bicycle_model -r junit -o test_results/mpc_controller/test_bicycle_model_output.xml
+1: -- run_test.py: extra environment variables:
+1:  - CATCH_CONFIG_CONSOLE_WIDTH=120
+1:  - NO_COLOR=1
+1: -- run_test.py: invoking following command in '/ws/build/world_model':
+1:  - /ws/build/world_model/test_world_model -r junit -o test_results/world_model/test_world_model_output.xml
+1: -- run_test.py: extra environment variables:
+1:  - CATCH_CONFIG_CONSOLE_WIDTH=120
+1:  - NO_COLOR=1
+1: -- run_test.py: invoking following command in '/ws/build/ackermann_pure_pursuit':
+1:  - /ws/build/ackermann_pure_pursuit/pure_pursuit_math_test -r junit -o test_results/ackermann_pure_pursuit/pure_pursuit_math_test_output.xml
+1: Running with ROS_DOMAIN_ID 4
+1: -- run_test.py: extra environment variables:
+1:  - CATCH_CONFIG_CONSOLE_WIDTH=120
+1:  - NO_COLOR=1
+1: -- run_test.py: invoking following command in '/ws/build/trajectory_planner':
+1:  - /ws/build/trajectory_planner/test_trajectory_core -r junit -o test_results/trajectory_planner/test_trajectory_core_output.xml
+1: -- run_test.py: return code 0
+1: -- run_test.py: generate result file '/ws/build/ackermann_pure_pursuit/test_results/ackermann_pure_pursuit/pure_pursuit_math_test.xml' with successful test
+1: -- run_test.py: invoking following command in '/ws/build/behaviour':
+1:  - /ws/build/behaviour/test_behaviour_core --gtest_output=xml:/ws/build/behaviour/test_results/behaviour/test_behaviour_core.gtest.xml
+1: Running main() from /opt/ros/jazzy/src/gtest_vendor/src/gtest_main.cc
+1: [==========] Running 28 tests from 2 test suites.
+1: [----------] Global test environment set-up.
+1: [----------] 25 tests from Mission
+1: [ RUN      ] Mission.RestartRequiresPhysicalStandstillHoldAndCleanup
+1: [       OK ] Mission.RestartRequiresPhysicalStandstillHoldAndCleanup (0 ms)
+1: [ RUN      ] Mission.HoldCommandWithoutMotionFeedbackCannotFinishStartup
+1: [       OK ] Mission.HoldCommandWithoutMotionFeedbackCannotFinishStartup (0 ms)
+1: [ RUN      ] Mission.ReplacedGoalRejectsLateReplyAndOldConfirmation
+1: [       OK ] Mission.ReplacedGoalRejectsLateReplyAndOldConfirmation (0 ms)
+1: [ RUN      ] Mission.ReplacingDisplayedCandidateClearsGeometryIdentityImmediately
+1: [       OK ] Mission.ReplacingDisplayedCandidateClearsGeometryIdentityImmediately (0 ms)
+1: [ RUN      ] Mission.CancelInvalidatesPendingReplyAndClearsPreview
+1: [       OK ] Mission.CancelInvalidatesPendingReplyAndClearsPreview (0 ms)
+1: [ RUN      ] Mission.SolveFailureClearsPendingGoal
+1: [       OK ] Mission.SolveFailureClearsPendingGoal (0 ms)
+1: [ RUN      ] Mission.ConfirmWaitsForExactAcknowledgmentAndNewRevisionGuidance
+1: [       OK ] Mission.ConfirmWaitsForExactAcknowledgmentAndNewRevisionGuidance (0 ms)
+1: [ RUN      ] Mission.StopRacingConfirmCannotRestartMotion
+1: [       OK ] Mission.StopRacingConfirmCannotRestartMotion (0 ms)
+1: [ RUN      ] Mission.StopBeforeConfirmRejectsConfirm
+1: [       OK ] Mission.StopBeforeConfirmRejectsConfirm (0 ms)
+1: [ RUN      ] Mission.StopDuringStartupPreventsAutomaticStandby
+1: [       OK ] Mission.StopDuringStartupPreventsAutomaticStandby (0 ms)
+1: [ RUN      ] Mission.StopDuringResetInvalidatesCleanupCompletion
+1: [       OK ] Mission.StopDuringResetInvalidatesCleanupCompletion (0 ms)
+1: [ RUN      ] Mission.LostCommitAcknowledgmentHoldsAndRequiresExplicitReset
+1: [       OK ] Mission.LostCommitAcknowledgmentHoldsAndRequiresExplicitReset (0 ms)
+1: [ RUN      ] Mission.RejectedCandidateGetsReplacementAndFreshApproval
+1: [       OK ] Mission.RejectedCandidateGetsReplacementAndFreshApproval (0 ms)
+1: [ RUN      ] Mission.RerouteUsesOldGuidanceAndCommitsAtVerifiedHandoff
+1: [       OK ] Mission.RerouteUsesOldGuidanceAndCommitsAtVerifiedHandoff (0 ms)
+1: [ RUN      ] Mission.RerouteHoldsWhenOldGuidanceExpires
+1: [       OK ] Mission.RerouteHoldsWhenOldGuidanceExpires (0 ms)
+1: [ RUN      ] Mission.FailedRerouteOnlyKeepsVerifiedUsableRoute
+1: [       OK ] Mission.FailedRerouteOnlyKeepsVerifiedUsableRoute (0 ms)
+1: [ RUN      ] Mission.VerifiedRouteLossStartsReroutingWhileHeld
+1: [       OK ] Mission.VerifiedRouteLossStartsReroutingWhileHeld (0 ms)
+1: [ RUN      ] Mission.CancelActiveRouteStopsWithoutClearingLiveRoute
+1: [       OK ] Mission.CancelActiveRouteStopsWithoutClearingLiveRoute (0 ms)
+1: [ RUN      ] Mission.CancelRerouteRetainsLiveRouteOnlyIfUsable
+1: [       OK ] Mission.CancelRerouteRetainsLiveRouteOnlyIfUsable (0 ms)
+1: [ RUN      ] Mission.ArrivalRequiresFreshPostHoldStandstill
+1: [       OK ] Mission.ArrivalRequiresFreshPostHoldStandstill (0 ms)
+1: [ RUN      ] Mission.TerminalMissionNeedsExplicitResetAndCleanup
+1: [       OK ] Mission.TerminalMissionNeedsExplicitResetAndCleanup (0 ms)
+1: [ RUN      ] Mission.CleanupFailureRemainsHeldAndRetryable
+1: [       OK ] Mission.CleanupFailureRemainsHeldAndRetryable (0 ms)
+1: [ RUN      ] Mission.CleanupTimeoutRejectsLateAcknowledgmentAndRequiresFreshReset
+1: [       OK ] Mission.CleanupTimeoutRejectsLateAcknowledgmentAndRequiresFreshReset (0 ms)
+1: [ RUN      ] Mission.OldEpochMotionCannotCompleteStop
+1: [       OK ] Mission.OldEpochMotionCannotCompleteStop (0 ms)
+1: [ RUN      ] Mission.ClockRewindInvalidatesPriorWorkAndHolds
+1: [       OK ] Mission.ClockRewindInvalidatesPriorWorkAndHolds (0 ms)
+1: [----------] 25 tests from Mission (0 ms total)
+1:
+1: [----------] 3 tests from Standstill
+1: [ RUN      ] Standstill.RepeatedSampleDoesNotAdvanceDwell
+1: [       OK ] Standstill.RepeatedSampleDoesNotAdvanceDwell (0 ms)
+1: [ RUN      ] Standstill.MotionExcursionInvalidAndOutOfOrderDataResetDwell
+1: [       OK ] Standstill.MotionExcursionInvalidAndOutOfOrderDataResetDwell (0 ms)
+1: [ RUN      ] Standstill.DataGapAndFreshnessExpiryResetDwell
+1: [       OK ] Standstill.DataGapAndFreshnessExpiryResetDwell (0 ms)
+1: [----------] 3 tests from Standstill (0 ms total)
+1:
+1: [----------] Global test environment tear-down
+1: [==========] 28 tests from 2 test suites ran. (1 ms total)
+1: [  PASSED  ] 28 tests.
+1: -- run_test.py: return code 0
+1: -- run_test.py: inject classname prefix into gtest result file '/ws/build/behaviour/test_results/behaviour/test_behaviour_core.gtest.xml'
+1: -- run_test.py: verify result file '/ws/build/behaviour/test_results/behaviour/test_behaviour_core.gtest.xml'
+1/1 Test #1: pure_pursuit_math_test ...........   Passed    0.08 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.08 sec
+1/6 Test #1: test_behaviour_core ..............   Passed    0.08 sec
+Finished <<< ackermann_pure_pursuit [0.14s]
+test 2
+    Start 2: test_execution_gate
+
+2: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_test/cmake/run_test.py" "/ws/build/behaviour/test_results/behaviour/test_execution_gate.gtest.xml" "--package-name" "behaviour" "--output-file" "/ws/build/behaviour/ament_cmake_gtest/test_execution_gate.txt" "--command" "/ws/build/behaviour/test_execution_gate" "--gtest_output=xml:/ws/build/behaviour/test_results/behaviour/test_execution_gate.gtest.xml"
+2: Working Directory: /ws/build/behaviour
+2: Test timeout computed to be: 60
+1: -- run_test.py: return code 0
+1: -- run_test.py: generate result file '/ws/build/mpc_controller/test_results/mpc_controller/test_bicycle_model.xml' with successful test
+1: -- run_test.py: return code 0
+1: -- run_test.py: generate result file '/ws/build/trajectory_planner/test_results/trajectory_planner/test_trajectory_core.xml' with successful test
+1: [ERROR] [1796004037.807680599] [lanelet_handler]: Map load exception: projector_type must be 'utm' or 'local_cartesian'
+1/2 Test #1: test_bicycle_model ...............   Passed    0.09 sec
+test 2
+    Start 2: test_mpc_core
+
+2: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_ros/cmake/run_test_isolated.py" "/ws/build/mpc_controller/test_results/mpc_controller/test_mpc_core.xml" "--package-name" "mpc_controller" "--generate-result-on-success" "--env" "CATCH_CONFIG_CONSOLE_WIDTH=120" "NO_COLOR=1" "--command" "/ws/build/mpc_controller/test_mpc_core" "-r" "junit" "-o" "test_results/mpc_controller/test_mpc_core_output.xml"
+2: Working Directory: /ws/build/mpc_controller
+2: Environment variable modifications:
+2:  ROS_DOMAIN_ID=unset:
+2: Test timeout computed to be: 60
+1/1 Test #1: test_trajectory_core .............   Passed    0.10 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.10 sec
+Finished <<< trajectory_planner [0.14s]
+2: -- run_test.py: invoking following command in '/ws/build/behaviour':
+2:  - /ws/build/behaviour/test_execution_gate --gtest_output=xml:/ws/build/behaviour/test_results/behaviour/test_execution_gate.gtest.xml
+2: Running main() from /opt/ros/jazzy/src/gtest_vendor/src/gtest_main.cc
+2: [==========] Running 12 tests from 2 test suites.
+2: [----------] Global test environment set-up.
+2: [----------] 8 tests from ExecutionGate
+2: [ RUN      ] ExecutionGate.RestartMustReconcileHoldBeforeAnActuatorAcceptsMotion
+2: [       OK ] ExecutionGate.RestartMustReconcileHoldBeforeAnActuatorAcceptsMotion (0 ms)
+2: [ RUN      ] ExecutionGate.StopEpochRejectsLateCommandsAndTrajectories
+2: [       OK ] ExecutionGate.StopEpochRejectsLateCommandsAndTrajectories (0 ms)
+2: [ RUN      ] ExecutionGate.ReleaseRequiresNewPathEvenIfOldTrajectoryIsStillFresh
+2: [       OK ] ExecutionGate.ReleaseRequiresNewPathEvenIfOldTrajectoryIsStillFresh (0 ms)
+2: [ RUN      ] ExecutionGate.ReplayedOldGreenAndReceiptWatchdogCannotRefreshAuthority
+2: [       OK ] ExecutionGate.ReplayedOldGreenAndReceiptWatchdogCannotRefreshAuthority (0 ms)
+1: [INFO] [1796004037.859520191] [world_objects_subscriber]: Created subscriber on topic: world_objects
+2: [ RUN      ] ExecutionGate.RestartRetiresPriorSessionAndRejectsUnownedOrFutureSequences
+2: [       OK ] ExecutionGate.RestartRetiresPriorSessionAndRejectsUnownedOrFutureSequences (0 ms)
+2: [ RUN      ] ExecutionGate.PausedSourceClockCannotBeRefreshedByNewReceiptOrSequence
+2: [       OK ] ExecutionGate.PausedSourceClockCannotBeRefreshedByNewReceiptOrSequence (0 ms)
+2: [ RUN      ] ExecutionGate.RestartAfterClockRewindCanReconcileFreshHold
+2: [       OK ] ExecutionGate.RestartAfterClockRewindCanReconcileFreshHold (0 ms)
+2: [ RUN      ] ExecutionGate.EveryConstraintChangeRequiresTheMatchingNewPathGeneration
+2: [       OK ] ExecutionGate.EveryConstraintChangeRequiresTheMatchingNewPathGeneration (0 ms)
+2: [----------] 8 tests from ExecutionGate (0 ms total)
+2:
+2: [----------] 4 tests from ExecutionIntent
+2: [ RUN      ] ExecutionIntent.AssociationJitterCannotChooseAnUnrelatedMovement
+2: [       OK ] ExecutionIntent.AssociationJitterCannotChooseAnUnrelatedMovement (0 ms)
+2: [ RUN      ] ExecutionIntent.ExplicitSafeLaneChangeAndVerifiedDetourRemainAvailable
+2: [       OK ] ExecutionIntent.ExplicitSafeLaneChangeAndVerifiedDetourRemainAvailable (0 ms)
+2: [ RUN      ] ExecutionIntent.OldGraphCannotUseRouteIdsInTheWrongTraversalOrder
+2: [       OK ] ExecutionIntent.OldGraphCannotUseRouteIdsInTheWrongTraversalOrder (0 ms)
+2: [ RUN      ] ExecutionIntent.ExistingOvertakeDivergeAndMergeNamesGenerateLateralPaths
+2: [       OK ] ExecutionIntent.ExistingOvertakeDivergeAndMergeNamesGenerateLateralPaths (0 ms)
+2: [----------] 4 tests from ExecutionIntent (0 ms total)
+2:
+2: [----------] Global test environment tear-down
+2: [==========] 12 tests from 2 test suites ran. (0 ms total)
+2: [  PASSED  ] 12 tests.
+2: -- run_test.py: return code 0
+2: -- run_test.py: inject classname prefix into gtest result file '/ws/build/behaviour/test_results/behaviour/test_execution_gate.gtest.xml'
+2: -- run_test.py: verify result file '/ws/build/behaviour/test_results/behaviour/test_execution_gate.gtest.xml'
+1: [INFO] [1796004037.866615976] [world_objects_subscriber]: Created subscriber on topic: world_objects
+2: Running with ROS_DOMAIN_ID 1
+2: -- run_test.py: extra environment variables:
+2:  - CATCH_CONFIG_CONSOLE_WIDTH=120
+2:  - NO_COLOR=1
+2: -- run_test.py: invoking following command in '/ws/build/mpc_controller':
+2:  - /ws/build/mpc_controller/test_mpc_core -r junit -o test_results/mpc_controller/test_mpc_core_output.xml
+2/6 Test #2: test_execution_gate ..............   Passed    0.07 sec
+test 3
+    Start 3: test_signal_evidence
+
+3: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_test/cmake/run_test.py" "/ws/build/behaviour/test_results/behaviour/test_signal_evidence.gtest.xml" "--package-name" "behaviour" "--output-file" "/ws/build/behaviour/ament_cmake_gtest/test_signal_evidence.txt" "--command" "/ws/build/behaviour/test_signal_evidence" "--gtest_output=xml:/ws/build/behaviour/test_results/behaviour/test_signal_evidence.gtest.xml"
+3: Working Directory: /ws/build/behaviour
+3: Test timeout computed to be: 60
+2: -- run_test.py: return code 0
+2: -- run_test.py: generate result file '/ws/build/mpc_controller/test_results/mpc_controller/test_mpc_core.xml' with successful test
+3: -- run_test.py: invoking following command in '/ws/build/behaviour':
+3:  - /ws/build/behaviour/test_signal_evidence --gtest_output=xml:/ws/build/behaviour/test_results/behaviour/test_signal_evidence.gtest.xml
+3: Running main() from /opt/ros/jazzy/src/gtest_vendor/src/gtest_main.cc
+3: [==========] Running 7 tests from 1 test suite.
+3: [----------] Global test environment set-up.
+3: [----------] 7 tests from SignalEvidence
+3: [ RUN      ] SignalEvidence.EgoRedAndCrossGreenNeverReduceToFirstGreen
+3: [       OK ] SignalEvidence.EgoRedAndCrossGreenNeverReduceToFirstGreen (0 ms)
+3: [ RUN      ] SignalEvidence.RepublishingOldGreenDoesNotRefreshItsSourceTime
+3: [       OK ] SignalEvidence.RepublishingOldGreenDoesNotRefreshItsSourceTime (0 ms)
+3: [ RUN      ] SignalEvidence.KnownHeadWithoutColourDiffersFromMissingObservation
+3: [       OK ] SignalEvidence.KnownHeadWithoutColourDiffersFromMissingObservation (0 ms)
+3: [ RUN      ] SignalEvidence.OnlyFreshValidatedColourCanPermitThisMovement
+3: [       OK ] SignalEvidence.OnlyFreshValidatedColourCanPermitThisMovement (0 ms)
+3: [ RUN      ] SignalEvidence.InvalidOrUnvalidatedAssociationsCannotRelease
+3: [       OK ] SignalEvidence.InvalidOrUnvalidatedAssociationsCannotRelease (0 ms)
+3: [ RUN      ] SignalEvidence.OldSiblingHeadAndContradictoryDetectionsRemainBlockers
+3: [       OK ] SignalEvidence.OldSiblingHeadAndContradictoryDetectionsRemainBlockers (0 ms)
+3: [ RUN      ] SignalEvidence.AmbiguousGoverningCandidateCannotBeMaskedByAnotherGreen
+3: [       OK ] SignalEvidence.AmbiguousGoverningCandidateCannotBeMaskedByAnotherGreen (0 ms)
+3: [----------] 7 tests from SignalEvidence (0 ms total)
+3:
+3: [----------] Global test environment tear-down
+3: [==========] 7 tests from 1 test suite ran. (0 ms total)
+3: [  PASSED  ] 7 tests.
+3: -- run_test.py: return code 0
+3: -- run_test.py: inject classname prefix into gtest result file '/ws/build/behaviour/test_results/behaviour/test_signal_evidence.gtest.xml'
+3: -- run_test.py: verify result file '/ws/build/behaviour/test_results/behaviour/test_signal_evidence.gtest.xml'
+2/2 Test #2: test_mpc_core ....................   Passed    0.13 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   0.22 sec
+Finished <<< mpc_controller [0.27s]
+Starting >>> fake_planner
+3/6 Test #3: test_signal_evidence .............   Passed    0.07 sec
+test 4
+    Start 4: test_stop_line_geometry
+
+4: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_test/cmake/run_test.py" "/ws/build/behaviour/test_results/behaviour/test_stop_line_geometry.gtest.xml" "--package-name" "behaviour" "--output-file" "/ws/build/behaviour/ament_cmake_gtest/test_stop_line_geometry.txt" "--command" "/ws/build/behaviour/test_stop_line_geometry" "--gtest_output=xml:/ws/build/behaviour/test_results/behaviour/test_stop_line_geometry.gtest.xml"
+4: Working Directory: /ws/build/behaviour
+4: Test timeout computed to be: 60
+UpdateCTestConfiguration  from :/ws/build/fake_planner/CTestConfiguration.ini
+Parse Config file:/ws/build/fake_planner/CTestConfiguration.ini
+   Site: minirig
+   Build name: (empty)
+ Add coverage exclude regular expressions.
+Create new tag: 20261130-0200 - Experimental
+UpdateCTestConfiguration  from :/ws/build/fake_planner/CTestConfiguration.ini
+Parse Config file:/ws/build/fake_planner/CTestConfiguration.ini
+Test project /ws/build/fake_planner
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: test_fake_planner_node
+
+1: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_ros/cmake/run_test_isolated.py" "/ws/build/fake_planner/test_results/fake_planner/test_fake_planner_node.xml" "--package-name" "fake_planner" "--generate-result-on-success" "--env" "CATCH_CONFIG_CONSOLE_WIDTH=120" "NO_COLOR=1" "--command" "/ws/build/fake_planner/test_fake_planner_node" "-r" "junit" "-o" "test_results/fake_planner/test_fake_planner_node_output.xml"
+1: Working Directory: /ws/build/fake_planner
+1: Environment variable modifications:
+1:  ROS_DOMAIN_ID=unset:
+1: Test timeout computed to be: 60
+4: -- run_test.py: invoking following command in '/ws/build/behaviour':
+4:  - /ws/build/behaviour/test_stop_line_geometry --gtest_output=xml:/ws/build/behaviour/test_results/behaviour/test_stop_line_geometry.gtest.xml
+4: Running main() from /opt/ros/jazzy/src/gtest_vendor/src/gtest_main.cc
+4: [==========] Running 8 tests from 2 test suites.
+4: [----------] Global test environment set-up.
+4: [----------] 7 tests from StopLineGeometry
+4: [ RUN      ] StopLineGeometry.FutureApproachUsesItsGeometryAndRejectsForeignSharedLine
+4: [       OK ] StopLineGeometry.FutureApproachUsesItsGeometryAndRejectsForeignSharedLine (0 ms)
+4: [ RUN      ] StopLineGeometry.SeveralRelevantLinesAreExplicitlyAmbiguous
+4: [       OK ] StopLineGeometry.SeveralRelevantLinesAreExplicitlyAmbiguous (0 ms)
+4: [ RUN      ] StopLineGeometry.ReferenceLineAtSharedCenterlineVertexIsUnique
+4: [       OK ] StopLineGeometry.ReferenceLineAtSharedCenterlineVertexIsUnique (0 ms)
+4: [ RUN      ] StopLineGeometry.DenseReferenceLineSamplingPreservesTheCrossing
+4: [       OK ] StopLineGeometry.DenseReferenceLineSamplingPreservesTheCrossing (0 ms)
+4: [ RUN      ] StopLineGeometry.LongitudinalDegenerateAndElevatedLinesAreNotStopTargets
+4: [       OK ] StopLineGeometry.LongitudinalDegenerateAndElevatedLinesAreNotStopTargets (0 ms)
+4: [ RUN      ] StopLineGeometry.MissingOrInvalidGeometryCannotFallBackToLaneEnd
+4: [       OK ] StopLineGeometry.MissingOrInvalidGeometryCannotFallBackToLaneEnd (0 ms)
+4: [ RUN      ] StopLineGeometry.OneLineCrossingALoopingApproachTwiceIsAmbiguous
+4: [       OK ] StopLineGeometry.OneLineCrossingALoopingApproachTwiceIsAmbiguous (0 ms)
+4: [----------] 7 tests from StopLineGeometry (0 ms total)
+4:
+4: [----------] 1 test from StopLineLeaf
+4: [ RUN      ] StopLineLeaf.SelectedFutureApproachResolvesAndFailureRemovesOldPose
+4: [       OK ] StopLineLeaf.SelectedFutureApproachResolvesAndFailureRemovesOldPose (0 ms)
+4: [----------] 1 test from StopLineLeaf (0 ms total)
+4:
+4: [----------] Global test environment tear-down
+4: [==========] 8 tests from 2 test suites ran. (0 ms total)
+4: [  PASSED  ] 8 tests.
+4: -- run_test.py: return code 0
+4: -- run_test.py: inject classname prefix into gtest result file '/ws/build/behaviour/test_results/behaviour/test_stop_line_geometry.gtest.xml'
+4: -- run_test.py: verify result file '/ws/build/behaviour/test_results/behaviour/test_stop_line_geometry.gtest.xml'
+4/6 Test #4: test_stop_line_geometry ..........   Passed    0.09 sec
+test 5
+    Start 5: test_manoeuvre_occupancy
+
+5: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_test/cmake/run_test.py" "/ws/build/behaviour/test_results/behaviour/test_manoeuvre_occupancy.gtest.xml" "--package-name" "behaviour" "--output-file" "/ws/build/behaviour/ament_cmake_gtest/test_manoeuvre_occupancy.txt" "--command" "/ws/build/behaviour/test_manoeuvre_occupancy" "--gtest_output=xml:/ws/build/behaviour/test_results/behaviour/test_manoeuvre_occupancy.gtest.xml"
+5: Working Directory: /ws/build/behaviour
+5: Test timeout computed to be: 60
+1: Running with ROS_DOMAIN_ID 1
+1: -- run_test.py: extra environment variables:
+1:  - CATCH_CONFIG_CONSOLE_WIDTH=120
+1:  - NO_COLOR=1
+1: -- run_test.py: invoking following command in '/ws/build/fake_planner':
+1:  - /ws/build/fake_planner/test_fake_planner_node -r junit -o test_results/fake_planner/test_fake_planner_node_output.xml
+1: -- run_test.py: return code 0
+1: -- run_test.py: generate result file '/ws/build/world_model/test_results/world_model/test_world_model.xml' with successful test
+1/4 Test #1: test_world_model .................   Passed    0.35 sec
+test 2
+    Start 2: test_map_projector
+
+2: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_ros/cmake/run_test_isolated.py" "/ws/build/world_model/test_results/world_model/test_map_projector.xml" "--package-name" "world_model" "--generate-result-on-success" "--env" "CATCH_CONFIG_CONSOLE_WIDTH=120" "NO_COLOR=1" "--command" "/ws/build/world_model/test_map_projector" "-r" "junit" "-o" "test_results/world_model/test_map_projector_output.xml"
+2: Working Directory: /ws/build/world_model
+2: Environment variable modifications:
+2:  ROS_DOMAIN_ID=unset:
+2: Test timeout computed to be: 60
+1: [ERROR] [1796004038.079348580] [fake_planner_test.fake_planner_node]: publish_rate_hz must be finite and > 0
+1: [INFO] [1796004038.080654966] [fake_planner_test.fake_planner_node]: Loaded 87 waypoints from '/repo/src/action/fake_planner/maneuvers/steady_state_slalom.json'
+5: -- run_test.py: invoking following command in '/ws/build/behaviour':
+5:  - /ws/build/behaviour/test_manoeuvre_occupancy --gtest_output=xml:/ws/build/behaviour/test_results/behaviour/test_manoeuvre_occupancy.gtest.xml
+1: [INFO] [1796004038.088739965] [fake_planner_test.fake_planner_node]: Configured fake planner
+1: [INFO] [1796004038.088858616] [fake_planner_test.fake_planner_node]: Activated fake planner; start_on_activate=false
+1: [INFO] [1796004038.089006127] [fake_planner_test.fake_planner_node]: Deactivated fake planner
+1: [INFO] [1796004038.090185322] [fake_planner_test.fake_planner_node]: Cleaned up fake planner
+1: [INFO] [1796004038.090716275] [fake_planner_test.fake_planner_node]: Loaded 87 waypoints from '/repo/src/action/fake_planner/maneuvers/steady_state_slalom.json'
+1: [INFO] [1796004038.092154082] [fake_planner_test.fake_planner_node]: Configured fake planner
+1: [INFO] [1796004038.093056036] [fake_planner_test.fake_planner_node]: Cleaned up fake planner
+1: [INFO] [1796004038.105200225] [odom_source]: Created publisher on topic: /test/odom
+1: [INFO] [1796004038.108106669] [trajectory_receiver]: Created subscriber on topic: /test/trajectory
+1: [INFO] [1796004038.110945043] [marker_receiver]: Created subscriber on topic: /test/markers
+1: [INFO] [1796004038.113946508] [start_client]: Created client for service: /fake_planner_test/fake_planner_node/start_trajectory
+5: Running main() from /opt/ros/jazzy/src/gtest_vendor/src/gtest_main.cc
+5: [==========] Running 4 tests from 2 test suites.
+5: [----------] Global test environment set-up.
+5: [----------] 3 tests from ManoeuvreOccupancy
+5: [ RUN      ] ManoeuvreOccupancy.MissingOrUnassociatedOccupantsCannotAuthorizeLaneChange
+5: [       OK ] ManoeuvreOccupancy.MissingOrUnassociatedOccupantsCannotAuthorizeLaneChange (0 ms)
+5: [ RUN      ] ManoeuvreOccupancy.ARepublishedSnapshotCannotFreshenMissingFeedOrStaleAreas
+1: [INFO] [1796004038.117120473] [stop_client]: Created client for service: /fake_planner_test/fake_planner_node/stop_trajectory
+1: [INFO] [1796004038.120684981] [reset_client]: Created client for service: /fake_planner_test/fake_planner_node/reset
+2: Running with ROS_DOMAIN_ID 2
+2: -- run_test.py: extra environment variables:
+2:  - CATCH_CONFIG_CONSOLE_WIDTH=120
+2:  - NO_COLOR=1
+2: -- run_test.py: invoking following command in '/ws/build/world_model':
+2:  - /ws/build/world_model/test_map_projector -r junit -o test_results/world_model/test_map_projector_output.xml
+1: [INFO] [1796004038.125320523] [fake_planner_test.fake_planner_node]: Loaded 87 waypoints from '/repo/src/action/fake_planner/maneuvers/steady_state_slalom.json'
+1: [INFO] [1796004038.127740495] [fake_planner_test.fake_planner_node]: Configured fake planner
+1: [INFO] [1796004038.127801905] [fake_planner_test.fake_planner_node]: Activated fake planner; start_on_activate=false
+5: [INFO] [1796004038.143421331] [occupancy_fixture]: Node [occupancy] created Subscriber to topic [/fixture/occupancy]
+5: [       OK ] ManoeuvreOccupancy.ARepublishedSnapshotCannotFreshenMissingFeedOrStaleAreas (29 ms)
+5: [ RUN      ] ManoeuvreOccupancy.OvertakeStandstillRequiresAdvancingSourceSamples
+5: [       OK ] ManoeuvreOccupancy.OvertakeStandstillRequiresAdvancingSourceSamples (0 ms)
+5: [----------] 3 tests from ManoeuvreOccupancy (30 ms total)
+5:
+5: [----------] 1 test from ManoeuvreContinuation
+5: [ RUN      ] ManoeuvreContinuation.OnlyFreshAuthorizedMappedDetoursPreserveTheMission
+5: [       OK ] ManoeuvreContinuation.OnlyFreshAuthorizedMappedDetoursPreserveTheMission (0 ms)
+5: [----------] 1 test from ManoeuvreContinuation (0 ms total)
+5:
+5: [----------] Global test environment tear-down
+5: [==========] 4 tests from 2 test suites ran. (30 ms total)
+5: [  PASSED  ] 4 tests.
+2: -- run_test.py: return code 0
+2: -- run_test.py: generate result file '/ws/build/world_model/test_results/world_model/test_map_projector.xml' with successful test
+2/4 Test #2: test_map_projector ...............   Passed    0.10 sec
+test 3
+    Start 3: test_route_transaction
+
+3: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_ros/cmake/run_test_isolated.py" "/ws/build/world_model/test_results/world_model/test_route_transaction.xml" "--package-name" "world_model" "--generate-result-on-success" "--env" "CATCH_CONFIG_CONSOLE_WIDTH=120" "NO_COLOR=1" "--command" "/ws/build/world_model/test_route_transaction" "-r" "junit" "-o" "test_results/world_model/test_route_transaction_output.xml"
+3: Working Directory: /ws/build/world_model
+3: Environment variable modifications:
+3:  ROS_DOMAIN_ID=unset:
+3: Test timeout computed to be: 60
+3: Running with ROS_DOMAIN_ID 2
+3: -- run_test.py: extra environment variables:
+3:  - CATCH_CONFIG_CONSOLE_WIDTH=120
+3:  - NO_COLOR=1
+3: -- run_test.py: invoking following command in '/ws/build/world_model':
+3:  - /ws/build/world_model/test_route_transaction -r junit -o test_results/world_model/test_route_transaction_output.xml
+5: -- run_test.py: return code 0
+5: -- run_test.py: inject classname prefix into gtest result file '/ws/build/behaviour/test_results/behaviour/test_manoeuvre_occupancy.gtest.xml'
+5: -- run_test.py: verify result file '/ws/build/behaviour/test_results/behaviour/test_manoeuvre_occupancy.gtest.xml'
+3: -- run_test.py: return code 0
+3: -- run_test.py: generate result file '/ws/build/world_model/test_results/world_model/test_route_transaction.xml' with successful test
+5/6 Test #5: test_manoeuvre_occupancy .........   Passed    0.23 sec
+test 6
+    Start 6: test_intersection_core
+
+6: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_test/cmake/run_test.py" "/ws/build/behaviour/test_results/behaviour/test_intersection_core.gtest.xml" "--package-name" "behaviour" "--output-file" "/ws/build/behaviour/ament_cmake_gtest/test_intersection_core.txt" "--command" "/ws/build/behaviour/test_intersection_core" "--gtest_output=xml:/ws/build/behaviour/test_results/behaviour/test_intersection_core.gtest.xml"
+6: Working Directory: /ws/build/behaviour
+6: Test timeout computed to be: 60
+3/4 Test #3: test_route_transaction ...........   Passed    0.10 sec
+test 4
+    Start 4: test_signal_evidence
+
+4: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_ros/cmake/run_test_isolated.py" "/ws/build/world_model/test_results/world_model/test_signal_evidence.xml" "--package-name" "world_model" "--generate-result-on-success" "--env" "CATCH_CONFIG_CONSOLE_WIDTH=120" "NO_COLOR=1" "--command" "/ws/build/world_model/test_signal_evidence" "-r" "junit" "-o" "test_results/world_model/test_signal_evidence_output.xml"
+4: Working Directory: /ws/build/world_model
+4: Environment variable modifications:
+4:  ROS_DOMAIN_ID=unset:
+4: Test timeout computed to be: 60
+6: -- run_test.py: invoking following command in '/ws/build/behaviour':
+6:  - /ws/build/behaviour/test_intersection_core --gtest_output=xml:/ws/build/behaviour/test_results/behaviour/test_intersection_core.gtest.xml
+6: Running main() from /opt/ros/jazzy/src/gtest_vendor/src/gtest_main.cc
+6: [==========] Running 19 tests from 1 test suite.
+6: [----------] Global test environment set-up.
+6: [----------] 19 tests from Intersection
+6: [ RUN      ] Intersection.FutureSharedStopKeepsTheCorrectApproachAndLine
+6: [       OK ] Intersection.FutureSharedStopKeepsTheCorrectApproachAndLine (0 ms)
+6: [ RUN      ] Intersection.MissingAmbiguousAndDisconnectedMapGeometryHoldExplicitly
+6: [       OK ] Intersection.MissingAmbiguousAndDisconnectedMapGeometryHoldExplicitly (0 ms)
+6: [ RUN      ] Intersection.RedForEgoIgnoresCrossTrafficGreen
+6: [       OK ] Intersection.RedForEgoIgnoresCrossTrafficGreen (0 ms)
+6: [ RUN      ] Intersection.MissingUnknownConflictingAndOldSignalPreserveOneTarget
+6: [       OK ] Intersection.MissingUnknownConflictingAndOldSignalPreserveOneTarget (0 ms)
+6: [ RUN      ] Intersection.FreshGreenStillRequiresFreshObservedOccupancy
+6: [       OK ] Intersection.FreshGreenStillRequiresFreshObservedOccupancy (0 ms)
+6: [ RUN      ] Intersection.SignalLossAfterPermittedEntryCannotPlaceATargetBehindTheCar
+6: [       OK ] Intersection.SignalLossAfterPermittedEntryCannotPlaceATargetBehindTheCar (2 ms)
+6: [ RUN      ] Intersection.SignalLossBeforeEntryRestoresTheSameMappedTarget
+4: Running with ROS_DOMAIN_ID 2
+4: -- run_test.py: extra environment variables:
+4:  - CATCH_CONFIG_CONSOLE_WIDTH=120
+4:  - NO_COLOR=1
+4: -- run_test.py: invoking following command in '/ws/build/world_model':
+4:  - /ws/build/world_model/test_signal_evidence -r junit -o test_results/world_model/test_signal_evidence_output.xml
+6: [       OK ] Intersection.SignalLossBeforeEntryRestoresTheSameMappedTarget (1 ms)
+6: [ RUN      ] Intersection.PoseJitterDoesNotClearOrReplaceAnActiveStop
+6: [       OK ] Intersection.PoseJitterDoesNotClearOrReplaceAnActiveStop (0 ms)
+6: [ RUN      ] Intersection.RepeatedOrStaleMotionCannotEarnStopDwell
+6: [       OK ] Intersection.RepeatedOrStaleMotionCannotEarnStopDwell (0 ms)
+6: [ RUN      ] Intersection.MotionExcursionAndMissingAppliedHoldResetDwell
+6: [       OK ] Intersection.MotionExcursionAndMissingAppliedHoldResetDwell (0 ms)
+6: [ RUN      ] Intersection.PriorityTrafficAndPedestriansRemainVisibleBlockers
+6: [       OK ] Intersection.PriorityTrafficAndPedestriansRemainVisibleBlockers (0 ms)
+6: [ RUN      ] Intersection.YieldRequiresMappedPriorityAndFreshGapEvidence
+6: [       OK ] Intersection.YieldRequiresMappedPriorityAndFreshGapEvidence (0 ms)
+6: [ RUN      ] Intersection.StopAndEpochResetInvalidatePermissionAndOldContext
+6: [       OK ] Intersection.StopAndEpochResetInvalidatePermissionAndOldContext (1 ms)
+6: [ RUN      ] Intersection.VerifiedSameControlHandoffRetainsEarnedStop
+6: [       OK ] Intersection.VerifiedSameControlHandoffRetainsEarnedStop (0 ms)
+6: [ RUN      ] Intersection.PoseJumpOrLostRouteCannotBeUsedAsPassageEvidence
+6: [       OK ] Intersection.PoseJumpOrLostRouteCannotBeUsedAsPassageEvidence (0 ms)
+6: [ RUN      ] Intersection.RealLoopProgressRearmsTheSameMappedStopAsANewOccurrence
+6: [       OK ] Intersection.RealLoopProgressRearmsTheSameMappedStopAsANewOccurrence (1 ms)
+6: [ RUN      ] Intersection.LongitudinalProjectionAloneCannotProveCrossingADifferentLaneLine
+6: [       OK ] Intersection.LongitudinalProjectionAloneCannotProveCrossingADifferentLaneLine (0 ms)
+6: [ RUN      ] Intersection.AnotherDeckAndUnmeasuredCreepCannotEarnFreshStandstill
+6: [       OK ] Intersection.AnotherDeckAndUnmeasuredCreepCannotEarnFreshStandstill (0 ms)
+6: [ RUN      ] Intersection.FrontBoundaryKeepsThePlannerBaseLaneUntilTheBodyClears
+6: [       OK ] Intersection.FrontBoundaryKeepsThePlannerBaseLaneUntilTheBodyClears (0 ms)
+6: [----------] 19 tests from Intersection (10 ms total)
+6:
+6: [----------] Global test environment tear-down
+6: [==========] 19 tests from 1 test suite ran. (10 ms total)
+6: [  PASSED  ] 19 tests.
+6: -- run_test.py: return code 0
+6: -- run_test.py: inject classname prefix into gtest result file '/ws/build/behaviour/test_results/behaviour/test_intersection_core.gtest.xml'
+6: -- run_test.py: verify result file '/ws/build/behaviour/test_results/behaviour/test_intersection_core.gtest.xml'
+6/6 Test #6: test_intersection_core ...........   Passed    0.08 sec
+
+100% tests passed, 0 tests failed out of 6
+
+Label Time Summary:
+gtest    =   0.62 sec*proc (6 tests)
+
+Total Test time (real) =   0.62 sec
+Finished <<< behaviour [0.67s]
+1: [INFO] [1796004038.378743835] [start_client]: Sending async request
+1: [INFO] [1796004038.378865785] [start_client]: Service available, sending async request
+1: [INFO] [1796004038.379454858] [start_client]: Received async response
+1: [INFO] [1796004038.728394574] [reset_client]: Sending async request
+1: [INFO] [1796004038.728509905] [reset_client]: Service available, sending async request
+1: [INFO] [1796004038.728664265] [reset_client]: Received async response
+4: -- run_test.py: return code 0
+4: -- run_test.py: generate result file '/ws/build/world_model/test_results/world_model/test_signal_evidence.xml' with successful test
+4/4 Test #4: test_signal_evidence .............   Passed    0.66 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Total Test time (real) =   1.21 sec
+Finished <<< world_model [1.25s]
+1: [INFO] [1796004038.978591130] [start_client]: Sending async request
+1: [INFO] [1796004038.978658330] [start_client]: Service available, sending async request
+1: [INFO] [1796004038.978801161] [start_client]: Received async response
+1: [INFO] [1796004039.328139539] [stop_client]: Sending async request
+1: [INFO] [1796004039.328200189] [stop_client]: Service available, sending async request
+1: [INFO] [1796004039.328358130] [stop_client]: Received async response
+1: [INFO] [1796004039.329487646] [fake_planner_test.fake_planner_node]: Deactivated fake planner
+1: -- run_test.py: return code 0
+1: -- run_test.py: generate result file '/ws/build/fake_planner/test_results/fake_planner/test_fake_planner_node.xml' with successful test
+1/2 Test #1: test_fake_planner_node ...........   Passed    1.49 sec
+test 2
+    Start 2: test_fake_planner_core
+
+2: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_ros/cmake/run_test_isolated.py" "/ws/build/fake_planner/test_results/fake_planner/test_fake_planner_core.xml" "--package-name" "fake_planner" "--generate-result-on-success" "--env" "CATCH_CONFIG_CONSOLE_WIDTH=120" "NO_COLOR=1" "--command" "/ws/build/fake_planner/test_fake_planner_core" "-r" "junit" "-o" "test_results/fake_planner/test_fake_planner_core_output.xml"
+2: Working Directory: /ws/build/fake_planner
+2: Environment variable modifications:
+2:  ROS_DOMAIN_ID=unset:
+2: Test timeout computed to be: 60
+2: Running with ROS_DOMAIN_ID 1
+2: -- run_test.py: extra environment variables:
+2:  - CATCH_CONFIG_CONSOLE_WIDTH=120
+2:  - NO_COLOR=1
+2: -- run_test.py: invoking following command in '/ws/build/fake_planner':
+2:  - /ws/build/fake_planner/test_fake_planner_core -r junit -o test_results/fake_planner/test_fake_planner_core_output.xml
+2: -- run_test.py: return code 0
+2: -- run_test.py: generate result file '/ws/build/fake_planner/test_results/fake_planner/test_fake_planner_core.xml' with successful test
+2/2 Test #2: test_fake_planner_core ...........   Passed    0.11 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   1.60 sec
+Finished <<< fake_planner [1.64s]
+
+Summary: 6 packages finished [2.09s]
+Summary: 4149 tests, 0 errors, 0 failures, 0 skipped
+...............................................................          [100%]
+63 passed in 0.56s

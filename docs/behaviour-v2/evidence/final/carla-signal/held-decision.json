@@ -1,0 +1,2187 @@
+{
+  "header": {
+    "stamp": {
+      "sec": 31767,
+      "nanosec": 463649928
+    },
+    "frame_id": "map"
+  },
+  "reason": 11,
+  "action": "Hold before stop line",
+  "explanation": "Governing signal is red",
+  "waiting_for": "Fresh unambiguous signal evidence for the intended movement",
+  "hold": true,
+  "constraint_applied": true,
+  "evidence_valid": true,
+  "control_kind": 1,
+  "regulatory_id": 214,
+  "approach_lanelet_id": 102,
+  "movement_lanelet_id": 103,
+  "stop_line_id": 602,
+  "stop_line": [
+    {
+      "x": -25.626611739746295,
+      "y": 63.01150127220899,
+      "z": 0.0
+    },
+    {
+      "x": -25.59015848103445,
+      "y": 66.51131440978497,
+      "z": 0.0
+    }
+  ],
+  "signed_distance_m": 0.38030613230043997,
+  "signal_way_ids": [
+    100100,
+    100101,
+    100102
+  ],
+  "detection_ids": [
+    "42",
+    "40",
+    "41"
+  ],
+  "observation_stamps": [
+    {
+      "sec": 31767,
+      "nanosec": 363649927
+    },
+    {
+      "sec": 31767,
+      "nanosec": 363649927
+    },
+    {
+      "sec": 31767,
+      "nanosec": 363649927
+    }
+  ],
+  "observation_frames": [
+    "map",
+    "map",
+    "map"
+  ],
+  "observed_colours": [
+    "red",
+    "red",
+    "red"
+  ],
+  "entered": false,
+  "stop_dwell_s": 0.0,
+  "occupancy_stamp": {
+    "sec": 0,
+    "nanosec": 0
+  },
+  "blocker_ids": [],
+  "constraint_generation": 1,
+  "planning_reason": "READY",
+  "execution_reason": "TRACKING_VALID_TRAJECTORY",
+  "signal_observations": [
+    {
+      "detection_id": "42",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -46.121578216552734,
+        "y": 73.93372344970703,
+        "z": 4.054253578186035
+      },
+      "association_status": 1,
+      "way_id": 100102,
+      "regulatory_id": 214,
+      "candidate_way_id": 100102,
+      "candidate_regulatory_id": 214,
+      "competing_way_id": 100101,
+      "competing_regulatory_id": 214,
+      "distance_m": 4.576055152572468e-08,
+      "competing_distance_m": 5.911123262539308,
+      "colour": "red",
+      "governing": true
+    },
+    {
+      "detection_id": "38",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -39.94915008544922,
+        "y": 50.59043502807617,
+        "z": 5.154254913330078
+      },
+      "association_status": 1,
+      "way_id": 100111,
+      "regulatory_id": 200011,
+      "candidate_way_id": 100111,
+      "candidate_regulatory_id": 200011,
+      "competing_way_id": 100110,
+      "competing_regulatory_id": 200011,
+      "distance_m": 3.976993439457764e-08,
+      "competing_distance_m": 3.799999273224288,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "37",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -43.749149322509766,
+        "y": 50.590396881103516,
+        "z": 5.154254913330078
+      },
+      "association_status": 1,
+      "way_id": 100110,
+      "regulatory_id": 200011,
+      "candidate_way_id": 100110,
+      "candidate_regulatory_id": 200011,
+      "competing_way_id": 100111,
+      "competing_regulatory_id": 200011,
+      "distance_m": 3.655830371543567e-08,
+      "competing_distance_m": 3.799999276483917,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "33",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": 89.4147720336914,
+        "y": -20.872148513793945,
+        "z": 4.054200172424316
+      },
+      "association_status": 1,
+      "way_id": 100132,
+      "regulatory_id": 200013,
+      "candidate_way_id": 100132,
+      "candidate_regulatory_id": 200013,
+      "competing_way_id": 100131,
+      "competing_regulatory_id": 200013,
+      "distance_m": 3.94647940993309e-08,
+      "competing_distance_m": 5.911123858898517,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "31",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": 99.09188079833984,
+        "y": -20.49210548400879,
+        "z": 5.154199600219727
+      },
+      "association_status": 1,
+      "way_id": 100130,
+      "regulatory_id": 200013,
+      "candidate_way_id": 100130,
+      "candidate_regulatory_id": 200013,
+      "competing_way_id": 100131,
+      "competing_regulatory_id": 200013,
+      "distance_m": 1.8451369452905237e-08,
+      "competing_distance_m": 3.8000030536591383,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "29",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -37.43083953857422,
+        "y": -20.731958389282227,
+        "z": 5.1542534828186035
+      },
+      "association_status": 1,
+      "way_id": 100141,
+      "regulatory_id": 200014,
+      "candidate_way_id": 100141,
+      "candidate_regulatory_id": 200014,
+      "competing_way_id": 100140,
+      "competing_regulatory_id": 200014,
+      "distance_m": 5.4485479909877966e-08,
+      "competing_distance_m": 3.800003045821118,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "12",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -59.09246826171875,
+        "y": -145.58993530273438,
+        "z": 3.7038605213165283
+      },
+      "association_status": 1,
+      "way_id": 100202,
+      "regulatory_id": 200020,
+      "candidate_way_id": 100202,
+      "candidate_regulatory_id": 200020,
+      "competing_way_id": 100201,
+      "competing_regulatory_id": 200020,
+      "distance_m": 6.761806366730548e-08,
+      "competing_distance_m": 5.942459348699175,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "39",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -34.072044372558594,
+        "y": 50.97049331665039,
+        "z": 4.05425500869751
+      },
+      "association_status": 1,
+      "way_id": 100112,
+      "regulatory_id": 200011,
+      "candidate_way_id": 100112,
+      "candidate_regulatory_id": 200011,
+      "competing_way_id": 100111,
+      "competing_regulatory_id": 200011,
+      "distance_m": 3.50709731056351e-08,
+      "competing_distance_m": 5.911125946394058,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "11",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -53.21535873413086,
+        "y": -145.3945770263672,
+        "z": 5.1541876792907715
+      },
+      "association_status": 1,
+      "way_id": 100201,
+      "regulatory_id": 200020,
+      "candidate_way_id": 100201,
+      "candidate_regulatory_id": 200020,
+      "competing_way_id": 100200,
+      "competing_regulatory_id": 200020,
+      "distance_m": 5.4746525352263994e-08,
+      "competing_distance_m": 3.7999992283598805,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "18",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -59.476890563964844,
+        "y": 51.12126159667969,
+        "z": 3.7039263248443604
+      },
+      "association_status": 1,
+      "way_id": 100182,
+      "regulatory_id": 200018,
+      "candidate_way_id": 100182,
+      "candidate_regulatory_id": 200018,
+      "competing_way_id": 100181,
+      "competing_regulatory_id": 200018,
+      "distance_m": 5.932020373379506e-08,
+      "competing_distance_m": 5.942460590474062,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "9",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -62.0493049621582,
+        "y": -123.3783950805664,
+        "z": 4.083085536956787
+      },
+      "association_status": 1,
+      "way_id": 100212,
+      "regulatory_id": 200021,
+      "candidate_way_id": 100212,
+      "candidate_regulatory_id": 200021,
+      "competing_way_id": 100211,
+      "competing_regulatory_id": 200021,
+      "distance_m": 1.346850310851139e-08,
+      "competing_distance_m": 5.911130652429606,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "36",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": 114.8290023803711,
+        "y": -21.246002197265625,
+        "z": 4.054200172424316
+      },
+      "association_status": 1,
+      "way_id": 100122,
+      "regulatory_id": 200012,
+      "candidate_way_id": 100122,
+      "candidate_regulatory_id": 200012,
+      "competing_way_id": 100121,
+      "competing_regulatory_id": 200012,
+      "distance_m": 5.0310817841540386e-08,
+      "competing_distance_m": 5.911129971219888,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "1",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": 115.39983367919922,
+        "y": -35.422054290771484,
+        "z": 3.672398567199707
+      },
+      "association_status": 1,
+      "way_id": 100241,
+      "regulatory_id": 200024,
+      "candidate_way_id": 100241,
+      "candidate_regulatory_id": 200024,
+      "competing_way_id": 100240,
+      "competing_regulatory_id": 200024,
+      "distance_m": 5.050868946882696e-08,
+      "competing_distance_m": 5.951392413615871,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "22",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -53.05207061767578,
+        "y": -19.766874313354492,
+        "z": 5.1542534828186035
+      },
+      "association_status": 1,
+      "way_id": 100160,
+      "regulatory_id": 200016,
+      "candidate_way_id": 100160,
+      "candidate_regulatory_id": 200016,
+      "competing_way_id": 100161,
+      "competing_regulatory_id": 200016,
+      "distance_m": 2.3171328583876624e-08,
+      "competing_distance_m": 3.7999992048370825,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "8",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -61.66929244995117,
+        "y": -129.25550842285156,
+        "z": 5.1830854415893555
+      },
+      "association_status": 1,
+      "way_id": 100211,
+      "regulatory_id": 200021,
+      "candidate_way_id": 100211,
+      "candidate_regulatory_id": 200021,
+      "competing_way_id": 100210,
+      "competing_regulatory_id": 200021,
+      "distance_m": 2.51459789930856e-08,
+      "competing_distance_m": 3.800003066666617,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "40",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -45.741554260253906,
+        "y": 64.2566146850586,
+        "z": 5.1542534828186035
+      },
+      "association_status": 1,
+      "way_id": 100100,
+      "regulatory_id": 214,
+      "candidate_way_id": 100100,
+      "candidate_regulatory_id": 214,
+      "competing_way_id": 100101,
+      "competing_regulatory_id": 214,
+      "distance_m": 2.82368956800467e-08,
+      "competing_distance_m": 3.8000030778424634,
+      "colour": "red",
+      "governing": true
+    },
+    {
+      "detection_id": "0",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": 115.01984405517578,
+        "y": -29.54494285583496,
+        "z": 5.122725486755371
+      },
+      "association_status": 1,
+      "way_id": 100240,
+      "regulatory_id": 200024,
+      "candidate_way_id": 100240,
+      "candidate_regulatory_id": 200024,
+      "competing_way_id": 100241,
+      "competing_regulatory_id": 200024,
+      "distance_m": 2.6054414841257333e-08,
+      "competing_distance_m": 5.902679872378232,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "17",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -59.67228698730469,
+        "y": 56.99837112426758,
+        "z": 5.1542534828186035
+      },
+      "association_status": 1,
+      "way_id": 100181,
+      "regulatory_id": 200018,
+      "candidate_way_id": 100181,
+      "candidate_regulatory_id": 200018,
+      "competing_way_id": 100180,
+      "competing_regulatory_id": 200018,
+      "distance_m": 3.316345403858434e-08,
+      "competing_distance_m": 3.799999205489438,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "41",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -45.74156188964844,
+        "y": 68.0566177368164,
+        "z": 5.1542534828186035
+      },
+      "association_status": 1,
+      "way_id": 100101,
+      "regulatory_id": 214,
+      "candidate_way_id": 100101,
+      "candidate_regulatory_id": 214,
+      "competing_way_id": 100100,
+      "competing_regulatory_id": 214,
+      "distance_m": 3.280702743549797e-08,
+      "competing_distance_m": 3.8000030582847844,
+      "colour": "red",
+      "governing": true
+    },
+    {
+      "detection_id": "28",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -41.23084259033203,
+        "y": -20.73196029663086,
+        "z": 5.1542534828186035
+      },
+      "association_status": 1,
+      "way_id": 100140,
+      "regulatory_id": 200014,
+      "candidate_way_id": 100140,
+      "candidate_regulatory_id": 200014,
+      "competing_way_id": 100141,
+      "competing_regulatory_id": 200014,
+      "distance_m": 1.6909100076928507e-08,
+      "competing_distance_m": 3.800003023469345,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "19",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -104.22822570800781,
+        "y": -20.764787673950195,
+        "z": 5.154255390167236
+      },
+      "association_status": 1,
+      "way_id": 100170,
+      "regulatory_id": 200017,
+      "candidate_way_id": 100170,
+      "candidate_regulatory_id": 200017,
+      "competing_way_id": 100171,
+      "competing_regulatory_id": 200017,
+      "distance_m": 6.30993596682698e-08,
+      "competing_distance_m": 3.800003079495463,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "4",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -32.06633758544922,
+        "y": -24.480764389038086,
+        "z": 5.1542534828186035
+      },
+      "association_status": 1,
+      "way_id": 100220,
+      "regulatory_id": 200022,
+      "candidate_way_id": 100220,
+      "candidate_regulatory_id": 200022,
+      "competing_way_id": 100221,
+      "competing_regulatory_id": 200022,
+      "distance_m": 8.88501382576869e-09,
+      "competing_distance_m": 3.7999992780463514,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "5",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -32.06634521484375,
+        "y": -28.280763626098633,
+        "z": 5.1542534828186035
+      },
+      "association_status": 1,
+      "way_id": 100221,
+      "regulatory_id": 200022,
+      "candidate_way_id": 100221,
+      "candidate_regulatory_id": 200022,
+      "competing_way_id": 100220,
+      "competing_regulatory_id": 200022,
+      "distance_m": 4.736258327912983e-08,
+      "competing_distance_m": 3.7999992324115777,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "30",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -31.55373191833496,
+        "y": -20.35195541381836,
+        "z": 4.054253578186035
+      },
+      "association_status": 1,
+      "way_id": 100142,
+      "regulatory_id": 200014,
+      "candidate_way_id": 100142,
+      "candidate_regulatory_id": 200014,
+      "competing_way_id": 100220,
+      "competing_regulatory_id": 200022,
+      "distance_m": 4.675260195795953e-08,
+      "competing_distance_m": 4.191231646799755,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "6",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -31.686357498168945,
+        "y": -34.157875061035156,
+        "z": 4.054253578186035
+      },
+      "association_status": 1,
+      "way_id": 100222,
+      "regulatory_id": 200022,
+      "candidate_way_id": 100222,
+      "candidate_regulatory_id": 200022,
+      "competing_way_id": 100221,
+      "competing_regulatory_id": 200022,
+      "distance_m": 2.9103830456733704e-09,
+      "competing_distance_m": 5.911127094800363,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "3",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -119.1800308227539,
+        "y": -4.716042518615723,
+        "z": 3.71244215965271
+      },
+      "association_status": 1,
+      "way_id": 100231,
+      "regulatory_id": 200023,
+      "candidate_way_id": 100231,
+      "candidate_regulatory_id": 200023,
+      "competing_way_id": 100230,
+      "competing_regulatory_id": 200023,
+      "distance_m": 3.040736115968695e-08,
+      "competing_distance_m": 5.951391445813749,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "16",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -59.67231369018555,
+        "y": 60.798370361328125,
+        "z": 5.1542534828186035
+      },
+      "association_status": 1,
+      "way_id": 100180,
+      "regulatory_id": 200018,
+      "candidate_way_id": 100180,
+      "candidate_regulatory_id": 200018,
+      "competing_way_id": 100181,
+      "competing_regulatory_id": 200018,
+      "distance_m": 3.2095389647200635e-08,
+      "competing_distance_m": 3.79999921107748,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "7",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -61.66928482055664,
+        "y": -133.05551147460938,
+        "z": 5.1830854415893555
+      },
+      "association_status": 1,
+      "way_id": 100210,
+      "regulatory_id": 200021,
+      "candidate_way_id": 100210,
+      "candidate_regulatory_id": 200021,
+      "competing_way_id": 100211,
+      "competing_regulatory_id": 200021,
+      "distance_m": 1.676542314458144e-08,
+      "competing_distance_m": 3.800003026619762,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "10",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -49.41535949707031,
+        "y": -145.39456176757812,
+        "z": 5.1541876792907715
+      },
+      "association_status": 1,
+      "way_id": 100200,
+      "regulatory_id": 200020,
+      "candidate_way_id": 100200,
+      "candidate_regulatory_id": 200020,
+      "competing_way_id": 100201,
+      "competing_regulatory_id": 200020,
+      "distance_m": 3.9169733810831464e-08,
+      "competing_distance_m": 3.7999991978593726,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "35",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": 108.95188903808594,
+        "y": -21.626005172729492,
+        "z": 5.154199600219727
+      },
+      "association_status": 1,
+      "way_id": 100121,
+      "regulatory_id": 200012,
+      "candidate_way_id": 100121,
+      "candidate_regulatory_id": 200012,
+      "competing_way_id": 100120,
+      "competing_regulatory_id": 200012,
+      "distance_m": 5.05971578231564e-09,
+      "competing_distance_m": 3.799995433306822,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "27",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -64.21418762207031,
+        "y": -6.68619966506958,
+        "z": 4.054253578186035
+      },
+      "association_status": 1,
+      "way_id": 100152,
+      "regulatory_id": 200015,
+      "candidate_way_id": 100152,
+      "candidate_regulatory_id": 200015,
+      "competing_way_id": 100151,
+      "competing_regulatory_id": 200015,
+      "distance_m": 3.889386945471484e-08,
+      "competing_distance_m": 5.911125146360834,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "13",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -109.93817901611328,
+        "y": -18.574460983276367,
+        "z": 5.154252052307129
+      },
+      "association_status": 1,
+      "way_id": 100190,
+      "regulatory_id": 200019,
+      "candidate_way_id": 100190,
+      "candidate_regulatory_id": 200019,
+      "competing_way_id": 100191,
+      "competing_regulatory_id": 200019,
+      "distance_m": 3.7850737155959086e-08,
+      "competing_distance_m": 3.8000030637505327,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "15",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -119.61528778076172,
+        "y": -18.954469680786133,
+        "z": 4.054252624511719
+      },
+      "association_status": 1,
+      "way_id": 100192,
+      "regulatory_id": 200019,
+      "candidate_way_id": 100192,
+      "candidate_regulatory_id": 200019,
+      "competing_way_id": 100191,
+      "competing_regulatory_id": 200019,
+      "distance_m": 2.9749752703628872e-08,
+      "competing_distance_m": 5.911122496955382,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "34",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": 105.15189361572266,
+        "y": -21.626007080078125,
+        "z": 5.154199600219727
+      },
+      "association_status": 1,
+      "way_id": 100120,
+      "regulatory_id": 200012,
+      "candidate_way_id": 100120,
+      "candidate_regulatory_id": 200012,
+      "competing_way_id": 100121,
+      "competing_regulatory_id": 200012,
+      "distance_m": 4.4216372166138706e-08,
+      "competing_distance_m": 3.7999954243428227,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "14",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -113.7381820678711,
+        "y": -18.574464797973633,
+        "z": 5.154252052307129
+      },
+      "association_status": 1,
+      "way_id": 100191,
+      "regulatory_id": 200019,
+      "candidate_way_id": 100191,
+      "candidate_regulatory_id": 200019,
+      "competing_way_id": 100190,
+      "competing_regulatory_id": 200019,
+      "distance_m": 2.9550465008980507e-08,
+      "competing_distance_m": 3.8000030153217215,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "32",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": 95.29187774658203,
+        "y": -20.492122650146484,
+        "z": 5.154199600219727
+      },
+      "association_status": 1,
+      "way_id": 100131,
+      "regulatory_id": 200013,
+      "candidate_way_id": 100131,
+      "candidate_regulatory_id": 200013,
+      "competing_way_id": 100130,
+      "competing_regulatory_id": 200013,
+      "distance_m": 2.057358812016856e-08,
+      "competing_distance_m": 3.800003068676841,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "26",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -63.83417892456055,
+        "y": -12.563307762145996,
+        "z": 5.1542534828186035
+      },
+      "association_status": 1,
+      "way_id": 100151,
+      "regulatory_id": 200015,
+      "candidate_way_id": 100151,
+      "candidate_regulatory_id": 200015,
+      "competing_way_id": 100150,
+      "competing_regulatory_id": 200015,
+      "distance_m": 2.8920012247273932e-08,
+      "competing_distance_m": 3.8000001637341745,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "20",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -100.42822265625,
+        "y": -20.764802932739258,
+        "z": 5.154255390167236
+      },
+      "association_status": 1,
+      "way_id": 100171,
+      "regulatory_id": 200017,
+      "candidate_way_id": 100171,
+      "candidate_regulatory_id": 200017,
+      "competing_way_id": 100170,
+      "competing_regulatory_id": 200017,
+      "distance_m": 5.0240191755753464e-08,
+      "competing_distance_m": 3.8000030176789723,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "21",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -94.55110931396484,
+        "y": -20.384824752807617,
+        "z": 4.054255962371826
+      },
+      "association_status": 1,
+      "way_id": 100172,
+      "regulatory_id": 200017,
+      "candidate_way_id": 100172,
+      "candidate_regulatory_id": 200017,
+      "competing_way_id": 100171,
+      "competing_regulatory_id": 200017,
+      "distance_m": 1.1389679097230555e-08,
+      "competing_distance_m": 5.911128354679421,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "23",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -56.85206985473633,
+        "y": -19.766887664794922,
+        "z": 5.1542534828186035
+      },
+      "association_status": 1,
+      "way_id": 100161,
+      "regulatory_id": 200016,
+      "candidate_way_id": 100161,
+      "candidate_regulatory_id": 200016,
+      "competing_way_id": 100160,
+      "competing_regulatory_id": 200016,
+      "distance_m": 4.787841064418553e-08,
+      "competing_distance_m": 3.7999992593193057,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "24",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -62.72917938232422,
+        "y": -20.146909713745117,
+        "z": 4.054253578186035
+      },
+      "association_status": 1,
+      "way_id": 100162,
+      "regulatory_id": 200016,
+      "candidate_way_id": 100162,
+      "candidate_regulatory_id": 200016,
+      "competing_way_id": 100150,
+      "competing_regulatory_id": 200015,
+      "distance_m": 2.6928200190236654e-08,
+      "competing_distance_m": 3.974071483475847,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "2",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -118.8000717163086,
+        "y": -10.593154907226562,
+        "z": 5.162769317626953
+      },
+      "association_status": 1,
+      "way_id": 100230,
+      "regulatory_id": 200023,
+      "candidate_way_id": 100230,
+      "candidate_regulatory_id": 200023,
+      "competing_way_id": 100231,
+      "competing_regulatory_id": 200023,
+      "distance_m": 1.862645149230957e-08,
+      "competing_distance_m": 5.902678941339574,
+      "colour": "green",
+      "governing": false
+    },
+    {
+      "detection_id": "25",
+      "source_header": {
+        "stamp": {
+          "sec": 31767,
+          "nanosec": 363649927
+        },
+        "frame_id": "map"
+      },
+      "source_to_map": {
+        "header": {
+          "stamp": {
+            "sec": 31767,
+            "nanosec": 363649927
+          },
+          "frame_id": "map"
+        },
+        "child_frame_id": "map",
+        "transform": {
+          "translation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          },
+          "rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      },
+      "map_position": {
+        "x": -63.834171295166016,
+        "y": -16.36330795288086,
+        "z": 5.1542534828186035
+      },
+      "association_status": 1,
+      "way_id": 100150,
+      "regulatory_id": 200015,
+      "candidate_way_id": 100150,
+      "candidate_regulatory_id": 200015,
+      "competing_way_id": 100151,
+      "competing_regulatory_id": 200015,
+      "distance_m": 2.7248398122554462e-08,
+      "competing_distance_m": 3.800000210300339,
+      "colour": "green",
+      "governing": false
+    }
+  ]
+}

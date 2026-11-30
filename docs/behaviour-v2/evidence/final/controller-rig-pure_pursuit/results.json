@@ -1,0 +1,16 @@
+[
+  {
+    "case": "Existing launch and controller track offset-frame slalom",
+    "controller": "pure_pursuit",
+    "x": 15.031437307775505,
+    "y": -0.531368433335744
+  },
+  {
+    "case": "Freshly stamped old rig work cannot resume after Stop",
+    "epoch": 3
+  },
+  {
+    "case": "Fresh-source watchdog and explicit rearm",
+    "epoch": 6
+  }
+]

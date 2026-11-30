@@ -1,0 +1,92 @@
+Starting >>> fake_planner
+Finished <<< fake_planner [15.1s]
+
+Summary: 1 package finished [15.3s]
+Starting >>> fake_planner
+UpdateCTestConfiguration  from :/ws/build/fake_planner/CTestConfiguration.ini
+Parse Config file:/ws/build/fake_planner/CTestConfiguration.ini
+   Site: minirig
+   Build name: (empty)
+ Add coverage exclude regular expressions.
+Create new tag: 20261130-0213 - Experimental
+UpdateCTestConfiguration  from :/ws/build/fake_planner/CTestConfiguration.ini
+Parse Config file:/ws/build/fake_planner/CTestConfiguration.ini
+Test project /ws/build/fake_planner
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: test_fake_planner_node
+
+1: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_ros/cmake/run_test_isolated.py" "/ws/build/fake_planner/test_results/fake_planner/test_fake_planner_node.xml" "--package-name" "fake_planner" "--generate-result-on-success" "--env" "CATCH_CONFIG_CONSOLE_WIDTH=120" "NO_COLOR=1" "--command" "/ws/build/fake_planner/test_fake_planner_node" "-r" "junit" "-o" "test_results/fake_planner/test_fake_planner_node_output.xml"
+1: Working Directory: /ws/build/fake_planner
+1: Environment variable modifications:
+1:  ROS_DOMAIN_ID=unset:
+1: Test timeout computed to be: 60
+1: Running with ROS_DOMAIN_ID 1
+1: -- run_test.py: extra environment variables:
+1:  - CATCH_CONFIG_CONSOLE_WIDTH=120
+1:  - NO_COLOR=1
+1: -- run_test.py: invoking following command in '/ws/build/fake_planner':
+1:  - /ws/build/fake_planner/test_fake_planner_node -r junit -o test_results/fake_planner/test_fake_planner_node_output.xml
+1: [ERROR] [1796004789.393237410] [fake_planner_test.fake_planner_node]: publish_rate_hz must be finite and > 0
+1: [INFO] [1796004789.394677337] [fake_planner_test.fake_planner_node]: Loaded 87 waypoints from '/repo/src/action/fake_planner/maneuvers/steady_state_slalom.json'
+1: [INFO] [1796004789.405486316] [fake_planner_test.fake_planner_node]: Configured fake planner
+1: [INFO] [1796004789.405606587] [fake_planner_test.fake_planner_node]: Activated fake planner; start_on_activate=false
+1: [INFO] [1796004789.405738167] [fake_planner_test.fake_planner_node]: Deactivated fake planner
+1: [INFO] [1796004789.406931653] [fake_planner_test.fake_planner_node]: Cleaned up fake planner
+1: [INFO] [1796004789.407484155] [fake_planner_test.fake_planner_node]: Loaded 87 waypoints from '/repo/src/action/fake_planner/maneuvers/steady_state_slalom.json'
+1: [INFO] [1796004789.409068963] [fake_planner_test.fake_planner_node]: Configured fake planner
+1: [INFO] [1796004789.410168858] [fake_planner_test.fake_planner_node]: Cleaned up fake planner
+1: [INFO] [1796004789.421396919] [odom_source]: Created publisher on topic: /test/odom
+1: [INFO] [1796004789.424355183] [trajectory_receiver]: Created subscriber on topic: /test/trajectory
+1: [INFO] [1796004789.427516247] [marker_receiver]: Created subscriber on topic: /test/markers
+1: [INFO] [1796004789.430914453] [start_client]: Created client for service: /fake_planner_test/fake_planner_node/start_trajectory
+1: [INFO] [1796004789.434004867] [stop_client]: Created client for service: /fake_planner_test/fake_planner_node/stop_trajectory
+1: [INFO] [1796004789.437860095] [reset_client]: Created client for service: /fake_planner_test/fake_planner_node/reset
+1: [INFO] [1796004789.443553661] [fake_planner_test.fake_planner_node]: Loaded 87 waypoints from '/repo/src/action/fake_planner/maneuvers/steady_state_slalom.json'
+1: [INFO] [1796004789.446180593] [fake_planner_test.fake_planner_node]: Configured fake planner
+1: [INFO] [1796004789.446242793] [fake_planner_test.fake_planner_node]: Activated fake planner; start_on_activate=false
+1: [INFO] [1796004789.697023482] [start_client]: Sending async request
+1: [INFO] [1796004789.697153033] [start_client]: Service available, sending async request
+1: [INFO] [1796004789.697726896] [start_client]: Received async response
+1: [INFO] [1796004790.046710645] [reset_client]: Sending async request
+1: [INFO] [1796004790.046756895] [reset_client]: Service available, sending async request
+1: [INFO] [1796004790.046899336] [reset_client]: Received async response
+1: [INFO] [1796004790.296712111] [start_client]: Sending async request
+1: [INFO] [1796004790.296755391] [start_client]: Service available, sending async request
+1: [INFO] [1796004790.296873952] [start_client]: Received async response
+1: [INFO] [1796004790.646597234] [stop_client]: Sending async request
+1: [INFO] [1796004790.646660195] [stop_client]: Service available, sending async request
+1: [INFO] [1796004790.646842846] [stop_client]: Received async response
+1: [INFO] [1796004790.647927730] [fake_planner_test.fake_planner_node]: Deactivated fake planner
+1: -- run_test.py: return code 0
+1: -- run_test.py: generate result file '/ws/build/fake_planner/test_results/fake_planner/test_fake_planner_node.xml' with successful test
+1/2 Test #1: test_fake_planner_node ...........   Passed    1.50 sec
+test 2
+    Start 2: test_fake_planner_core
+
+2: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_ros/cmake/run_test_isolated.py" "/ws/build/fake_planner/test_results/fake_planner/test_fake_planner_core.xml" "--package-name" "fake_planner" "--generate-result-on-success" "--env" "CATCH_CONFIG_CONSOLE_WIDTH=120" "NO_COLOR=1" "--command" "/ws/build/fake_planner/test_fake_planner_core" "-r" "junit" "-o" "test_results/fake_planner/test_fake_planner_core_output.xml"
+2: Working Directory: /ws/build/fake_planner
+2: Environment variable modifications:
+2:  ROS_DOMAIN_ID=unset:
+2: Test timeout computed to be: 60
+2: Running with ROS_DOMAIN_ID 1
+2: -- run_test.py: extra environment variables:
+2:  - CATCH_CONFIG_CONSOLE_WIDTH=120
+2:  - NO_COLOR=1
+2: -- run_test.py: invoking following command in '/ws/build/fake_planner':
+2:  - /ws/build/fake_planner/test_fake_planner_core -r junit -o test_results/fake_planner/test_fake_planner_core_output.xml
+2: -- run_test.py: return code 0
+2: -- run_test.py: generate result file '/ws/build/fake_planner/test_results/fake_planner/test_fake_planner_core.xml' with successful test
+2/2 Test #2: test_fake_planner_core ...........   Passed    0.11 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   1.61 sec
+Finished <<< fake_planner [1.66s]
+
+Summary: 1 package finished [1.81s]

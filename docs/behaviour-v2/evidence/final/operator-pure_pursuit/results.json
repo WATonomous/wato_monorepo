@@ -1,0 +1,69 @@
+[
+  {
+    "case": "Expired cleanup stays cancelled until explicit Reset",
+    "clear_calls": 1
+  },
+  {
+    "case": "Late real ROS prepare A cannot replace displayed B",
+    "A": "1796004296597638652-1010289366:2:3",
+    "B": "1796004296597638652-1010289366:2:4"
+  },
+  {
+    "case": "Real commit acknowledgment loss and late acknowledgment stay held",
+    "reason": "COMMIT_UNCERTAIN"
+  },
+  {
+    "case": "A replaced by B; stale A rejected",
+    "A": "1796004296597638652-1010289366:4:9",
+    "B": "1796004296597638652-1010289366:4:10"
+  },
+  {
+    "case": "Cancel clears B preview",
+    "candidate_id": ""
+  },
+  {
+    "case": "Exact candidate committed",
+    "candidate": "1796004296597638652-1010289366:4:12",
+    "revision": 5
+  },
+  {
+    "case": "BT to lattice to trajectory to pure_pursuit",
+    "revision": 5,
+    "trajectory_epoch": 4,
+    "maximum_commanded_speed": 0.07519572228193283
+  },
+  {
+    "case": "Verified route loss reroutes through safe handoff",
+    "previous_revision": 5,
+    "replacement_revision": 6
+  },
+  {
+    "case": "UI close and reconnect preserves mission",
+    "revision": 6
+  },
+  {
+    "case": "Freshly stamped old commands and trajectories cannot move after Stop",
+    "old_epoch": 4,
+    "current_epoch": 5
+  },
+  {
+    "case": "Stale UI blocks ordinary commands; Stop and Reset complete"
+  },
+  {
+    "case": "Stop racing Confirm cannot resume motion",
+    "epoch": 7
+  },
+  {
+    "case": "BT arrival verifies standstill, retains route until explicit Reset",
+    "arrival_revision": 9,
+    "reset_revision": 10
+  },
+  {
+    "case": "Backend restart reconciles hold before fresh Standby",
+    "old_session": "1796004296597638652-1010289366",
+    "new_session": "1796004347782969632-4235454883"
+  },
+  {
+    "case": "World model restart holds; Stop and explicit Reset recover"
+  }
+]

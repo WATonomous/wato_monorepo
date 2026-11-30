@@ -344,8 +344,26 @@ void MpcControllerNode::control_callback()
     return;
   }
 
-  // Sample reference from trajectory
-  auto reference = core_->sample_reference(*latest_trajectory_, current_state);
+  // The optimizer's vehicle state is in map. Normalize trajectory geometry at
+  // its source time; odom/body trajectories cannot be interpreted as map XY.
+  auto reference_trajectory = *latest_trajectory_;
+  if (reference_trajectory.header.frame_id != "map") {
+    try {
+      const auto transform = tf_buffer_->lookupTransform(
+        "map", reference_trajectory.header.frame_id, rclcpp::Time(reference_trajectory.header.stamp));
+      for (auto & point : reference_trajectory.points) {
+        geometry_msgs::msg::Pose normalized;
+        tf2::doTransform(point.pose, normalized, transform);
+        point.pose = normalized;
+      }
+      reference_trajectory.header.frame_id = "map";
+    } catch (const tf2::TransformException &) {
+      execution_reason_ = "TRAJECTORY_TF_UNAVAILABLE";
+      publish_ackermann(base_frame_, 0, standby_steering_);
+      return;
+    }
+  }
+  auto reference = core_->sample_reference(reference_trajectory, current_state);
   if (reference.size() < 2) {
     publish_ackermann(base_frame_, standby_speed_, standby_steering_);
     return;

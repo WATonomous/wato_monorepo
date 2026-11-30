@@ -28,6 +28,8 @@ launch:
           to: "/world_modeling/liso/odometry"
         - from: "execute_behaviour"
           to: "/behaviour/execute_behaviour"
+        - from: "costmap"
+          to: "/world_modeling/costmap"
 
   - node:
       pkg: "trajectory_planner"

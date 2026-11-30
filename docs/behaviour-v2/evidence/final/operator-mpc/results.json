@@ -1,0 +1,48 @@
+[
+  {
+    "case": "A replaced by B; stale A rejected",
+    "A": "1796004356830233943-4086270359:1:2",
+    "B": "1796004356830233943-4086270359:1:3"
+  },
+  {
+    "case": "Cancel clears B preview",
+    "candidate_id": ""
+  },
+  {
+    "case": "Exact candidate committed",
+    "candidate": "1796004356830233943-4086270359:1:5",
+    "revision": 3
+  },
+  {
+    "case": "BT to lattice to trajectory to mpc",
+    "revision": 3,
+    "trajectory_epoch": 1,
+    "maximum_commanded_speed": 0.058850742876529694
+  },
+  {
+    "case": "Verified route loss reroutes through safe handoff",
+    "previous_revision": 3,
+    "replacement_revision": 4
+  },
+  {
+    "case": "UI close and reconnect preserves mission",
+    "revision": 4
+  },
+  {
+    "case": "Freshly stamped old commands and trajectories cannot move after Stop",
+    "old_epoch": 1,
+    "current_epoch": 2
+  },
+  {
+    "case": "Stale UI blocks ordinary commands; Stop and Reset complete"
+  },
+  {
+    "case": "Stop racing Confirm cannot resume motion",
+    "epoch": 4
+  },
+  {
+    "case": "BT arrival verifies standstill, retains route until explicit Reset",
+    "arrival_revision": 8,
+    "reset_revision": 9
+  }
+]

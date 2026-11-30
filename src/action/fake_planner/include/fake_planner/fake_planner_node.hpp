@@ -14,11 +14,14 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
 
 #include "behaviour_msgs/msg/execute_behaviour.hpp"
+#include "behaviour_msgs/msg/execution_authority.hpp"
+#include "behaviour_msgs/msg/execution_feedback.hpp"
 #include "fake_planner/fake_planner_core.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -95,6 +98,8 @@ private:
 
   /** @brief Release the trajectory and start its speed ramp. */
   void releaseTrajectory();
+  void invalidateExecution();
+  void publishAuthority(bool hold);
 
   /** @brief Calculate release ramp progress. @return Speed multiplier between zero and one. */
   double releaseRampScale();
@@ -161,6 +166,20 @@ private:
   double veh_x_{0.0};
   double veh_y_{0.0};
   double veh_speed_{0.0};
+
+  // This controller rig uses private authority/feedback topics. It cannot
+  // acquire production mission authority through its launch configuration.
+  std::string execution_session_;
+  uint64_t execution_epoch_{0};
+  uint64_t execution_sequence_{0};
+  int64_t odometry_stamp_{0};
+  int64_t reconciliation_start_{0};
+  int64_t last_publish_stamp_{0};
+  bool execution_reconciled_{false};
+  bool last_authority_hold_{true};
+  behaviour_msgs::msg::ExecutionFeedback::ConstSharedPtr feedback_;
+  rclcpp_lifecycle::LifecyclePublisher<behaviour_msgs::msg::ExecutionAuthority>::SharedPtr authority_pub_;
+  rclcpp::Subscription<behaviour_msgs::msg::ExecutionFeedback>::SharedPtr feedback_sub_;
 
   // Publishers
   rclcpp_lifecycle::LifecyclePublisher<wato_trajectory_msgs::msg::Trajectory>::SharedPtr trajectory_pub_;

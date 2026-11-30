@@ -1,0 +1,50 @@
+[
+  {
+    "case": "Real stack stops at selected future line",
+    "controller": "mpc",
+    "stop_sign": false,
+    "yield_sign": false,
+    "ego_x": 32.517471173872636,
+    "front_x": 36.017471173872636,
+    "line": 602,
+    "generation": 1
+  },
+  {
+    "case": "Freshly stamped permissive trajectory cannot override newer stop constraint",
+    "old_generation": 0,
+    "current_generation": 1
+  },
+  {
+    "case": "Injected unknown",
+    "reason": 8,
+    "line": 602
+  },
+  {
+    "case": "Injected conflict",
+    "reason": 10,
+    "line": 602
+  },
+  {
+    "case": "Injected no_tf",
+    "reason": 13,
+    "line": 602
+  },
+  {
+    "case": "Injected wrong_tf",
+    "reason": 13,
+    "line": 602
+  },
+  {
+    "case": "Dropped governing signal remains constrained with fresh outer feed",
+    "reason": 9
+  },
+  {
+    "case": "Signal loss after verified entry does not add a target behind; exit clears context",
+    "ego_x": 59.03324723909665
+  },
+  {
+    "case": "Operator Stop",
+    "ego_x": 63.54509295305353,
+    "speed": 0.0
+  }
+]

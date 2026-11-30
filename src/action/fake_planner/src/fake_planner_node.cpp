@@ -22,10 +22,12 @@
 #include <iomanip>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <sstream>
 #include <string>
 #include <utility>
 
+#include "behaviour_msgs/execution_gate.hpp"
 #include "rclcpp_components/register_node_macro.hpp"
 
 namespace fake_planner
@@ -60,6 +62,15 @@ FakePlannerNode::CallbackReturn FakePlannerNode::on_configure(const rclcpp_lifec
     return CallbackReturn::FAILURE;
   }
 
+  execution_session_ = "controller-rig-" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count()) +
+                       "-" + std::to_string(std::random_device{}());
+  authority_pub_ = create_publisher<behaviour_msgs::msg::ExecutionAuthority>(
+    "~/execution_authority", rclcpp::QoS(1).transient_local().reliable());
+  feedback_sub_ = create_subscription<behaviour_msgs::msg::ExecutionFeedback>(
+    "~/execution_feedback", 10, [this](behaviour_msgs::msg::ExecutionFeedback::ConstSharedPtr msg) {
+      const std::lock_guard<std::mutex> lock(core_mutex_);
+      feedback_ = msg;
+    });
   trajectory_pub_ = create_publisher<wato_trajectory_msgs::msg::Trajectory>("trajectory", 10);
   marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>("trajectory_markers", 10);
   if (publish_behaviour_) {
@@ -86,6 +97,7 @@ FakePlannerNode::CallbackReturn FakePlannerNode::on_activate(const rclcpp_lifecy
 {
   const std::lock_guard<std::mutex> lock(core_mutex_);
   resetTrajectory();
+  authority_pub_->on_activate();
   trajectory_pub_->on_activate();
   marker_pub_->on_activate();
   if (behaviour_pub_) {
@@ -100,7 +112,11 @@ FakePlannerNode::CallbackReturn FakePlannerNode::on_activate(const rclcpp_lifecy
 
 FakePlannerNode::CallbackReturn FakePlannerNode::on_deactivate(const rclcpp_lifecycle::State &)
 {
+  const std::lock_guard<std::mutex> lock(core_mutex_);
   timer_.reset();
+  invalidateExecution();
+  publishAuthority(true);
+  authority_pub_->on_deactivate();
   trajectory_pub_->on_deactivate();
   marker_pub_->on_deactivate();
   if (behaviour_pub_) {
@@ -114,6 +130,8 @@ FakePlannerNode::CallbackReturn FakePlannerNode::on_cleanup(const rclcpp_lifecyc
 {
   timer_.reset();
   odom_sub_.reset();
+  feedback_sub_.reset();
+  authority_pub_.reset();
   start_srv_.reset();
   stop_srv_.reset();
   reset_srv_.reset();
@@ -214,6 +232,7 @@ bool FakePlannerNode::loadTrajectory()
 
 void FakePlannerNode::resetTrajectory()
 {
+  invalidateExecution();
   if (anchor_to_first_pose_) {
     core_->clear();
   } else {
@@ -249,29 +268,82 @@ double FakePlannerNode::releaseRampScale()
   return std::min(1.0, elapsed / release_ramp_s_);
 }
 
+void FakePlannerNode::invalidateExecution()
+{
+  ++execution_epoch_;
+  execution_reconciled_ = false;
+  reconciliation_start_ = 0;
+  feedback_.reset();
+  trajectory_started_ = false;
+}
+
+void FakePlannerNode::publishAuthority(bool hold)
+{
+  if (!authority_pub_ || !authority_pub_->is_activated()) return;
+  if (last_authority_hold_ && !hold) release_time_ = now();
+  last_authority_hold_ = hold;
+  behaviour_msgs::msg::ExecutionAuthority authority;
+  authority.header.stamp = now();
+  authority.session = execution_session_;
+  authority.epoch = execution_epoch_;
+  authority.route_revision = 1;
+  authority.sequence = ++execution_sequence_;
+  authority.hold = hold;
+  authority_pub_->publish(authority);
+}
+
 void FakePlannerNode::publishTrajectory()
 {
   const std::lock_guard<std::mutex> lock(core_mutex_);
   if (!core_) {
     return;
   }
-  if (finished_ || !trajectory_started_) {
-    publishMarkers(core_->window());
-    return;
+  const auto source_now = now().nanoseconds();
+  if (source_now < last_publish_stamp_) invalidateExecution();
+  last_publish_stamp_ = source_now;
+  const bool fresh_pose = have_pose_ && behaviour_msgs::ExecutionGate::fresh(odometry_stamp_, source_now);
+  bool feedback_valid =
+    feedback_ && feedback_->session == execution_session_ && feedback_->epoch == execution_epoch_ &&
+    feedback_->route_revision == 1 && feedback_->constraint_generation == 0 && feedback_->ready &&
+    behaviour_msgs::ExecutionGate::fresh(behaviour_msgs::ExecutionGate::stamp(feedback_->header.stamp), source_now);
+  if (execution_reconciled_ && (!feedback_valid || !fresh_pose)) {
+    invalidateExecution();  // Recovery requires a new explicit start request.
+    feedback_valid = false;
   }
-  if (!core_->ready() || !have_pose_) {
-    return;
-  }
-  if (moved_ && core_->distanceToEnd() <= finish_distance_m_ && veh_speed_ <= finish_speed_mps_) {
+  if (
+    !execution_reconciled_ && feedback_valid && feedback_->held && fresh_pose && std::isfinite(veh_speed_) &&
+    veh_speed_ < 0.1)
+  {
+    const auto common = std::min(odometry_stamp_, behaviour_msgs::ExecutionGate::stamp(feedback_->header.stamp));
+    if (reconciliation_start_ == 0) reconciliation_start_ = common;
+    if (common - reconciliation_start_ >= 300000000) execution_reconciled_ = true;
+  } else if (!execution_reconciled_)
+    reconciliation_start_ = 0;
+  if (trajectory_started_ && moved_ && core_->distanceToEnd() <= finish_distance_m_ && veh_speed_ <= finish_speed_mps_)
+  {
     finished_ = true;
-    trajectory_started_ = false;
-    publishMarkers(core_->window());
+    invalidateExecution();
     RCLCPP_INFO(get_logger(), "Maneuver finished; reset before replay");
+  }
+  const bool held = finished_ || !trajectory_started_ || !core_->ready() || !fresh_pose || !execution_reconciled_;
+  publishAuthority(held);
+  if (held) {
+    publishMarkers(core_->window());
     return;
   }
 
   auto trajectory = core_->window();
   trajectory.header.stamp = now();
+  trajectory.session = execution_session_;
+  trajectory.epoch = execution_epoch_;
+  trajectory.route_revision = 1;
+  // Authority and trajectory use separate DDS writers. Refer to the previous
+  // published heartbeat so trajectory-first delivery cannot starve the consumer
+  // by continually presenting a sequence ahead of its received authority.
+  trajectory.sequence = execution_sequence_ - 1;
+  trajectory.valid = true;
+  trajectory.constraint_applied = true;
+  trajectory.planning_reason = "CONTROLLER_RIG_READY";
   const double scale = releaseRampScale();
   for (auto & point : trajectory.points) {
     point.max_speed *= scale;
@@ -280,6 +352,11 @@ void FakePlannerNode::publishTrajectory()
   publishMarkers(trajectory);
   if (behaviour_pub_) {
     behaviour_msgs::msg::ExecuteBehaviour message;
+    message.header = trajectory.header;
+    message.session = execution_session_;
+    message.epoch = execution_epoch_;
+    message.route_revision = 1;
+    message.sequence = trajectory.sequence;
     message.behaviour = behaviour_;
     behaviour_pub_->publish(message);
   }
@@ -292,6 +369,7 @@ void FakePlannerNode::odomCallback(const nav_msgs::msg::Odometry::ConstSharedPtr
   if (!core_) {
     return;
   }
+  odometry_stamp_ = behaviour_msgs::ExecutionGate::stamp(msg->header.stamp);
   const double x = msg->pose.pose.position.x;
   const double y = msg->pose.pose.position.y;
   const bool teleported =
@@ -341,9 +419,10 @@ void FakePlannerNode::stopTrajectoryCallback(
   const std_srvs::srv::Trigger::Request::SharedPtr /*request*/, std_srvs::srv::Trigger::Response::SharedPtr response)
 {
   const std::lock_guard<std::mutex> lock(core_mutex_);
-  trajectory_started_ = false;
+  invalidateExecution();
+  publishAuthority(true);
   response->success = true;
-  response->message = "Trajectory stopped; controller will fall back to standby";
+  response->message = "Trajectory invalidated; controller hold requested";
 }
 
 void FakePlannerNode::resetTrajectoryCallback(

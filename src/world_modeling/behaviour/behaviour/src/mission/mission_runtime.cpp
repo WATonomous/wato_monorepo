@@ -28,6 +28,7 @@
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
 #include "behaviour/behaviour_node.hpp"
+#include "behaviour/mission/verified_detour.hpp"
 #include "lanelet_msgs/srv/get_shortest_route.hpp"
 
 namespace behaviour
@@ -434,9 +435,16 @@ void BehaviourNode::update_mission_observations()
     }
     return;
   }
+  const bool detour = authority_ && tree_ && lanelets_ahead_ && fresh(lanelets_ahead_->header.stamp) &&
+                      mission::verifiedDetour(
+                        tree_->getBlackboard<behaviour_msgs::msg::ExecuteBehaviour>("execution_intent"),
+                        *authority_,
+                        odom_->pose.pose,
+                        lanelets_ahead_->lanelets,
+                        now().nanoseconds());
   const bool usable = committed_ && route_ahead_->has_active_route &&
                       route_ahead_->map_revision == committed_->map_revision &&
-                      near_path(odom_->pose.pose.position, route_ahead_->lanelets);
+                      (near_path(odom_->pose.pose.position, route_ahead_->lanelets) || detour);
   bool shared_prefix = false;
   if (preview_ && route_ahead_->lanelets.size() >= 2 && preview_->lanelets.size() >= 2) {
     shared_prefix = preview_->lanelets[0].id == route_ahead_->lanelets[0].id &&

@@ -39,6 +39,9 @@
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_lifecycle/lifecycle_node.hpp"
 #include "rclcpp_lifecycle/lifecycle_publisher.hpp"
+#include "tf2_ros/buffer.h"
+#include "tf2_ros/transform_listener.h"
+#include "trajectory_planner/trajectory_core.hpp"
 
 class LatticePlanningNode : public rclcpp_lifecycle::LifecycleNode
 {
@@ -89,6 +92,13 @@ private:
   void publish_available_paths(const std::vector<Path> & paths);
 
   std::unique_ptr<LatticePlanningCore> core_;
+  std::unique_ptr<trajectory_planner::TrajectoryCore> collision_core_;
+  std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
+  std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
+  nav_msgs::msg::OccupancyGrid::ConstSharedPtr costmap_;
+  rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr costmap_sub_;
+  std::string costmap_topic_;
+  double blocked_path_cost_{1000000};
 
   // subscription topic names
   std::string lanelet_ahead_topic, odom_topic, bt_topic;

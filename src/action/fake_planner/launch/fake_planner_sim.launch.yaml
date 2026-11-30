@@ -70,8 +70,13 @@ launch:
   # The package's own params are the tuning the sim is set up against; the vehicle launch points
   # this at action.yaml instead.
   - arg:
+      name: mpc_config
+      default: "$(find-pkg-share action_bringup)/config/action_sim.yaml"
+      description: MPC tuning for this environment
+
+  - arg:
       name: pure_pursuit_config
-      default: "$(find-pkg-share ackermann_pure_pursuit)/config/params.yaml"
+      default: "$(find-pkg-share action_bringup)/config/action_sim.yaml"
       description: Pure pursuit parameter file
 
   - arg:
@@ -133,6 +138,8 @@ launch:
           value: "$(var controller)"
         - name: pure_pursuit_config
           value: "$(var pure_pursuit_config)"
+        - name: mpc_config
+          value: "$(var mpc_config)"
         - name: maneuver
           value: "$(var maneuver)"
         - name: maneuver_file

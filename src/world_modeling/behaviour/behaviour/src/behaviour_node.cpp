@@ -146,6 +146,7 @@ void BehaviourNode::rebuild_tree()
   tree_->updateBlackboard("world_objects_hypothesis_index", world_objects_hypothesis_index_);
   tree_->updateBlackboard("traffic_light_state_hypothesis_index", traffic_light_state_hypothesis_index_);
   tree_->updateBlackboard("overtake.stage", types::OvertakeStage::IDLE);
+  tree_->updateBlackboard("execution_intent", behaviour_msgs::msg::ExecuteBehaviour{});
   tree_->updateBlackboard("bt.left_lane_change_areas", left_lane_change_areas_);
   tree_->updateBlackboard("bt.right_lane_change_areas", right_lane_change_areas_);
   tree_->updateBlackboard("bt.intersection_wall_of_doom_width", stop_line_wall_width_);

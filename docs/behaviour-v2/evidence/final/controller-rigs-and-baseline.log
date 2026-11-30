@@ -1,0 +1,97 @@
+{"step": "Private initial hold handshake", "x": 0.0, "y": 0.0, "speed": 0.0, "epoch": 2, "execution": "AUTHORITY_HOLD"}
+{"step": "Service start_trajectory", "x": 0.0, "y": 0.0, "speed": 0.0, "epoch": 2, "execution": "AUTHORITY_HOLD"}
+{"step": "Request start_trajectory", "x": 0.0, "y": 0.0, "speed": 0.0, "epoch": 2, "execution": "AUTHORITY_HOLD"}
+{"step": "Tagged slalom in nonidentity odom frame", "x": 15.031437307775505, "y": -0.531368433335744, "speed": 3.0, "epoch": 2, "execution": "TRACKING_VALID_TRAJECTORY"}
+{"step": "Service stop_trajectory", "x": 15.114888946161606, "y": -0.5295036167555235, "speed": 3.0, "epoch": 2, "execution": "TRACKING_VALID_TRAJECTORY"}
+{"step": "Request stop_trajectory", "x": 15.19422232384993, "y": -0.5270346911032988, "speed": 3.0, "epoch": 3, "execution": "TRACKING_VALID_TRAJECTORY"}
+{"step": "Stop changes epoch and reaches standstill", "x": 16.809923719399954, "y": -0.44865049647648697, "speed": 0.0, "epoch": 3, "execution": "AUTHORITY_HOLD"}
+{"step": "Service reset", "x": 16.809923719399954, "y": -0.44865049647648697, "speed": 0.0, "epoch": 3, "execution": "AUTHORITY_HOLD"}
+{"step": "Request reset", "x": 16.809923719399954, "y": -0.44865049647648697, "speed": 0.0, "epoch": 3, "execution": "AUTHORITY_HOLD"}
+{"step": "Service start_trajectory", "x": 16.809923719399954, "y": -0.44865049647648697, "speed": 0.0, "epoch": 3, "execution": "AUTHORITY_HOLD"}
+{"step": "Request start_trajectory", "x": 16.809923719399954, "y": -0.44865049647648697, "speed": 0.0, "epoch": 4, "execution": "AUTHORITY_HOLD"}
+{"step": "Explicit reset/start releases new work", "x": 18.858735422051442, "y": -0.3483721814461468, "speed": 1.8540526628494263, "epoch": 4, "execution": "TRACKING_VALID_TRAJECTORY"}
+{"step": "Dropped odometry invalidates released work", "x": 21.257748815459802, "y": -0.2309533769191744, "speed": 0.018479310208931565, "epoch": 5, "execution": "AUTHORITY_HOLD"}
+{"step": "Fresh hold recovers without automatic release", "x": 21.257748815459802, "y": -0.2309533769191744, "speed": 0.0, "epoch": 5, "execution": "AUTHORITY_HOLD"}
+{"step": "Service start_trajectory", "x": 21.257748815459802, "y": -0.2309533769191744, "speed": 0.0, "epoch": 5, "execution": "AUTHORITY_HOLD"}
+{"step": "Request start_trajectory", "x": 21.257748815459802, "y": -0.2309533769191744, "speed": 0.0, "epoch": 5, "execution": "AUTHORITY_HOLD"}
+{"step": "New explicit start required after feed recovery", "x": 22.267650279613846, "y": -0.1756194258437143, "speed": 1.4000486135482788, "epoch": 5, "execution": "TRACKING_VALID_TRAJECTORY"}
+{"step": "Service stop_trajectory", "x": 22.30671457327505, "y": -0.17302173434105222, "speed": 1.4539043819531798, "epoch": 5, "execution": "TRACKING_VALID_TRAJECTORY"}
+{"step": "Request stop_trajectory", "x": 22.346295385664867, "y": -0.1703269073109903, "speed": 1.4749648571014404, "epoch": 6, "execution": "TRACKING_VALID_TRAJECTORY"}
+{"step": "Final hold", "x": 22.778313897485727, "y": -0.1395774677771132, "speed": 0.0030165459029376507, "epoch": 6, "execution": "AUTHORITY_HOLD"}
+[
+  {
+    "case": "Existing launch and controller track offset-frame slalom",
+    "controller": "pure_pursuit",
+    "x": 15.031437307775505,
+    "y": -0.531368433335744
+  },
+  {
+    "case": "Freshly stamped old rig work cannot resume after Stop",
+    "epoch": 3
+  },
+  {
+    "case": "Fresh-source watchdog and explicit rearm",
+    "epoch": 6
+  }
+]
+{"step": "Private initial hold handshake", "x": 0.0, "y": 0.0, "speed": 0.0, "epoch": 2, "execution": "AUTHORITY_HOLD"}
+{"step": "Service start_trajectory", "x": 0.0, "y": 0.0, "speed": 0.0, "epoch": 2, "execution": "AUTHORITY_HOLD"}
+{"step": "Request start_trajectory", "x": 0.0, "y": 0.0, "speed": 0.0, "epoch": 2, "execution": "AUTHORITY_HOLD"}
+{"step": "Tagged slalom in nonidentity odom frame", "x": 15.044589247051087, "y": -0.07899587246950524, "speed": 3.0, "epoch": 2, "execution": "TRACKING_VALID_TRAJECTORY"}
+{"step": "Service stop_trajectory", "x": 15.128108431996946, "y": -0.06654086392851499, "speed": 3.0000715255737305, "epoch": 2, "execution": "TRACKING_VALID_TRAJECTORY"}
+{"step": "Request stop_trajectory", "x": 15.203700745403056, "y": -0.05483131914056773, "speed": 3.0000715255737305, "epoch": 3, "execution": "TRACKING_VALID_TRAJECTORY"}
+{"step": "Stop changes epoch and reaches standstill", "x": 16.806258891135123, "y": 0.20966461306979398, "speed": 0.0, "epoch": 3, "execution": "AUTHORITY_HOLD"}
+{"step": "Service reset", "x": 16.806258891135123, "y": 0.20966461306979398, "speed": 0.0, "epoch": 3, "execution": "AUTHORITY_HOLD"}
+{"step": "Request reset", "x": 16.806258891135123, "y": 0.20966461306979398, "speed": 0.0, "epoch": 3, "execution": "AUTHORITY_HOLD"}
+{"step": "Service start_trajectory", "x": 16.806258891135123, "y": 0.20966461306979398, "speed": 0.0, "epoch": 3, "execution": "AUTHORITY_HOLD"}
+{"step": "Request start_trajectory", "x": 16.806258891135123, "y": 0.20966461306979398, "speed": 0.0, "epoch": 4, "execution": "AUTHORITY_HOLD"}
+{"step": "Explicit reset/start releases new work", "x": 18.840371239250246, "y": 0.8452153941995082, "speed": 2.031811650376767, "epoch": 4, "execution": "TRACKING_VALID_TRAJECTORY"}
+{"step": "Dropped odometry invalidates released work", "x": 21.177750787409547, "y": 1.5216816276686025, "speed": 0.011037580436095595, "epoch": 5, "execution": "AUTHORITY_HOLD"}
+{"step": "Fresh hold recovers without automatic release", "x": 21.177750787409547, "y": 1.5216816276686025, "speed": 0.0, "epoch": 5, "execution": "AUTHORITY_HOLD"}
+{"step": "Service start_trajectory", "x": 21.177750787409547, "y": 1.5216816276686025, "speed": 0.0, "epoch": 5, "execution": "AUTHORITY_HOLD"}
+{"step": "Request start_trajectory", "x": 21.177750787409547, "y": 1.5216816276686025, "speed": 0.0, "epoch": 5, "execution": "AUTHORITY_HOLD"}
+{"step": "New explicit start required after feed recovery", "x": 22.182829191178506, "y": 1.9023644555245312, "speed": 1.450126928742975, "epoch": 5, "execution": "TRACKING_VALID_TRAJECTORY"}
+{"step": "Service stop_trajectory", "x": 22.220395875350796, "y": 1.9153798483597955, "speed": 1.4966248273849487, "epoch": 5, "execution": "TRACKING_VALID_TRAJECTORY"}
+{"step": "Request stop_trajectory", "x": 22.257822206514096, "y": 1.9281706481954473, "speed": 1.4977983236312866, "epoch": 6, "execution": "TRACKING_VALID_TRAJECTORY"}
+{"step": "Final hold", "x": 22.63192276660315, "y": 2.0542604664653057, "speed": 0.0, "epoch": 6, "execution": "AUTHORITY_HOLD"}
+[
+  {
+    "case": "Existing launch and controller track offset-frame slalom",
+    "controller": "mpc",
+    "x": 15.044589247051087,
+    "y": -0.07899587246950524
+  },
+  {
+    "case": "Freshly stamped old rig work cannot resume after Stop",
+    "epoch": 3
+  },
+  {
+    "case": "Fresh-source watchdog and explicit rearm",
+    "epoch": 6
+  }
+]
+-- Found rclcpp: 28.1.23 (/opt/ros/jazzy/share/rclcpp/cmake)
+-- Found rosidl_generator_c: 4.6.10 (/opt/ros/jazzy/share/rosidl_generator_c/cmake)
+-- Found rosidl_generator_cpp: 4.6.10 (/opt/ros/jazzy/share/rosidl_generator_cpp/cmake)
+-- Using all available rosidl_typesupport_c: rosidl_typesupport_fastrtps_c;rosidl_typesupport_introspection_c
+-- Using all available rosidl_typesupport_cpp: rosidl_typesupport_fastrtps_cpp;rosidl_typesupport_introspection_cpp
+-- Found rmw_implementation_cmake: 7.3.4 (/opt/ros/jazzy/share/rmw_implementation_cmake/cmake)
+-- Found rmw_fastrtps_cpp: 8.4.5 (/opt/ros/jazzy/share/rmw_fastrtps_cpp/cmake)
+-- Using RMW implementation 'rmw_fastrtps_cpp' as default
+-- Found behaviortree_cpp: 4.11.0 (/opt/ros/jazzy/share/behaviortree_cpp/cmake)
+-- Found behaviortree_ros2: 0.3.0 (/ws/install/behaviortree_ros2_vendor/opt/behaviortree_ros2_vendor/share/behaviortree_ros2/cmake)
+-- Found tf2_geometry_msgs: 0.36.23 (/opt/ros/jazzy/share/tf2_geometry_msgs/cmake)
+-- Found eigen3_cmake_module: 0.3.1 (/opt/ros/jazzy/share/eigen3_cmake_module/cmake)
+-- Ensuring Eigen3 include directory is part of orocos-kdl CMake target
+-- Found world_model_msgs: 0.1.0 (/ws/install/world_model_msgs/share/world_model_msgs/cmake)
+-- Found nav_msgs: 5.3.8 (/opt/ros/jazzy/share/nav_msgs/cmake)
+-- Configuring done (0.8s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/eve-baseline-build
+[100%] Built target baseline_replay
+FUTURE_STOP: ego_lanelet=101 selected_approach=102 group=214 expected_line=602 lookup_using_current_lanelet=missing lookup_using_selected_approach=602
+SHARED_STOP: selected_approach=102 expected_line=602 serialized_both_for_102=true selected_line=601 selected_x=-30
+SIGNAL_CONFLICT: group=214 cross_way=401 cross_colour=green ego_way=402 ego_colour=red returned=green detection_stamp=1 freshness_checked=false
+STALE_SIGNAL: group=214 source_stamp=1 array_republish_stamp=100 returned=green
+ASSOCIATION_JITTER: active_approach=102 current_lanelet=103 geometric_progress=0 reported_passed=true
+Baseline defects reproduced from production headers; this is a fixture, not a field replay.

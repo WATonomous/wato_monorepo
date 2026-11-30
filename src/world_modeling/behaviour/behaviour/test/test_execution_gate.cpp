@@ -199,3 +199,18 @@ TEST(ExecutionIntent, OldGraphCannotUseRouteIdsInTheWrongTraversalOrder)
   EXPECT_EQ(command.behaviour, "standby");
 }
 }  // namespace
+
+TEST(ExecutionIntent, ExistingOvertakeDivergeAndMergeNamesGenerateLateralPaths)
+{
+  for (const auto & name :
+       {"overtake: pull out left",
+        "overtake: pull out right",
+        "overtake: merge back left",
+        "overtake: merge back right"})
+  {
+    EXPECT_TRUE(behaviour_msgs::laneChangeIntent(name));
+    EXPECT_TRUE(behaviour_msgs::detourIntent(name));
+  }
+  EXPECT_FALSE(behaviour_msgs::laneChangeIntent("overtake: follow lane"));
+  EXPECT_FALSE(behaviour_msgs::laneChangeIntent("follow route"));
+}

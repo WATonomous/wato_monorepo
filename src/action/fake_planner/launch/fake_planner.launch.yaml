@@ -10,7 +10,7 @@
 #     fake_planner_vehicle.launch.yaml   the real car
 #
 # Nothing drives on bringup: start_on_activate is false, so the rig comes up activated but silent
-# with the controller in standby. Markers publish while held, so the path can be inspected first.
+# with the controller held by private execution authority. Markers publish while held, so the path can be inspected first.
 #
 #   ros2 launch fake_planner fake_planner_sim.launch.yaml
 #   ros2 service call /action/fake_planner/fake_planner_node/start_trajectory std_srvs/srv/Trigger
@@ -57,6 +57,11 @@ launch:
   # Pure pursuit's tuning differs a lot between the two files (lookahead 5 m vs 30 m, gain 0.5 vs
   # 2.0), so which is loaded decides what the run measures. The package's own params are the
   # CARLA-tuned set; the vehicle launch swaps in action.yaml. MPC reads action.yaml in both.
+  - arg:
+      name: mpc_config
+      default: "$(find-pkg-share action_bringup)/config/action.yaml"
+      description: MPC parameter file
+
   - arg:
       name: pure_pursuit_config
       default: "$(find-pkg-share ackermann_pure_pursuit)/config/params.yaml"
@@ -184,6 +189,10 @@ launch:
           to: "$(var odom_topic)"
         - from: "ackermann"
           to: "$(var ackermann_topic)"
+        - from: "/behaviour/authority"
+          to: "/action/fake_planner/fake_planner_node/execution_authority"
+        - from: "/behaviour/execution_feedback"
+          to: "/action/fake_planner/fake_planner_node/execution_feedback"
 
   # MPC Controller (under test, controller:=mpc)
   - node:
@@ -194,7 +203,7 @@ launch:
       namespace: "action"
       output: "screen"
       param:
-        - from: "$(find-pkg-share action_bringup)/config/action.yaml"
+        - from: "$(var mpc_config)"
         - name: "standby_speed"
           value: "$(var standby_speed)"
         - name: "use_sim_time"
@@ -208,6 +217,10 @@ launch:
           to: "$(var odom_topic)"
         - from: "ackermann"
           to: "$(var ackermann_topic)"
+        - from: "/behaviour/authority"
+          to: "/action/fake_planner/fake_planner_node/execution_authority"
+        - from: "/behaviour/execution_feedback"
+          to: "/action/fake_planner/fake_planner_node/execution_feedback"
         - from: "predicted_path"
           to: "/action/mpc/predicted_path"
 

@@ -32,11 +32,16 @@ find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(wato_lifecycle_manager REQUIRED)
 
-# Component Library
-add_library(${PROJECT_NAME}_component SHARED
-  src/trajectory_core.cpp
-  src/trajectory_planner_node.cpp
+# The existing footprint and speed algorithms are reusable without loading a node.
+add_library(${PROJECT_NAME}_core SHARED src/trajectory_core.cpp)
+target_include_directories(${PROJECT_NAME}_core PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
 )
+target_link_libraries(${PROJECT_NAME}_core PUBLIC ${nav_msgs_TARGETS} ${wato_trajectory_msgs_TARGETS})
+
+# Component Library
+add_library(${PROJECT_NAME}_component SHARED src/trajectory_planner_node.cpp)
 
 target_include_directories(${PROJECT_NAME}_component
   PUBLIC
@@ -46,6 +51,7 @@ target_include_directories(${PROJECT_NAME}_component
 
 target_link_libraries(${PROJECT_NAME}_component
   PUBLIC
+    ${PROJECT_NAME}_core
     ${nav_msgs_TARGETS}
     ${behaviour_msgs_TARGETS}
     ${lanelet_msgs_TARGETS}
@@ -71,7 +77,8 @@ rclcpp_components_register_node(
 )
 
 install(TARGETS
-  ${PROJECT_NAME}_component
+  ${PROJECT_NAME}_component ${PROJECT_NAME}_core
+  EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin
@@ -104,5 +111,8 @@ if(BUILD_TESTING)
       ${PROJECT_NAME}_component
   )
 endif()
+
+ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
+ament_export_dependencies(nav_msgs wato_trajectory_msgs)
 
 ament_package()

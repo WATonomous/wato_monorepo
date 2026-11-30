@@ -1,0 +1,127 @@
+QStandardPaths: XDG_RUNTIME_DIR not set, defaulting to '/tmp/runtime-root'
+This plugin does not support propagateSizeHints()
+[INFO] [1796004115.445577433] [carla_localization]: carla_localization initialized
+[INFO] [1796004115.446696918] [carla_localization]: Configuring...
+[INFO] [1796004115.448253276] [carla_localization]: Connected to CARLA at localhost:2000
+[INFO] [1796004115.456400585] [carla_localization]: Found ego vehicle: vehicle.lincoln.mkz
+[INFO] [1796004115.458035633] [carla_localization]: Configuration complete
+[INFO] [1796004115.458521136] [carla_localization]: Activating...
+[INFO] [1796004115.458915027] [carla_localization]: Activation complete
+[INFO] [1796004115.464573975] [ackermann_control]: ackermann_control initialized
+[INFO] [1796004115.466945746] [ackermann_control]: Configuring...
+[INFO] [1796004115.468313203] [ackermann_control]: Connected to CARLA at localhost:2000
+[INFO] [1796004115.476337192] [ackermann_control]: Found ego vehicle: vehicle.lincoln.mkz
+[INFO] [1796004115.477391847] [ackermann_control]: Configuration complete
+[INFO] [1796004115.477795269] [ackermann_control]: Activating...
+[INFO] [1796004115.478185631] [ackermann_control]: Activation complete
+[INFO] [1796004115.485118375] [bbox_publisher]: bbox_publisher initialized
+[INFO] [1796004115.486036759] [bbox_publisher]: Configuring...
+[INFO] [1796004115.487682137] [bbox_publisher]: Connected to CARLA at localhost:2000
+[INFO] [1796004115.495943957] [bbox_publisher]: Found ego vehicle: vehicle.lincoln.mkz
+[INFO] [1796004115.500292039] [bbox_publisher]: Configuration complete
+[INFO] [1796004115.500725981] [bbox_publisher]: Activating...
+[INFO] [1796004115.501171773] [bbox_publisher]: Activation complete
+[WARN] [1796004115.501791536] [tf2_buffer]: Detected jump back in time. Clearing tf buffer.
+{"step": "Bridges observing advancing CARLA frames", "ego": [9.37345027923584, 64.4029541015625, -0.09231528639793396], "progress": 2.998159740794497, "front": 5.437932499009706, "speed": 0.4961782693862915}
+{"step": "Lifecycle world_modeling/world_model", "ego": [9.372443199157715, 64.40222930908203, -0.03578721359372139], "progress": 2.99916711386584, "front": 5.438938502490395, "speed": 0.057232439517974854}
+{"step": "Transition world_modeling/world_model 1", "ego": [9.3727388381958, 64.40215301513672, -0.04228745773434639], "progress": 2.9988715057019806, "front": 5.4386427695688, "speed": 0.04977905750274658}
+{"step": "Lifecycle world_modeling/world_model", "ego": [9.37285041809082, 64.40214538574219, -0.044320493936538696], "progress": 2.998759928901089, "front": 5.438531184960685, "speed": 0.03511952608823776}
+{"step": "Transition world_modeling/world_model 3", "ego": [9.37285041809082, 64.40214538574219, -0.044320493936538696], "progress": 2.998759928901089, "front": 5.438531184960685, "speed": 0.03511952608823776}
+{"step": "Lifecycle pure_pursuit_node", "ego": [9.372928619384766, 64.40213775634766, -0.04559053108096123], "progress": 2.9986817306985425, "front": 5.438452978916398, "speed": 0.01967945508658886}
+{"step": "Transition pure_pursuit_node 1", "ego": [9.372969627380371, 64.40213012695312, -0.04617641121149063], "progress": 2.9986407257912955, "front": 5.438411964953085, "speed": 0.007102370727807283}
+{"step": "Lifecycle pure_pursuit_node", "ego": [9.372969627380371, 64.40213012695312, -0.04617641121149063], "progress": 2.9986407257912955, "front": 5.438411964953085, "speed": 0.0}
+{"step": "Transition pure_pursuit_node 3", "ego": [9.372969627380371, 64.40213012695312, -0.04617641121149063], "progress": 2.9986407257912955, "front": 5.438411964953085, "speed": 0.0}
+{"step": "Lifecycle lattice_planning_node", "ego": [9.372969627380371, 64.40213012695312, -0.04617641121149063], "progress": 2.9986407257912955, "front": 5.438411964953085, "speed": 0.0}
+{"step": "Transition lattice_planning_node 1", "ego": [9.372969627380371, 64.40213012695312, -0.04617641121149063], "progress": 2.9986407257912955, "front": 5.438411964953085, "speed": 0.0}
+{"step": "Lifecycle lattice_planning_node", "ego": [9.372969627380371, 64.40213012695312, -0.04617641121149063], "progress": 2.9986407257912955, "front": 5.438411964953085, "speed": 0.0}
+{"step": "Transition lattice_planning_node 3", "ego": [9.372969627380371, 64.40213012695312, -0.04617641121149063], "progress": 2.9986407257912955, "front": 5.438411964953085, "speed": 0.0}
+{"step": "Lifecycle trajectory_planner_node", "ego": [9.372969627380371, 64.40213012695312, -0.04617641121149063], "progress": 2.9986407257912955, "front": 5.438411964953085, "speed": 0.0}
+{"step": "Transition trajectory_planner_node 1", "ego": [9.372969627380371, 64.40213012695312, -0.04617641121149063], "progress": 2.9986407257912955, "front": 5.438411964953085, "speed": 0.0}
+{"step": "Lifecycle trajectory_planner_node", "ego": [9.372969627380371, 64.40213012695312, -0.04617641121149063], "progress": 2.9986407257912955, "front": 5.438411964953085, "speed": 0.0}
+{"step": "Transition trajectory_planner_node 3", "ego": [9.372969627380371, 64.40213012695312, -0.04617641121149063], "progress": 2.9986407257912955, "front": 5.438411964953085, "speed": 0.0}
+This plugin does not support propagateSizeHints()
+{"step": "Reconciled CARLA standstill", "ego": [9.372969627380371, 64.40213012695312, -0.04617641121149063], "progress": 2.9986407257912955, "front": 5.438411964953085, "speed": 0.0}
+{"step": "Submit enabled", "ego": [9.372969627380371, 64.40213012695312, -0.04617641121149063], "progress": 2.9986407257912955, "front": 5.438411964953085, "speed": 0.0}
+{"step": "CARLA route preview", "ego": [9.372969627380371, 64.40213012695312, -0.04617641121149063], "progress": 2.9986407257912955, "front": 5.438411964953085, "speed": 0.0}
+{"step": "Exact candidate ready in operator window", "ego": [9.372969627380371, 64.40213012695312, -0.04617641121149063], "progress": 2.9986407257912955, "front": 5.438411964953085, "speed": 0.0}
+{"step": "CARLA follows authorized route", "ego": [9.361340522766113, 64.40211486816406, -0.045150406658649445], "progress": 3.010269825581157, "front": 5.45004096339517, "speed": 0.1029939129948616}
+{"step": "Physical CARLA stop before mapped line", "ego": [-22.754436492919922, 64.64188385009766, -0.08628515154123306], "progress": 35.127075415762015, "front": 37.56574461312674, "speed": 0.006943079177290201}
+{"step": "Applied stop reaches operator window", "ego": [-22.754806518554688, 64.64189910888672, -0.08611620962619781], "progress": 35.127445580237676, "front": 37.566114894672694, "speed": 0.005772540345788002}
+{"step": "Fresh CARLA standstill dwell waits for actual priority actor", "ego": [-22.754806518554688, 64.64189910888672, -0.08611620962619781], "progress": 35.127445580237676, "front": 37.566114894672694, "speed": 0.0}
+{"step": "Priority blocker reaches operator window", "ego": [-22.754806518554688, 64.64189910888672, -0.08611620962619781], "progress": 35.127445580237676, "front": 37.566114894672694, "speed": 0.0}
+[ERROR] [1796004137.229117724] [bbox_publisher]: Error creating detection for actor 46: std::exception
+{"step": "Fresh governing permission releases CARLA", "ego": [-22.82305908203125, 64.64496612548828, -0.08593229949474335], "progress": 35.19572638275277, "front": 37.63437759508892, "speed": 0.3059445917606354}
+{"step": "Physical line crossing observed", "ego": [-23.317110061645508, 64.66663360595703, -0.08494509011507034], "progress": 35.68997621842253, "front": 38.12854010329648, "speed": 1.1743590831756592}
+{"step": "CARLA exit clears old constraint", "ego": [-72.61112213134766, 64.82721710205078, 0.009175000712275505], "progress": 85.00106111653358, "front": 87.4447677076954, "speed": 4.719437122344971}
+{"step": "Operator Stop reaches actual CARLA standstill", "ego": [-74.9309310913086, 64.90403747558594, 0.011005775071680546], "progress": 87.32753126364912, "front": 89.71946423246412, "speed": 0.0}
+[
+  {
+    "case": "Actual CARLA stop",
+    "controller": "pure_pursuit",
+    "stop_sign": true,
+    "selected_actor": 10,
+    "cross_actor": 11,
+    "line": 602,
+    "ego": [
+      -22.754436492919922,
+      64.64188385009766,
+      -0.08628515154123306
+    ],
+    "progress": 35.127075415762015,
+    "front": 37.56574461312674,
+    "speed": 0.006943079177290201
+  },
+  {
+    "case": "Fresh mandatory stop waits for physical priority traffic",
+    "dwell_s": 1.0,
+    "blockers": [
+      "0"
+    ]
+  },
+  {
+    "case": "Fresh release, verified entry and exit; changed signal behind does not relatch",
+    "entry": {
+      "ego": [
+        -23.317110061645508,
+        64.66663360595703,
+        -0.08494509011507034
+      ],
+      "progress": 35.68997621842253,
+      "front": 38.12854010329648,
+      "speed": 1.1743590831756592
+    },
+    "exit": {
+      "ego": [
+        -72.61112213134766,
+        64.82721710205078,
+        0.009175000712275505
+      ],
+      "progress": 85.00106111653358,
+      "front": 87.4447677076954,
+      "speed": 4.719437122344971
+    }
+  },
+  {
+    "case": "Operator Stop",
+    "ego": [
+      -74.9309310913086,
+      64.90403747558594,
+      0.011005775071680546
+    ],
+    "progress": 87.32753126364912,
+    "front": 89.71946423246412,
+    "speed": 0.0
+  }
+]
+[INFO] [1796004167.099420529] [bbox_publisher]: Deactivating...
+[INFO] [1796004167.099816681] [bbox_publisher]: Deactivation complete
+[INFO] [1796004167.100178893] [bbox_publisher]: Cleaning up...
+[INFO] [1796004167.103071627] [bbox_publisher]: Cleanup complete
+[INFO] [1796004167.105768180] [ackermann_control]: Deactivating...
+[INFO] [1796004167.106376243] [ackermann_control]: Deactivation complete
+[INFO] [1796004167.106721064] [ackermann_control]: Cleaning up...
+[INFO] [1796004167.107688179] [ackermann_control]: Cleanup complete
+[INFO] [1796004167.110619983] [carla_localization]: Deactivating...
+[INFO] [1796004167.110971855] [carla_localization]: Deactivation complete
+[INFO] [1796004167.111320827] [carla_localization]: Cleaning up...
+[INFO] [1796004167.112363872] [carla_localization]: Cleanup complete

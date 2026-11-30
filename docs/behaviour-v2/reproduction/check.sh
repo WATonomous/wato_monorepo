@@ -37,6 +37,8 @@ colcon build --base-paths \
   /repo/src/world_modeling/behaviour_ui \
   /repo/src/world_modeling/world_modeling_bringup \
   /repo/src/infrastructure/wato_lifecycle_manager \
+  /repo/src/action/action_bringup \
+  /repo/src/action/fake_planner \
   /repo/src/action/lattice_planning \
   /repo/src/action/trajectory_planner \
   /repo/src/action/ackermann_pure_pursuit \
@@ -53,6 +55,7 @@ colcon test --base-paths \
   /repo/src/action/trajectory_planner \
   /repo/src/action/ackermann_pure_pursuit \
   /repo/src/action/mpc_controller \
+  /repo/src/action/fake_planner \
   --event-handlers console_direct+ --return-code-on-test-failure
 colcon test-result --verbose
 ROS_DOMAIN_ID=149 python3 -m pytest -q -o cache_dir=/tmp/eve-perception-pytest \
@@ -61,17 +64,26 @@ ROS_DOMAIN_ID=149 python3 -m pytest -q -o cache_dir=/tmp/eve-perception-pytest \
   /repo/src/simulation/carla_ros_bridge/carla_control/tests
 
 ROS_DOMAIN_ID=146 QT_QPA_PLATFORM=offscreen python3 /repo/docs/behaviour-v2/reproduction/operator_demo.py \
-  --check-delayed-cleanup
+  --check-delayed-cleanup --check-route-delays --check-restarts
 ROS_DOMAIN_ID=146 QT_QPA_PLATFORM=offscreen python3 /repo/docs/behaviour-v2/reproduction/operator_demo.py \
   --controller mpc --output /tmp/eve-operator-demo-mpc
 
 for controller in pure_pursuit mpc; do
   ROS_DOMAIN_ID=148 QT_QPA_PLATFORM=offscreen python3 /repo/docs/behaviour-v2/reproduction/intersection_demo.py \
-    --controller "$controller" --output "/tmp/eve-intersection-$controller-signal"
+    --controller "$controller" --costmap-frame base_link --output "/tmp/eve-intersection-$controller-signal"
   ROS_DOMAIN_ID=148 QT_QPA_PLATFORM=offscreen python3 /repo/docs/behaviour-v2/reproduction/intersection_demo.py \
     --controller "$controller" --stop-sign --output "/tmp/eve-intersection-$controller-stop"
   ROS_DOMAIN_ID=148 QT_QPA_PLATFORM=offscreen python3 /repo/docs/behaviour-v2/reproduction/intersection_demo.py \
     --controller "$controller" --yield-sign --output "/tmp/eve-intersection-$controller-yield"
+  ROS_DOMAIN_ID=148 QT_QPA_PLATFORM=offscreen python3 /repo/docs/behaviour-v2/reproduction/intersection_demo.py \
+    --controller "$controller" --lane-change --output "/tmp/eve-lane-change-$controller"
+  ROS_DOMAIN_ID=148 QT_QPA_PLATFORM=offscreen python3 /repo/docs/behaviour-v2/reproduction/intersection_demo.py \
+    --controller "$controller" --overtake --output "/tmp/eve-overtake-$controller"
+done
+
+for controller in pure_pursuit mpc; do
+  ROS_DOMAIN_ID=143 python3 /repo/docs/behaviour-v2/reproduction/controller_rig_demo.py \
+    --controller "$controller" --output "/tmp/eve-controller-rig-$controller"
 done
 
 # Compile the diagnosis fixture against the original production headers, even

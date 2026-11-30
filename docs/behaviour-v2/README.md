@@ -3,7 +3,7 @@
 The full objective is in [goal-objective.md](goal-objective.md). The branch
 `stephen/behaviour-tree-v2` contains the mission core, optional operator client,
 route transactions, movement-specific intersection rules and enforced motion constraints.
-The handoff remains in progress: the outstanding verification is listed below.
+Reproduction commands, acceptance evidence and deployment limits are recorded below.
 
 ## Baseline and diagnosis
 
@@ -22,12 +22,12 @@ production headers extracted from that exact commit. It reproduces:
 These reproduce code defects in small fixtures. They do not establish the cause of the specific
 field failures. No field bag has been available. A CARLA 0.10.0 CPU headless server now runs locally;
 the source-boundary replay and a full signal-driving run through the same operator UI pass.
-The mapped-stop/priority-actor run also passes; the remaining audit is listed below.
+The mapped-stop/priority-actor run also passes.
 
 [Issue 588](https://github.com/WATonomous/wato_monorepo/issues/588) reports odometry spikes
 resetting stop dwell. The new standstill helper uses advancing source timestamps and rejects
 invalid measurements, stale samples, gaps and actual motion excursions. It now supplies mapped-stop dwell in the synchronous intersection core.
-The remaining overtake dwell leaf also uses advancing source measurements. Signal handling will follow the route/stop-line ownership
+The remaining overtake dwell leaf also uses advancing source measurements. Signal handling follows the route/stop-line ownership
 described in the [Autoware traffic light module reference](https://autowarefoundation.github.io/autoware_universe/latest/planning/behavior_velocity_planner/autoware_behavior_velocity_traffic_light_module/).
 
 ## Mission and operator implementation
@@ -230,8 +230,8 @@ The ego is stationary in this fixture; no actuator or CARLA bridge is attached. 
 and virtual wall service stubs do not exercise intersections. The fixture uses a start pose at
 x=3 m because this sparse test map's first zero-speed trajectory sample can otherwise remain
 ahead of the ego; that existing sparse-path behavior is separate from mission authority.
-Late-reply and acknowledgment-loss races also have core/transaction unit coverage; a delayed ROS
-service proxy/replay has not yet been added for those cases.
+Late-reply and acknowledgment-loss races have core/transaction unit coverage and now also run
+through a real ROS service proxy; see the final verification below.
 
 The next [stop-line-and-source-check.log](evidence/stop-line-and-source-check.log) records
 `544 tests, 0 errors, 0 failures, 0 skipped` plus `31 passed` perception tests. It adds the
@@ -335,17 +335,47 @@ The run writes `results.json`, `motion.jsonl`, the generated map, process logs a
 under its output directory. `held-decision.json` preserves the complete association/TF chain.
 `--controller mpc` selects the existing MPC consumer for an additional CARLA run.
 
-## Outstanding handoff audit
+## Final verification and handoff
 
-- Finish lane-change/overtake driving regressions and the controller-only `fake_planner` authority
-  contract. Its previous untagged messages are rejected by the production execution guard.
-- Add a delayed ROS route-reply replay and backend/world-model restart reconciliation replay.
-  Core and transaction units already cover late identities and acknowledgment loss; the stationary
-  UI replay covers replacement, cancellation and Stop racing Confirm.
-- Finish the full build, hooks, evidence export and requirement-by-requirement audit against the
-  final source. The earlier verification counts below are checkpoint evidence, not a claim that
-  every later edit has passed.
+The final runner includes both existing controllers, source-frame transforms, the controller-only
+rig, lane changes and overtakes, in addition to the mission and intersection checks above.
+[The acceptance audit](acceptance.md) maps the requested cases to their executable checks and artifacts.
+Final build/test and source-hook logs are in [final evidence](evidence/final).
+The final compiled run reports `4149 tests, 0 errors, 0 failures, 0 skipped` (including
+Catch2 assertions), and the separate Python suite reports `63 passed`. The final CARLA
+signal front stops at 37.615 m before the 38 m line; the mapped-stop run completes fresh
+dwell and remains held for the physical priority actor at front distance 37.566 m.
+
+The stationary operator replay now withholds actual `PrepareRoute` replies: A is computed,
+B becomes visible, and releasing A cannot replace B. It also applies a real commit while withholding
+its acknowledgment. The backend reaches `COMMIT_UNCERTAIN` and verified held Stop; releasing that
+old acknowledgment cannot resume navigation. Backend restart reconciles a new session and hold
+before Standby. World-model restart holds motion, and Stop followed by explicit Reset restores
+operation. The runner also retains the prior UI reconnect, stale UI, reroute, arrival and Stop-race cases.
+
+The controller-only rig uses private authority and matching consumer feedback. It starts held,
+rejects old identities after Stop/Reset, re-arms after odometry loss, and requires another explicit
+Start after recovery. Its replay uses a translated and rotated `odom` frame and the actual shared
+launch/lifecycle manager. The production authority topic remains owned by the mission backend. Because authority and trajectory
+have separate DDS writers, the rig tags work with the previous published heartbeat: a trajectory
+arriving ahead of its authority cannot continually starve the consumer after Reset. The final
+rig rebuild/unit log and both controller replays cover that correction.
+
+The overtake regression found that the intent guard omitted the existing pull-out and merge-back
+names. It also found that nominal-route proximity and route-biased lane association could erase a
+legal detour. Fresh, explicit BT intent now preserves only the authorized mapped detour corridor;
+ordinary off-route poses still trigger route loss. The existing lattice planner reuses the trajectory
+core's footprint collision check when ranking its existing alternatives. A clear shorter pull-out
+can therefore beat a smooth path through the obstacle. No new planner or process was introduced.
+The overtake fixture uses a 5 m following gap so its existing pull-out horizons have room to clear
+the parked car. If every generated path is blocked, the downstream trajectory stop remains enforced;
+this change does not promise a manoeuvre in an arbitrarily tight gap.
+
+Source-frame trajectories are normalized through map at their source time in both consumers.
+The trajectory planner evaluates paths against the costmap's own time/frame and retains the original
+path geometry in its output. The MPC replay also covers solver recovery after an infeasible workspace.
 
 The remote Zenoh laptop procedure is documented but has not been exercised against an actual
 operator laptop here. No field bag was available, so the code/fixture diagnoses remain explicitly
-separate from the reported field failures.
+separate from the reported field failures. CARLA uses the documented controlled ROI map, an empty
+costmap and no traffic manager; it is not a field validation or a general map converter.

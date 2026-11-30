@@ -179,7 +179,11 @@ std::optional<int64_t> LaneletHandler::findCurrentLaneletId(
       }
     }
 
-    if (best_id >= 0 && best_dist <= route_priority_threshold_m) {
+    // Route preference must not hide a completed legal lane change.
+    if (
+      best_id >= 0 && best_dist <= route_priority_threshold_m &&
+      lanelet::geometry::distance2d(*getLaneletById(best_id), search_point) < 0.1)
+    {
       return best_id;
     }
   }

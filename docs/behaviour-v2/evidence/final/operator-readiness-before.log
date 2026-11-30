@@ -1,0 +1,89 @@
+QStandardPaths: XDG_RUNTIME_DIR not set, defaulting to '/tmp/runtime-root'
+{"step": "Lifecycle service world_modeling/world_model", "phase": null}
+{"step": "Lifecycle transition world_modeling/world_model", "phase": null}
+{"step": "Lifecycle service world_modeling/world_model", "phase": null}
+{"step": "Lifecycle transition world_modeling/world_model", "phase": null}
+{"step": "Lifecycle service pure_pursuit_node", "phase": null}
+{"step": "Lifecycle transition pure_pursuit_node", "phase": null}
+{"step": "Lifecycle service pure_pursuit_node", "phase": null}
+{"step": "Lifecycle transition pure_pursuit_node", "phase": null}
+{"step": "Lifecycle service lattice_planning_node", "phase": null}
+{"step": "Lifecycle transition lattice_planning_node", "phase": null}
+{"step": "Lifecycle service lattice_planning_node", "phase": null}
+{"step": "Lifecycle transition lattice_planning_node", "phase": null}
+{"step": "Lifecycle service trajectory_planner_node", "phase": null}
+{"step": "Lifecycle transition trajectory_planner_node", "phase": null}
+{"step": "Lifecycle service trajectory_planner_node", "phase": null}
+{"step": "Lifecycle transition trajectory_planner_node", "phase": null}
+{"step": "Unavailable cleanup service times out held", "phase": 6}
+This plugin does not support propagateSizeHints()
+{"step": "Operator connects to backend snapshot", "phase": 6}
+This plugin does not support propagateSizeHints()
+{"step": "Explicit Reset available after cleanup timeout", "phase": 6}
+{"step": "Fresh Reset completes cleanup", "phase": 0}
+This plugin does not support propagateSizeHints()
+{"step": "Operator connects to backend snapshot", "phase": 0}
+This plugin does not support propagateSizeHints()
+{"step": "A computed with its reply withheld", "phase": 1}
+{"step": "Operator sees state that accepts a new goal", "phase": 1}
+{"step": "Candidate displayed", "phase": 2}
+{"step": "Cancel delayed-reply B", "phase": 0}
+{"step": "Operator sees state that accepts a new goal", "phase": 0}
+{"step": "Candidate displayed", "phase": 2}
+{"step": "Exact commit applied with acknowledgment withheld", "phase": 2}
+{"step": "Lost acknowledgment establishes held Stop", "phase": 6}
+{"step": "Reset after uncertain commit", "phase": 0}
+{"step": "Operator sees state that accepts a new goal", "phase": 0}
+{"step": "Candidate displayed", "phase": 2}
+{"step": "Operator sees state that accepts a new goal", "phase": 2}
+{"step": "Candidate displayed", "phase": 2}
+{"step": "Old candidate rejection", "phase": 2}
+{"step": "Preview cancellation", "phase": 0}
+{"step": "Operator sees state that accepts a new goal", "phase": 0}
+{"step": "Candidate displayed", "phase": 2}
+{"step": "Confirmed route", "phase": 3}
+{"step": "Authorized motion through the existing stack", "phase": 3}
+{"step": "Verified route loss starts rerouting", "phase": 4}
+{"step": "Replacement route commits at held handoff", "phase": 3}
+{"step": "New revision reaches trajectory consumer", "phase": 3}
+This plugin does not support propagateSizeHints()
+{"step": "Operator connects to backend snapshot", "phase": 3}
+This plugin does not support propagateSizeHints()
+{"step": "Reconnected UI receives current guidance and retained event history", "phase": 3}
+{"step": "Backend rejects stale operator state", "phase": 3}
+{"step": "Controlled Stop and physical standstill", "phase": 6}
+{"step": "Terminal snapshot", "phase": 6}
+{"step": "Explicit Reset after cleanup", "phase": 0}
+{"step": "Operator sees state that accepts a new goal", "phase": 0}
+{"step": "Candidate displayed", "phase": 2}
+{"step": "Stop racing Confirm", "phase": 6}
+{"step": "Stop result reaches UI", "phase": 6}
+{"step": "Reset race case", "phase": 0}
+{"step": "Operator sees state that accepts a new goal", "phase": 0}
+{"step": "Candidate displayed", "phase": 2}
+{"step": "Arrival mission starts", "phase": 3}
+{"step": "BT arrival waits for fresh hold and standstill", "phase": 7}
+{"step": "GoalReached reaches operator", "phase": 7}
+{"step": "Explicit Reset after GoalReached", "phase": 0}
+{"step": "Operator sees state that accepts a new goal", "phase": 0}
+{"step": "Candidate displayed", "phase": 2}
+{"step": "Navigate before backend restart", "phase": 3}
+{"step": "Restart reconciles new session and hold", "phase": 0}
+{"step": "Operator sees state that accepts a new goal", "phase": 0}
+{"step": "Candidate displayed", "phase": 2}
+{"step": "Navigate before world model restart", "phase": 3}
+{"step": "Lifecycle service world_modeling/world_model", "phase": 3}
+{"step": "Lifecycle transition world_modeling/world_model", "phase": 3}
+{"step": "Lifecycle service world_modeling/world_model", "phase": 3}
+{"step": "Lifecycle transition world_modeling/world_model", "phase": 3}
+{"step": "World model restart holds motion", "phase": 3}
+{"step": "Stop after world model restart", "phase": 6}
+Traceback (most recent call last):
+  File "/repo/docs/behaviour-v2/reproduction/operator_demo.py", line 904, in <module>
+    main()
+  File "/repo/docs/behaviour-v2/reproduction/operator_demo.py", line 847, in main
+    click(view, MissionCommand.Request.RESET)
+  File "/repo/docs/behaviour-v2/reproduction/operator_demo.py", line 360, in click
+    assert view.buttons[command].isEnabled(), (
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Button disabled for command 4

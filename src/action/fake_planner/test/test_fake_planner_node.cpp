@@ -18,11 +18,13 @@
 #include <future>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include <catch2/catch_all.hpp>
 #include <wato_test/wato_test.hpp>
 
+#include "behaviour_msgs/execution_gate.hpp"
 #include "fake_planner/fake_planner_node.hpp"
 
 namespace wato
@@ -100,6 +102,26 @@ TEST_CASE_METHOD(
   add_node(start);
   add_node(stop);
   add_node(reset);
+  auto consumer = std::make_shared<rclcpp::Node>("rig_consumer");
+  add_node(consumer);
+  auto feedback_pub = consumer->create_publisher<behaviour_msgs::msg::ExecutionFeedback>(
+    "/fake_planner_test/fake_planner_node/execution_feedback", 10);
+  auto gate = std::make_shared<behaviour_msgs::ExecutionGate>(true);
+  auto authority_sub = consumer->create_subscription<behaviour_msgs::msg::ExecutionAuthority>(
+    "/fake_planner_test/fake_planner_node/execution_authority",
+    rclcpp::QoS(1).transient_local().reliable(),
+    [consumer, feedback_pub, gate](behaviour_msgs::msg::ExecutionAuthority::ConstSharedPtr authority) {
+      if (!gate->update(*authority, consumer->now().nanoseconds())) return;
+      behaviour_msgs::msg::ExecutionFeedback feedback;
+      feedback.header.stamp = consumer->now();
+      feedback.session = authority->session;
+      feedback.epoch = authority->epoch;
+      feedback.route_revision = authority->route_revision;
+      feedback.ready = true;
+      feedback.held = authority->hold;
+      feedback.constraint_applied = true;
+      feedback_pub->publish(feedback);
+    });
   REQUIRE(node->configure().label() == "inactive");
   REQUIRE(node->activate().label() == "active");
   start_spinning();
@@ -120,7 +142,24 @@ TEST_CASE_METHOD(
   pose.pose.pose.position.x = 10.0;
   pose.pose.pose.position.y = 20.0;
   pose.pose.pose.orientation.w = 1.0;
-  odometry->publish(pose);
+  pose.header.frame_id = "odom";
+
+  struct PoseFeed
+  {
+    std::mutex mutex;
+    nav_msgs::msg::Odometry pose;
+    bool enabled{true};
+  };
+
+  auto feed = std::make_shared<PoseFeed>();
+  feed->pose = pose;
+  auto sensor_timer = odometry->create_wall_timer(30ms, [feed, odometry] {
+    const std::lock_guard<std::mutex> lock(feed->mutex);
+    if (!feed->enabled) return;
+    auto message = feed->pose;
+    message.header.stamp = odometry->now();
+    odometry->publish(message);
+  });
   REQUIRE(preview.wait_for(5s) == std::future_status::ready);
   REQUIRE(first.wait_for(150ms) == std::future_status::timeout);
 
@@ -130,6 +169,11 @@ TEST_CASE_METHOD(
   REQUIRE(first.wait_for(5s) == std::future_status::ready);
   const auto published = first.get();
   REQUIRE_FALSE(published.points.empty());
+  CHECK(published.valid);
+  CHECK(published.constraint_applied);
+  CHECK_FALSE(published.session.empty());
+  CHECK(published.epoch > 0);
+  CHECK(published.sequence > 0);
   CHECK(published.points.front().pose.position.x == Catch::Approx(10.0));
   CHECK(published.points.front().pose.position.y == Catch::Approx(20.0));
 
@@ -149,7 +193,10 @@ TEST_CASE_METHOD(
   });
   pose.pose.pose.position.x = 100.0;
   pose.pose.pose.position.y = 200.0;
-  odometry->publish(pose);
+  {
+    const std::lock_guard<std::mutex> lock(feed->mutex);
+    feed->pose = pose;
+  }
   REQUIRE(preview.wait_for(5s) == std::future_status::ready);
   REQUIRE(second.wait_for(150ms) == std::future_status::timeout);
   started = start->send_request_async(std_srvs::srv::Trigger::Request{});
@@ -157,6 +204,8 @@ TEST_CASE_METHOD(
   REQUIRE(started.get().success);
   REQUIRE(second.wait_for(5s) == std::future_status::ready);
   const auto replayed = second.get();
+  CHECK(replayed.epoch > published.epoch);
+  CHECK(replayed.session == published.session);
   CHECK(replayed.points.front().pose.position.x == Catch::Approx(100.0));
   CHECK(replayed.points.front().pose.position.y == Catch::Approx(200.0));
 

@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "behaviour/mission/verified_detour.hpp"
 #include "behaviour/nodes/common/actions/get_area_occupancy_subscriber.hpp"
 #include "behaviour/nodes/lane_navigation/conditions/ego_stopped_for_duration_condition.hpp"
 #include "behaviour/nodes/lane_navigation/conditions/safe_lane_change_condition.hpp"
@@ -109,4 +110,54 @@ TEST(ManoeuvreOccupancy, OvertakeStandstillRequiresAdvancingSourceSamples)
   }
   odom->twist.twist.linear.x = 0.2;
   EXPECT_EQ(tree.tickOnce(), BT::NodeStatus::FAILURE);
+}
+
+TEST(ManoeuvreContinuation, OnlyFreshAuthorizedMappedDetoursPreserveTheMission)
+{
+  behaviour_msgs::msg::ExecutionAuthority authority;
+  authority.session = "current";
+  authority.epoch = 1;
+  authority.route_revision = 2;
+  authority.detour_lanelet_ids = {201};
+  authority.hold = false;
+  behaviour_msgs::msg::ExecuteBehaviour command;
+  command.session = authority.session;
+  command.epoch = 1;
+  command.route_revision = 2;
+  command.header.stamp.sec = 10;
+  command.behaviour = "overtake: follow lane";
+  geometry_msgs::msg::Pose pose;
+  pose.position.x = 5;
+  pose.position.y = -3.5;
+  pose.orientation.w = 1;
+  lanelet_msgs::msg::Lanelet lane;
+  lane.id = 201;
+  geometry_msgs::msg::Point a, b;
+  a.y = b.y = -3.5;
+  b.x = 20;
+  lane.centerline = {a, b};
+  auto valid = [&] { return behaviour::mission::verifiedDetour(command, authority, pose, {lane}, 10000000000LL); };
+  EXPECT_TRUE(valid());
+  command.epoch = 0;
+  EXPECT_FALSE(valid());
+  command.epoch = 1;
+  command.header.stamp.sec = 9;
+  EXPECT_FALSE(valid());
+  command.header.stamp.sec = 10;
+  command.behaviour = "follow route";
+  EXPECT_FALSE(valid());
+  command.behaviour = "overtake: follow lane";
+  pose.position.y = -7;
+  EXPECT_FALSE(valid());
+  pose.position.y = -3.5;
+  pose.orientation.w = 0;
+  pose.orientation.z = 1;
+  EXPECT_FALSE(valid());
+  pose.orientation.w = 1;
+  pose.orientation.z = 0;
+  authority.constraint.active = true;
+  EXPECT_FALSE(valid());
+  authority.constraint.active = false;
+  authority.detour_lanelet_ids = {999};
+  EXPECT_FALSE(valid());
 }

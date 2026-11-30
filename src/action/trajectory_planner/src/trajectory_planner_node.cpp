@@ -384,41 +384,27 @@ void TrajectoryPlannerNode::update_trajectory()
     stop_arc = projected.arc;
   }
 
-  // Transform path to costmap frame if the frames differ
+  // Evaluate source-time path geometry against the costmap's own frame/time.
+  // The output is restored to the original path frame/time after computing
+  // speeds, so a moving costmap cannot move the path or freshen its source age.
   nav_msgs::msg::Path transformed_path = *latest_path_;
-  if (latest_path_->header.frame_id != latest_costmap_->header.frame_id) {
+  std::optional<geometry_msgs::msg::TransformStamped> path_to_costmap;
+  if (latest_path_->header.frame_id != "map" || latest_costmap_->header.frame_id != "map") {
     try {
-      // Check if transform is available before attempting lookup
-      if (!tf_buffer_->canTransform(
-            latest_costmap_->header.frame_id,
-            latest_path_->header.frame_id,
-            rclcpp::Time(latest_costmap_->header.stamp)))
-      {
-        RCLCPP_WARN_THROTTLE(
-          get_logger(),
-          *get_clock(),
-          1000,
-          "Cannot transform path from %s to %s",
-          latest_path_->header.frame_id.c_str(),
-          latest_costmap_->header.frame_id.c_str());
-        planning_failure("PATH_TF_UNAVAILABLE");
-        return;
-      }
-
-      // Transform path
-      transformed_path.header.frame_id = latest_costmap_->header.frame_id;
+      path_to_costmap = tf_buffer_->lookupTransform(
+        latest_costmap_->header.frame_id,
+        rclcpp::Time(latest_costmap_->header.stamp, get_clock()->get_clock_type()),
+        latest_path_->header.frame_id,
+        rclcpp::Time(latest_path_->header.stamp, get_clock()->get_clock_type()),
+        "map");
+      transformed_path.header = latest_costmap_->header;
       transformed_path.poses.clear();
-
-      geometry_msgs::msg::TransformStamped transform = tf_buffer_->lookupTransform(
-        latest_costmap_->header.frame_id, latest_path_->header.frame_id, rclcpp::Time(latest_costmap_->header.stamp));
-
       for (const auto & pose : latest_path_->poses) {
-        geometry_msgs::msg::PoseStamped transformed_pose;
-        tf2::doTransform(pose, transformed_pose, transform);
-        transformed_path.poses.push_back(transformed_pose);
+        geometry_msgs::msg::PoseStamped transformed;
+        tf2::doTransform(pose, transformed, *path_to_costmap);
+        transformed_path.poses.push_back(transformed);
       }
-    } catch (const tf2::TransformException & ex) {
-      RCLCPP_ERROR(get_logger(), "Transform error: %s", ex.what());
+    } catch (const tf2::TransformException &) {
       planning_failure("PATH_TF_UNAVAILABLE");
       return;
     }
@@ -428,7 +414,6 @@ void TrajectoryPlannerNode::update_trajectory()
   double limit_speed = has_speed_limit_ ? current_speed_limit_mps_ : get_parameter("max_speed").as_double();
   if (bt_requested_behaviour == "standby") limit_speed = 0.0;
   auto traj = core_->compute_trajectory(transformed_path, *latest_costmap_, limit_speed, current_speed_mps, stop_arc);
-
   // Publish trajectory in the original path frame (map) so it doesn't drift with the ego frame
   traj.header.frame_id = latest_path_->header.frame_id;
   for (size_t i = 0; i < traj.points.size() && i < latest_path_->poses.size(); ++i) {
