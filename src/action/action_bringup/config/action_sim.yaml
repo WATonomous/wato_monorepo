@@ -76,6 +76,7 @@
     footprint_x_max: 3.5
     footprint_y_max: 1.2
 
+    # Elastic band around obstacles (Quinlan & Khatib 1993); see src/action/trajectory_planner/README.md
     eb_enabled: true
     eb_spacing: 0.5
     eb_iterations: 15
