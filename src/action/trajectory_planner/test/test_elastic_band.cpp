@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <vector>
@@ -397,6 +398,41 @@ TEST_CASE_METHOD(
   const auto hit = checker.find_first_collision(*out, grid);
   REQUIRE(hit.has_value());
   REQUIRE(*hit > 25.0);  // first contact is the queue (~28.5 m along the band), not the parked car (~13.5 m)
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture,
+  "band stays usable past a parked car with a queue ahead while the car is yawed",
+  "[elastic_band]")
+{
+  // With the costmap yawed against the lane, grid-snapped gradients slide the band sideways where it meets a car
+  // stopped across the lane. That drift must not count as a blocked swerve and drop the band beside the parked car.
+  const Pose2D car{0.0, 0.0, 0.05};
+  auto grid = make_grid();
+  add_map_box(grid, car, 15.0, 19.5, -2.9, -1.0);  // parked car
+  add_map_box(grid, car, 30.0, 34.5, -1.0, 1.0);  // queue across the lane
+  ElasticBand band(band_config(), kFootprint);
+  int dropped = 0;
+  for (int k = 0; k < 60; ++k) {
+    if (!band.update(make_map_path(-2.0, 35.0, car), grid, car).has_value()) {
+      ++dropped;
+    }
+  }
+  INFO("dropped " << dropped << " of 60");
+  REQUIRE(dropped == 0);
+}
+
+TEST_CASE_METHOD(wato::test::TestExecutorFixture, "band skips a broken path segment", "[elastic_band]")
+{
+  auto path = make_path(-2.0, 35.0, 0.0);
+  path.poses[10].pose.position.x = std::numeric_limits<double>::infinity();
+  ElasticBand band(band_config(), kFootprint);
+  const auto out = band.update(path, make_grid(), Pose2D{});
+  REQUIRE(out.has_value());
+  for (const auto & p : out->poses) {
+    REQUIRE(std::isfinite(p.pose.position.x));
+    REQUIRE(std::isfinite(p.pose.position.y));
+  }
 }
 
 }  // namespace wato

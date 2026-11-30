@@ -38,9 +38,10 @@ constexpr double CAP_TAPER = 0.2;
 // Upper bound on band length, so a garbage path cannot stall the costmap callback.
 constexpr size_t MAX_STATIONS = 400;
 // Only stations swerved more than this off the lattice path decide whether the band is usable. An obstacle the band
-// does not swerve around (a queue across the lane further on) is left to the collision check along the band. Above
-// the 0.06-0.24 m that grid-snapped gradients push a band sideways at an obstacle straddling the path.
-constexpr double SWERVE_THRESHOLD = 0.3;
+// does not swerve around (a queue across the lane further on) is left to the collision check along the band.
+// Above the up to ~0.5 m that grid-snapped gradients slide a band sideways at a car stopped across the lane when
+// the costmap is yawed against it.
+constexpr double SWERVE_THRESHOLD = 0.5;
 // Hysteresis on footprint-circle clearance (m): usable from >= 0, stays usable down to -this, so a marginal pass
 // doesn't flicker between band and lattice path. The exact footprint check along the band has the last word.
 constexpr double USABLE_HYSTERESIS = 0.15;

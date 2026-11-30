@@ -78,10 +78,11 @@ public:
    * @param costmap Costmap; cells >= 100 are obstacles.
    * @param costmap_in_path Pose of the costmap frame in the path frame (map). Carries the band between calls.
    * @return The band in the costmap frame, one pose every `spacing` m. nullopt when the path is too short, or when
-   *         the part of the band that swerves (more than 0.3 m off the lattice path) is not clear: some footprint
-   *         circle there overlaps an obstacle. Entering needs clearance >= 0; once usable the band stays usable down
-   *         to -0.15 m so marginal passes don't flicker. On nullopt plan on the lattice path, so the vehicle brakes
-   *         in its lane. Obstacles the band does not swerve around are left to a collision check along the band.
+   *         the part of the band that swerves (more than 0.5 m off the lattice path) is not clear: some footprint
+   *         circle there overlaps an obstacle. While the band is in use it tolerates circle clearance down to -0.15 m
+   *         so marginal passes don't flicker; after a nullopt or reset() it must be fully clear (>= 0) again. On
+   *         nullopt plan on the lattice path, so the vehicle brakes in its lane. Obstacles the band does not swerve
+   *         around are left to a collision check along the band.
    */
   std::optional<nav_msgs::msg::Path> update(
     const nav_msgs::msg::Path & path, const nav_msgs::msg::OccupancyGrid & costmap, const Pose2D & costmap_in_path);
