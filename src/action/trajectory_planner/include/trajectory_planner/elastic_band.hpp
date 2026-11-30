@@ -1,0 +1,92 @@
+// Copyright (c) 2025-present WATonomous. All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#pragma once
+
+#include <array>
+#include <vector>
+
+#include "nav_msgs/msg/occupancy_grid.hpp"
+#include "nav_msgs/msg/path.hpp"
+
+namespace trajectory_planner
+{
+
+/// Planar pose of one frame inside another (m, m, rad).
+struct Pose2D
+{
+  double x = 0.0;
+  double y = 0.0;
+  double yaw = 0.0;
+};
+
+/// Vehicle footprint box in the vehicle frame (m); same numbers as TrajectoryConfig.
+struct FootprintBox
+{
+  double x_min = 0.0;
+  double x_max = 0.0;
+  double y_min = 0.0;
+  double y_max = 0.0;
+};
+
+struct ElasticBandConfig
+{
+  bool enabled = false;
+  double spacing = 0.5;  // distance between band points along the path (m)
+  int iterations = 15;  // force iterations per costmap update
+  double influence_distance = 0.5;  // rho0: obstacles push the band when clearance is below this (m)
+  double k_contraction = 1.0;  // smooths the swerve
+  double k_repulsion = 2.0;  // push away from obstacles
+  double k_anchor = 0.1;  // pull back onto the lattice path; lower = longer, gentler swerves
+  // m moved per unit force; stable while step_gain * (k_repulsion + k_anchor + 4 * k_contraction / spacing) < 2
+  double step_gain = 0.1;
+  double max_step = 0.1;  // cap on the sideways move per iteration (m)
+  double max_lateral_offset = 1.0;  // cap on the distance from the lattice path (m)
+};
+
+/**
+ * @brief Elastic band (Quinlan & Khatib 1993) laid over the lattice path.
+ *
+ * Each band point only moves along its path normal, which removes the paper's tangential force by
+ * construction. Forces: repulsion from obstacles closer than influence_distance, contraction on the
+ * sideways offsets, and an anchor back to the lattice path. Points at or behind the vehicle are pinned
+ * to it. The band is kept between calls in the path frame, so a swerve carries on as the car approaches
+ * an obstacle instead of being re-decided on every costmap.
+ */
+class ElasticBand
+{
+public:
+  ElasticBand(const ElasticBandConfig & config, const FootprintBox & footprint);
+
+  /**
+   * @param path Lattice path in the costmap frame. The vehicle is at the costmap frame origin.
+   * @param costmap Costmap; cells >= 100 are obstacles.
+   * @param costmap_in_path Pose of the costmap frame in the path frame (map). Carries the band between calls.
+   * @return The band in the costmap frame, one pose every `spacing` m (the input path if it is too short).
+   */
+  nav_msgs::msg::Path update(
+    const nav_msgs::msg::Path & path, const nav_msgs::msg::OccupancyGrid & costmap, const Pose2D & costmap_in_path);
+
+  /// Forget the previous band.
+  void reset();
+
+private:
+  ElasticBandConfig config_;
+  std::vector<double> circle_x_;  // footprint circle centres along the vehicle x axis (m)
+  double circle_y_;  // lateral position of the circle centres (m)
+  double circle_radius_;  // radius that makes the circles cover the footprint box (m)
+  std::vector<std::array<double, 2>> previous_band_;  // last band, path frame
+};
+
+}  // namespace trajectory_planner

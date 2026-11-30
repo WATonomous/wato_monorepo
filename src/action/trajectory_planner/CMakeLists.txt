@@ -35,6 +35,7 @@ find_package(wato_lifecycle_manager REQUIRED)
 # Component Library
 add_library(${PROJECT_NAME}_component SHARED
   src/distance_field.cpp
+  src/elastic_band.cpp
   src/trajectory_core.cpp
   src/trajectory_planner_node.cpp
 )
