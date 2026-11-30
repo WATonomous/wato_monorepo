@@ -435,4 +435,72 @@ TEST_CASE_METHOD(wato::test::TestExecutorFixture, "band skips a broken path segm
   }
 }
 
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture, "band keeps the swerve as the car closes in and passes", "[elastic_band]")
+{
+  // PR #508 and the prototype dropped their swerve ~4 m before the obstacle and stopped. Here the car follows the
+  // band 1 m at a time until it is well past the parked car; every band it sees must stay usable and its exact
+  // footprint, tail behind the car included, must miss the parked car.
+  ElasticBand band(band_config(), kFootprint);
+  TrajectoryCore checker(core_config());
+  double ego_x = 0.0;  // car position in the map
+  double ego_y = 0.0;
+  double widest = 0.0;
+  for (int step = 0; step <= 26; ++step, ego_x += 1.0) {
+    auto grid = make_grid();
+    add_parked_car(grid, 15.0 - ego_x, -ego_y);  // map-fixed parked car, seen from the moving car
+    const auto path = make_path(-2.0, 35.0, -ego_y);  // lane centre (map y = 0), seen from the car
+
+    std::optional<nav_msgs::msg::Path> out;
+    for (int k = 0; k < 3; ++k) {
+      out = band.update(path, grid, Pose2D{ego_x, ego_y, 0.0});
+    }
+    INFO("car at map x = " << ego_x << ", y = " << ego_y);
+    REQUIRE(out.has_value());
+    REQUIRE_FALSE(checker.find_first_collision(*out, grid).has_value());
+
+    // Drive 1 m along the band: the band point 1 m ahead becomes the next car position.
+    for (const auto & p : out->poses) {
+      if (std::fabs(p.pose.position.x - 1.0) < 0.25) {
+        ego_y += p.pose.position.y;
+        break;
+      }
+    }
+    widest = std::max(widest, ego_y);
+  }
+  REQUIRE(widest > 0.2);  // the car really moved over to pass
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture,
+  "band reports a blocked lane so the planner brakes on the lattice path",
+  "[elastic_band]")
+{
+  auto grid = make_grid();
+  add_box(grid, 15.0, 19.5, -2.9, -0.1);  // passing needs a 1.1 m swerve; the cap is 1.0 m
+  ElasticBand band(band_config(), kFootprint);
+  std::optional<nav_msgs::msg::Path> out;
+  for (int k = 0; k < 20; ++k) {
+    out = band.update(make_path(-2.0, 35.0, 0.0), grid, Pose2D{});
+  }
+  REQUIRE_FALSE(out.has_value());
+}
+
+TEST_CASE_METHOD(wato::test::TestExecutorFixture, "band forgets its old shape after a lane change", "[elastic_band]")
+{
+  auto grid = make_grid();
+  add_parked_car(grid, 15.0, 0.0);
+  ElasticBand band(band_config(), kFootprint);
+  for (int k = 0; k < 20; ++k) {
+    band.update(make_path(-2.0, 35.0, 0.0), grid, Pose2D{});
+  }
+
+  // The car is now 3.5 m to the left in the next lane, which is empty.
+  const auto out = band.update(make_path(-2.0, 35.0, 0.0), make_grid(), Pose2D{0.0, 3.5, 0.0});
+  REQUIRE(out.has_value());
+  for (const auto & p : out->poses) {
+    REQUIRE(std::fabs(p.pose.position.y) < 1e-9);
+  }
+}
+
 }  // namespace wato
