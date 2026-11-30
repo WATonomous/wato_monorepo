@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <cmath>
 #include <vector>
 
 #include <catch2/catch_all.hpp>
@@ -158,6 +159,46 @@ TEST_CASE_METHOD(
   auto result = core.find_first_collision(empty_path, make_empty_grid());
 
   REQUIRE_FALSE(result.has_value());
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture, "compute_trajectory returns poses in the path frame", "[trajectory_core][frames]")
+{
+  trajectory_planner::TrajectoryConfig cfg;
+  cfg.max_speed = 10.0;
+  cfg.max_tangential_accel = 2.0;
+  cfg.max_emergency_accel = 5.0;
+  trajectory_planner::TrajectoryCore core(cfg);
+
+  // Costmap frame sits at (100, 50) in the map, turned 90 degrees left.
+  const trajectory_planner::Pose2D costmap_in_path{100.0, 50.0, M_PI / 2.0};
+  auto traj =
+    core.compute_trajectory(make_straight_path({0.0, 4.0, 8.0}), make_empty_grid(), 10.0, 10.0, costmap_in_path);
+
+  REQUIRE(traj.points.size() == 3);
+  for (size_t i = 0; i < traj.points.size(); ++i) {
+    REQUIRE(traj.points[i].pose.position.x == Catch::Approx(100.0).margin(1e-6));
+    REQUIRE(traj.points[i].pose.position.y == Catch::Approx(50.0 + 4.0 * i).margin(1e-6));
+  }
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture, "non-lethal cost caps speed instead of compounding", "[trajectory_core][speed]")
+{
+  trajectory_planner::TrajectoryConfig cfg;
+  cfg.max_speed = 20.0;
+  cfg.max_tangential_accel = 2.0;
+  cfg.max_emergency_accel = 5.0;
+  trajectory_planner::TrajectoryCore core(cfg);
+
+  auto grid = make_empty_grid();
+  grid.data.assign(grid.data.size(), 50);  // cost 50 everywhere: half the speed limit
+  auto traj = core.compute_trajectory(make_straight_path({0.0, 4.0, 8.0, 12.0, 16.0}), grid, 20.0, 20.0);
+
+  REQUIRE(traj.points.size() == 5);
+  for (const auto & pt : traj.points) {
+    REQUIRE(pt.max_speed == Catch::Approx(10.0));  // old code: 10, 5.4, 3.4, ... down to a crawl
+  }
 }
 
 }  // namespace wato

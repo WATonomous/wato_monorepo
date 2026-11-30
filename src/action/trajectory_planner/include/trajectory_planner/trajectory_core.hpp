@@ -19,6 +19,7 @@
 
 #include "nav_msgs/msg/occupancy_grid.hpp"
 #include "nav_msgs/msg/path.hpp"
+#include "trajectory_planner/elastic_band.hpp"
 #include "wato_trajectory_msgs/msg/trajectory.hpp"
 
 namespace trajectory_planner
@@ -26,16 +27,17 @@ namespace trajectory_planner
 
 struct TrajectoryConfig
 {
-  double stop_distance;
-  double max_speed;
-  double max_tangential_accel;
-  double max_emergency_accel;
-  double max_lateral_accel;
-  double interpolation_resolution;
-  double footprint_x_min;  // rear extent (m)
-  double footprint_y_min;  // right extent (m)
-  double footprint_x_max;  // front extent (m)
-  double footprint_y_max;  // left extent (m)
+  double stop_distance = 0.0;
+  double max_speed = 0.0;
+  double max_tangential_accel = 0.0;
+  double max_emergency_accel = 0.0;
+  double max_lateral_accel = 0.0;
+  double interpolation_resolution = 0.1;
+  double footprint_x_min = 0.0;  // rear extent (m)
+  double footprint_y_min = 0.0;  // right extent (m)
+  double footprint_x_max = 0.0;  // front extent (m)
+  double footprint_y_max = 0.0;  // left extent (m)
+  ElasticBandConfig elastic_band;  // off unless enabled
 };
 
 class TrajectoryCore
@@ -46,17 +48,20 @@ public:
   /**
    * @brief Computes a velocity-profiled trajectory from a path and costmap.
    *
-   * @param path The geometric path from local planner.
+   * @param path The lattice path, already transformed into the costmap frame.
    * @param costmap The current costmap.
-   * @param limit_speed The lane speed limit (m/s). Used with config max_speed to cap velocity.
-   * @param current_speed Current vehicle speed (optional, for future smoothing).
+   * @param limit_speed The lane speed limit (m/s).
+   * @param current_speed Current vehicle speed (m/s).
+   * @param costmap_in_path Pose of the costmap frame in the path's own frame (map). Output poses are
+   *        returned in that frame, and the elastic band uses it to keep its shape between costmaps.
    * @return wato_trajectory_msgs::msg::Trajectory
    */
   wato_trajectory_msgs::msg::Trajectory compute_trajectory(
     const nav_msgs::msg::Path & path,
     const nav_msgs::msg::OccupancyGrid & costmap,
     double limit_speed,
-    double current_speed = 0.0);
+    double current_speed = 0.0,
+    const Pose2D & costmap_in_path = Pose2D{});
 
   /**
    * @brief Finds the distance to the first lethal obstacle along the path.
@@ -72,6 +77,7 @@ private:
   int8_t get_max_footprint_cost(double x, double y, double yaw, const nav_msgs::msg::OccupancyGrid & costmap) const;
 
   TrajectoryConfig config_;
+  ElasticBand band_;  // kept between costmaps; unused while config_.elastic_band.enabled is false
 };
 
 }  // namespace trajectory_planner

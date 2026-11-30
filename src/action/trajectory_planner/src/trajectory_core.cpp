@@ -18,33 +18,64 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
-
-// For pure C++ logging without node dependency, we can use iostream or rclcpp::Logger if passed.
-// For now, let's stick to safe defaults.
+#include <utility>
 
 namespace trajectory_planner
 {
 
 static constexpr int8_t LETHAL_COST = 100;
 
+namespace
+{
+// Pose from the costmap frame into the path frame (planar: x, y, yaw, like the lattice path).
+geometry_msgs::msg::Pose to_path_frame(const geometry_msgs::msg::Pose & pose, const Pose2D & costmap_in_path)
+{
+  const double c = std::cos(costmap_in_path.yaw);
+  const double s = std::sin(costmap_in_path.yaw);
+  const auto & q = pose.orientation;
+  const double yaw =
+    std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z)) + costmap_in_path.yaw;
+  geometry_msgs::msg::Pose out;
+  out.position.x = costmap_in_path.x + c * pose.position.x - s * pose.position.y;
+  out.position.y = costmap_in_path.y + s * pose.position.x + c * pose.position.y;
+  out.orientation.z = std::sin(0.5 * yaw);
+  out.orientation.w = std::cos(0.5 * yaw);
+  return out;
+}
+}  // namespace
+
 TrajectoryCore::TrajectoryCore(const TrajectoryConfig & config)
 : config_(config)
+, band_(
+    config.elastic_band,
+    FootprintBox{config.footprint_x_min, config.footprint_x_max, config.footprint_y_min, config.footprint_y_max})
 {}
 
 wato_trajectory_msgs::msg::Trajectory TrajectoryCore::compute_trajectory(
   const nav_msgs::msg::Path & path,
   const nav_msgs::msg::OccupancyGrid & costmap,
   double limit_speed,
-  double current_speed)
+  double current_speed,
+  const Pose2D & costmap_in_path)
 {
   wato_trajectory_msgs::msg::Trajectory trajectory;
   trajectory.header = path.header;
 
-  std::optional<double> obstacle_dist = find_first_collision(path, costmap);
-
   if (path.poses.empty()) {
     return trajectory;
   }
+
+  // Bend the lattice path around obstacles. Without a clear band (band off, or the gap is too narrow), plan on the
+  // lattice path, so the car brakes in its lane as before.
+  nav_msgs::msg::Path planning_path = path;
+  if (config_.elastic_band.enabled) {
+    if (auto band = band_.update(path, costmap, costmap_in_path)) {
+      planning_path = std::move(*band);
+    }
+  }
+
+  // Whatever is still in the way (on the band or the lattice path) brakes the car, as before.
+  std::optional<double> obstacle_dist = find_first_collision(planning_path, costmap);
 
   auto yaw_from_pose = [](const geometry_msgs::msg::Pose & p) {
     const auto & q = p.orientation;
@@ -54,10 +85,10 @@ wato_trajectory_msgs::msg::Trajectory TrajectoryCore::compute_trajectory(
   double effective_max_speed = std::max(0.0, limit_speed);
   double dist_along_path = 0.0;
   double prev_speed = current_speed;
-  auto prev_pos = path.poses.front().pose.position;
+  auto prev_pos = planning_path.poses.front().pose.position;
 
-  for (size_t i = 0; i < path.poses.size(); ++i) {
-    const auto & pos = path.poses[i].pose.position;
+  for (size_t i = 0; i < planning_path.poses.size(); ++i) {
+    const auto & pos = planning_path.poses[i].pose.position;
 
     double curr_dx = pos.x - prev_pos.x;
     double curr_dy = pos.y - prev_pos.y;
@@ -77,8 +108,8 @@ wato_trajectory_msgs::msg::Trajectory TrajectoryCore::compute_trajectory(
     }
 
     if (i > 0 && segment_dist > 1e-9) {
-      double yaw_curr = yaw_from_pose(path.poses[i].pose);
-      double yaw_prev = yaw_from_pose(path.poses[i - 1].pose);
+      double yaw_curr = yaw_from_pose(planning_path.poses[i].pose);
+      double yaw_prev = yaw_from_pose(planning_path.poses[i - 1].pose);
       double delta_theta = std::fabs(std::remainder(yaw_curr - yaw_prev, 2.0 * M_PI));
       if (delta_theta > 1e-6) {
         double radius = segment_dist / delta_theta;
@@ -108,19 +139,19 @@ wato_trajectory_msgs::msg::Trajectory TrajectoryCore::compute_trajectory(
       }
     }
 
-    // Scale speed down for non-lethal costmap costs
-    double yaw = yaw_from_pose(path.poses[i].pose);
+    // Cap speed in non-lethal cost. A cap, not a multiplier: multiplying compounded along a run of
+    // costed points and slowed the car to a crawl next to obstacles.
+    double yaw = yaw_from_pose(planning_path.poses[i].pose);
     int8_t cost = get_max_footprint_cost(pos.x, pos.y, yaw, costmap);
     if (cost > 0 && cost < LETHAL_COST) {
-      double cost_scale = 1.0 - static_cast<double>(cost) / LETHAL_COST;
-      target_speed *= cost_scale;
+      target_speed = std::min(target_speed, effective_max_speed * (1.0 - static_cast<double>(cost) / LETHAL_COST));
     }
 
     target_speed = std::clamp(target_speed, 0.0, effective_max_speed);
     prev_speed = target_speed;
 
     wato_trajectory_msgs::msg::TrajectoryPoint point;
-    point.pose = path.poses[i].pose;
+    point.pose = to_path_frame(planning_path.poses[i].pose, costmap_in_path);
     point.max_speed = target_speed;
     trajectory.points.push_back(point);
   }
@@ -129,8 +160,8 @@ wato_trajectory_msgs::msg::Trajectory TrajectoryCore::compute_trajectory(
   // in advance of curves, obstacles, and stops instead of braking suddenly.
   if (trajectory.points.size() >= 2) {
     for (int i = static_cast<int>(trajectory.points.size()) - 2; i >= 0; --i) {
-      double dx = path.poses[i + 1].pose.position.x - path.poses[i].pose.position.x;
-      double dy = path.poses[i + 1].pose.position.y - path.poses[i].pose.position.y;
+      double dx = planning_path.poses[i + 1].pose.position.x - planning_path.poses[i].pose.position.x;
+      double dy = planning_path.poses[i + 1].pose.position.y - planning_path.poses[i].pose.position.y;
       double seg = std::hypot(dx, dy);
       if (seg > 1e-9) {
         double next_speed = trajectory.points[i + 1].max_speed;

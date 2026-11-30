@@ -155,6 +155,14 @@ static TrajectoryConfig core_config()
   return cfg;
 }
 
+// Core with the band switched on (default band parameters).
+static TrajectoryConfig band_core_config()
+{
+  TrajectoryConfig cfg = core_config();
+  cfg.elastic_band = band_config();
+  return cfg;
+}
+
 // Largest y of band poses with x in [x0, x1].
 static double max_y(const nav_msgs::msg::Path & band, double x0, double x1)
 {
@@ -439,8 +447,8 @@ TEST_CASE_METHOD(
   wato::test::TestExecutorFixture, "band keeps the swerve as the car closes in and passes", "[elastic_band]")
 {
   // PR #508 and the prototype dropped their swerve ~4 m before the obstacle and stopped. Here the car follows the
-  // band 1 m at a time until it is well past the parked car; every band it sees must stay usable and its exact
-  // footprint, tail behind the car included, must miss the parked car.
+  // band 1 m at a time until it is well past the parked car; every band it sees must stay usable, and the
+  // footprint check along it (front edge and rear corners), tail behind the car included, must miss the parked car.
   ElasticBand band(band_config(), kFootprint);
   TrajectoryCore checker(core_config());
   double ego_x = 0.0;  // car position in the map
@@ -501,6 +509,48 @@ TEST_CASE_METHOD(wato::test::TestExecutorFixture, "band forgets its old shape af
   for (const auto & p : out->poses) {
     REQUIRE(std::fabs(p.pose.position.y) < 1e-9);
   }
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture,
+  "compute_trajectory with the band drives past a parked car",
+  "[elastic_band][trajectory_core]")
+{
+  auto grid = make_grid();
+  add_parked_car(grid, 15.0, 0.0);
+  TrajectoryCore core(band_core_config());
+
+  wato_trajectory_msgs::msg::Trajectory traj;
+  for (int k = 0; k < 20; ++k) {
+    traj = core.compute_trajectory(make_path(-2.0, 35.0, 0.0), grid, 10.0, 5.0);
+  }
+  REQUIRE(traj.points.size() == 75u);  // the band's points, not the lattice path's 38
+  for (const auto & pt : traj.points) {
+    INFO("x = " << pt.pose.position.x);
+    REQUIRE(pt.max_speed > 0.5);  // never told to stop (the swerve's own curvature slows it to ~2.4-3.4 m/s)
+  }
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture,
+  "compute_trajectory brakes on the lattice path when the band is blocked",
+  "[elastic_band][trajectory_core]")
+{
+  auto grid = make_grid();
+  add_box(grid, 15.0, 19.5, -2.9, -0.1);  // passing needs a 1.1 m swerve; the cap is 1.0 m
+  TrajectoryCore core(band_core_config());
+
+  wato_trajectory_msgs::msg::Trajectory traj;
+  for (int k = 0; k < 20; ++k) {
+    traj = core.compute_trajectory(make_path(-2.0, 35.0, 0.0), grid, 10.0, 5.0);
+  }
+  REQUIRE(traj.points.size() == 38u);  // the lattice path's own poses
+  bool stops = false;
+  for (const auto & pt : traj.points) {
+    REQUIRE(std::fabs(pt.pose.position.y) < 1e-9);  // stays in its lane
+    stops = stops || pt.max_speed == 0.0;
+  }
+  REQUIRE(stops);  // and brakes before the obstacle
 }
 
 }  // namespace wato
