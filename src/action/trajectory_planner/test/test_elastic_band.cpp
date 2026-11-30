@@ -75,6 +75,16 @@ TEST_CASE_METHOD(
   field.gradient(6.05, 0.05, gx, gy);
   REQUIRE(gx > 0.9);  // points away from the obstacle
   REQUIRE(std::fabs(gy) < 0.1);
+
+  REQUIRE(field.distance(4.05, 0.05) == Catch::Approx(1.0).margin(0.01));
+  REQUIRE(field.distance(5.05, 1.05) == Catch::Approx(1.0).margin(0.01));
+  REQUIRE(field.distance(5.05, -0.95) == Catch::Approx(1.0).margin(0.01));
+  REQUIRE(field.distance(4.45, 0.85) == Catch::Approx(1.0).margin(0.1));
+  REQUIRE(field.distance(4.45, -0.75) == Catch::Approx(1.0).margin(0.1));
+  REQUIRE(field.distance(5.65, -0.75) == Catch::Approx(1.0).margin(0.1));
+  field.gradient(5.05, -0.95, gx, gy);  // sideways component, the one the band uses
+  REQUIRE(gy < -0.9);
+  REQUIRE(std::fabs(gx) < 0.1);
 }
 
 }  // namespace wato

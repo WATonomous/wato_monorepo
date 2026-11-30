@@ -29,7 +29,7 @@ DistanceField::DistanceField(const nav_msgs::msg::OccupancyGrid & costmap, int8_
 , height_(static_cast<int>(costmap.info.height))
 {
   const size_t cells = static_cast<size_t>(width_) * static_cast<size_t>(height_);
-  if (resolution_ <= 0.0 || cells == 0 || costmap.data.size() < cells) {
+  if (!std::isfinite(resolution_) || resolution_ <= 0.0 || cells == 0 || costmap.data.size() < cells) {
     width_ = 0;
     height_ = 0;
     return;
@@ -47,13 +47,11 @@ DistanceField::DistanceField(const nav_msgs::msg::OccupancyGrid & costmap, int8_
   }
   auto at = [this](int x, int y) -> float & { return dist_[static_cast<size_t>(y) * width_ + x]; };
 
+  // Accumulate in a local and write once: writing back after every min stops the compiler keeping d in a register.
   // Forward pass: neighbours left, down-left, down, down-right.
   for (int y = 0; y < height_; ++y) {
     for (int x = 0; x < width_; ++x) {
-      float & d = at(x, y);
-      if (x > 0) {
-        d = std::min(d, at(x - 1, y) + straight);
-      }
+      float d = at(x, y);
       if (y > 0) {
         d = std::min(d, at(x, y - 1) + straight);
         if (x > 0) {
@@ -63,15 +61,16 @@ DistanceField::DistanceField(const nav_msgs::msg::OccupancyGrid & costmap, int8_
           d = std::min(d, at(x + 1, y - 1) + diagonal);
         }
       }
+      if (x > 0) {
+        d = std::min(d, at(x - 1, y) + straight);  // last: reads the cell written just before this one
+      }
+      at(x, y) = d;
     }
   }
   // Backward pass: the mirrored neighbours.
   for (int y = height_ - 1; y >= 0; --y) {
     for (int x = width_ - 1; x >= 0; --x) {
-      float & d = at(x, y);
-      if (x + 1 < width_) {
-        d = std::min(d, at(x + 1, y) + straight);
-      }
+      float d = at(x, y);
       if (y + 1 < height_) {
         d = std::min(d, at(x, y + 1) + straight);
         if (x + 1 < width_) {
@@ -81,10 +80,14 @@ DistanceField::DistanceField(const nav_msgs::msg::OccupancyGrid & costmap, int8_
           d = std::min(d, at(x - 1, y + 1) + diagonal);
         }
       }
+      if (x + 1 < width_) {
+        d = std::min(d, at(x + 1, y) + straight);  // last: reads the cell written just before this one
+      }
+      at(x, y) = d;
     }
   }
   for (auto & d : dist_) {
-    d = std::min(d, cap) * static_cast<float>(resolution_);
+    d *= static_cast<float>(resolution_);
   }
 }
 

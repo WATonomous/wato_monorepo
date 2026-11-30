@@ -27,6 +27,12 @@ namespace trajectory_planner
  *
  * ponytail: two-pass chamfer (steps 1 and sqrt(2)) overestimates by up to ~8% off the grid axes.
  * Swap in an exact Euclidean transform if band clearances need to be tighter.
+ * The overestimate is relative to the distance: about 0.15 m at 1.9 m.
+ *
+ * The distance is 0 everywhere inside an obstacle, so gradient() is zero more than one cell inside one: there is no
+ * push direction there. gradient() samples +-1 cell, so callers should cap max_distance at least one cell beyond the
+ * largest distance they act on, or the cap plateau flattens the gradient. Within one cell of the grid edge it reads
+ * the cap outside the grid and points outward.
  */
 class DistanceField
 {
