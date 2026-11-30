@@ -162,7 +162,9 @@ TEST_CASE_METHOD(
 }
 
 TEST_CASE_METHOD(
-  wato::test::TestExecutorFixture, "compute_trajectory returns poses in the path frame", "[trajectory_core][frames]")
+  wato::test::TestExecutorFixture,
+  "compute_trajectory leaves poses in the input path's frame",
+  "[trajectory_core][frames]")
 {
   trajectory_planner::TrajectoryConfig cfg;
   cfg.max_speed = 10.0;
@@ -170,17 +172,18 @@ TEST_CASE_METHOD(
   cfg.max_emergency_accel = 5.0;
   trajectory_planner::TrajectoryCore core(cfg);
 
-  // Costmap frame sits at (100, 50) in the map, turned 90 degrees left.
+  // Costmap frame sits at (100, 50) in the map, turned 90 degrees left. The core's output stays in the input
+  // path's frame (the costmap frame), so this pose is ignored for it; the node maps the output back to the map.
   const trajectory_planner::Pose2D costmap_in_path{100.0, 50.0, M_PI / 2.0};
   auto traj =
     core.compute_trajectory(make_straight_path({0.0, 4.0, 8.0}), make_empty_grid(), 10.0, 10.0, costmap_in_path);
 
   REQUIRE(traj.points.size() == 3);
   for (size_t i = 0; i < traj.points.size(); ++i) {
-    REQUIRE(traj.points[i].pose.position.x == Catch::Approx(100.0).margin(1e-6));
-    REQUIRE(traj.points[i].pose.position.y == Catch::Approx(50.0 + 4.0 * i).margin(1e-6));
+    REQUIRE(traj.points[i].pose.position.x == Catch::Approx(4.0 * i).margin(1e-9));
+    REQUIRE(traj.points[i].pose.position.y == Catch::Approx(0.0).margin(1e-9));
     const auto & q = traj.points[i].pose.orientation;
-    REQUIRE(std::atan2(2.0 * q.w * q.z, 1.0 - 2.0 * q.z * q.z) == Catch::Approx(M_PI / 2.0).margin(1e-6));
+    REQUIRE(std::atan2(2.0 * q.w * q.z, 1.0 - 2.0 * q.z * q.z) == Catch::Approx(0.0).margin(1e-9));
   }
 }
 
@@ -209,7 +212,7 @@ TEST_CASE_METHOD(
   "non-lethal cost still multiplies speed when the band is off",
   "[trajectory_core][speed]")
 {
-  // Unchanged from main on purpose: the real car runs with the band off.
+  // Kept on purpose: the real car runs with the band off.
   trajectory_planner::TrajectoryConfig cfg;
   cfg.max_speed = 20.0;
   cfg.max_tangential_accel = 2.0;

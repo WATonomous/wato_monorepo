@@ -57,6 +57,7 @@ struct Station
 {
   double x;  // point on the lattice path (costmap frame)
   double y;
+  double z;  // height of the lattice path here (kept so the caller's 3-D transform round-trips)
   double nx;  // left normal
   double ny;
   double s;  // arc length from the path start (m)
@@ -79,7 +80,7 @@ std::vector<Station> resample(const nav_msgs::msg::Path & path, double spacing)
     const double ty = (b.y - a.y) / length;
     while (next <= segment_start + length + 1e-9 && stations.size() < MAX_STATIONS) {
       const double u = next - segment_start;
-      stations.push_back({a.x + u * tx, a.y + u * ty, -ty, tx, next});
+      stations.push_back({a.x + u * tx, a.y + u * ty, a.z + (u / length) * (b.z - a.z), -ty, tx, next});
       next += spacing;
     }
     segment_start += length;
@@ -258,6 +259,7 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
     pose.header = path.header;
     pose.pose.position.x = b[0];
     pose.pose.position.y = b[1];
+    pose.pose.position.z = stations[i].z;
     pose.pose.orientation.z = std::sin(0.5 * heading);
     pose.pose.orientation.w = std::cos(0.5 * heading);
     band.poses.push_back(pose);

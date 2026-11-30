@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -228,6 +229,7 @@ void TrajectoryPlannerNode::update_trajectory()
   // Transform path to costmap frame if the frames differ
   nav_msgs::msg::Path transformed_path = *latest_path_;
   Pose2D costmap_in_path;  // identity when the path is already in the costmap frame
+  std::optional<geometry_msgs::msg::TransformStamped> path_to_costmap;  // set when the frames differ
   if (latest_path_->header.frame_id != latest_costmap_->header.frame_id) {
     try {
       // Check if transform is available before attempting lookup
@@ -257,15 +259,15 @@ void TrajectoryPlannerNode::update_trajectory()
         transformed_path.poses.push_back(transformed_pose);
       }
 
-      // Pose of the costmap frame in the path frame: the inverse of `transform`, so both directions use the
-      // same TF sample. The core returns poses in the path frame with it, and the elastic band uses it to
-      // keep its shape from one costmap to the next.
+      // Pose of the costmap frame in the path frame (planar): the elastic band uses it to keep its shape from one
+      // costmap to the next.
       const auto & t = transform.transform.translation;
       const auto & q = transform.transform.rotation;
       const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
       costmap_in_path.yaw = -yaw;
       costmap_in_path.x = -(std::cos(yaw) * t.x + std::sin(yaw) * t.y);
       costmap_in_path.y = -(-std::sin(yaw) * t.x + std::cos(yaw) * t.y);
+      path_to_costmap = transform;
     } catch (const tf2::TransformException & ex) {
       RCLCPP_ERROR(get_logger(), "Transform error: %s", ex.what());
       return;
@@ -278,7 +280,19 @@ void TrajectoryPlannerNode::update_trajectory()
   auto traj =
     core_->compute_trajectory(transformed_path, *latest_costmap_, limit_speed, current_speed_mps, costmap_in_path);
 
-  // Poses come back in the path frame (map) so the trajectory doesn't drift with the ego frame
+  // Back to the path frame (map) with the exact inverse of the 3-D TF used above, so poses on the lattice path
+  // come back unchanged even with roll and pitch, and the trajectory doesn't drift with the ego frame.
+  if (path_to_costmap) {
+    tf2::Transform forward;
+    tf2::fromMsg(path_to_costmap->transform, forward);
+    geometry_msgs::msg::TransformStamped back;
+    back.transform = tf2::toMsg(forward.inverse());
+    for (auto & point : traj.points) {
+      geometry_msgs::msg::Pose in_path_frame;
+      tf2::doTransform(point.pose, in_path_frame, back);
+      point.pose = in_path_frame;
+    }
+  }
   traj.header.frame_id = latest_path_->header.frame_id;
 
   // Publish trajectory

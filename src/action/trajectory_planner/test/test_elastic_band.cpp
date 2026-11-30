@@ -558,7 +558,8 @@ TEST_CASE_METHOD(
   "compute_trajectory keeps the swerve fixed in the map when the car moves",
   "[elastic_band][trajectory_core]")
 {
-  // The core must give the band the costmap's pose in the map and return poses in the map. Learn the swerve, then
+  // The core must give the band the costmap's pose in the map (the output is converted back here, as the node does).
+  // Learn the swerve, then
   // move and turn the car 10 m over an empty costmap: only a band kept in the map is still beside the parked car.
   TrajectoryCore core(band_core_config());
   const Pose2D first{0.0, 0.0, 0.1};
@@ -572,8 +573,10 @@ TEST_CASE_METHOD(
   const auto traj = core.compute_trajectory(make_map_path(8.0, 45.0, second), make_grid(), 10.0, 5.0, second);
   double y_at_17 = -1e9;
   for (const auto & pt : traj.points) {
-    if (std::fabs(pt.pose.position.x - 17.0) < 0.26) {  // map frame
-      y_at_17 = pt.pose.position.y;
+    const double mx = second.x + std::cos(second.yaw) * pt.pose.position.x - std::sin(second.yaw) * pt.pose.position.y;
+    const double my = second.y + std::sin(second.yaw) * pt.pose.position.x + std::cos(second.yaw) * pt.pose.position.y;
+    if (std::fabs(mx - 17.0) < 0.26) {
+      y_at_17 = my;
     }
   }
   REQUIRE(y_at_17 > 0.5);  // still swerved left beside the parked car's map position
@@ -644,6 +647,22 @@ TEST_CASE_METHOD(
   add_box(blocked, 22.0 - 16.0, 26.0 - 16.0, -0.5 - car_y, 2.5 - car_y);
   const auto next = band.update(make_path(-4.0, 35.0, -car_y), blocked, Pose2D{16.0, car_y, 0.0});
   REQUIRE(next.has_value());  // the band, not the lattice path through the parked car beside us
+}
+
+TEST_CASE_METHOD(wato::test::TestExecutorFixture, "band poses keep the lattice path's height", "[elastic_band]")
+{
+  // In a tilted vehicle frame the lattice path's z varies; band poses must carry it so the node's 3-D inverse
+  // transform returns them exactly.
+  auto path = make_path(-2.0, 35.0, 0.0);
+  for (auto & p : path.poses) {
+    p.pose.position.z = 0.3 + 0.01 * p.pose.position.x;
+  }
+  ElasticBand band(band_config(), kFootprint);
+  const auto out = band.update(path, make_grid(), Pose2D{});
+  REQUIRE(out.has_value());
+  for (const auto & p : out->poses) {
+    REQUIRE(p.pose.position.z == Catch::Approx(0.3 + 0.01 * p.pose.position.x).margin(1e-9));
+  }
 }
 
 }  // namespace wato

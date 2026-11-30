@@ -23,25 +23,6 @@ namespace trajectory_planner
 
 static constexpr int8_t LETHAL_COST = 100;
 
-namespace
-{
-// Pose from the costmap frame into the path frame (planar: x, y, yaw, like the lattice path).
-geometry_msgs::msg::Pose to_path_frame(const geometry_msgs::msg::Pose & pose, const Pose2D & costmap_in_path)
-{
-  const double c = std::cos(costmap_in_path.yaw);
-  const double s = std::sin(costmap_in_path.yaw);
-  const auto & q = pose.orientation;
-  const double yaw =
-    std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z)) + costmap_in_path.yaw;
-  geometry_msgs::msg::Pose out;
-  out.position.x = costmap_in_path.x + c * pose.position.x - s * pose.position.y;
-  out.position.y = costmap_in_path.y + s * pose.position.x + c * pose.position.y;
-  out.orientation.z = std::sin(0.5 * yaw);
-  out.orientation.w = std::cos(0.5 * yaw);
-  return out;
-}
-}  // namespace
-
 TrajectoryCore::TrajectoryCore(const TrajectoryConfig & config)
 : config_(config)
 , band_(
@@ -138,7 +119,7 @@ wato_trajectory_msgs::msg::Trajectory TrajectoryCore::compute_trajectory(
     }
 
     // Slow down in non-lethal cost. With the band on, cap the speed instead of multiplying: on the band's 0.5 m
-    // spacing the multiplier compounds into a crawl beside obstacles. With the band off (the real car) keep main's
+    // spacing the multiplier compounds into a crawl beside obstacles. With the band off (the real car) keep the
     // multiplier, so behaviour near pedestrians is unchanged until the cap has been tested on the car.
     double yaw = yaw_from_pose(planning_path.poses[i].pose);
     int8_t cost = get_max_footprint_cost(pos.x, pos.y, yaw, costmap);
@@ -155,7 +136,7 @@ wato_trajectory_msgs::msg::Trajectory TrajectoryCore::compute_trajectory(
     prev_speed = target_speed;
 
     wato_trajectory_msgs::msg::TrajectoryPoint point;
-    point.pose = to_path_frame(planning_path.poses[i].pose, costmap_in_path);
+    point.pose = planning_path.poses[i].pose;
     point.max_speed = target_speed;
     trajectory.points.push_back(point);
   }

@@ -52,11 +52,9 @@ public:
    * @param costmap The current costmap.
    * @param limit_speed The lane speed limit (m/s).
    * @param current_speed Current vehicle speed (m/s).
-   * @param costmap_in_path Pose of the costmap frame in the path's own frame (map). Output poses are
-   *        returned in that frame, and the elastic band uses it to keep its shape between costmaps.
-   *        Required when the band is enabled.
-   * @return Trajectory with poses in the path's own frame; its header is the input path's, so the caller sets
-   *         frame_id.
+   * @param costmap_in_path Pose of the costmap frame in the path's own frame (map). The elastic band uses it
+   *        to keep its shape between costmaps. Required when the band is enabled.
+   * @return Trajectory in the same frame as `path` (the costmap frame); the caller maps it back to the path's frame.
    */
   wato_trajectory_msgs::msg::Trajectory compute_trajectory(
     const nav_msgs::msg::Path & path,
