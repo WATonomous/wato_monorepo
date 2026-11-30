@@ -267,14 +267,15 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
       {costmap_in_path.x + cos_yaw * b[0] - sin_yaw * b[1], costmap_in_path.y + sin_yaw * b[0] + cos_yaw * b[1]});
   }
   // What the caller plans on. While the vehicle is still near the lattice path, a blocked band falls back to it (brake
-  // in lane), and after a block the band must stay clear for REENTRY_UPDATES before it is used again. Once the
-  // vehicle is swerved, a blocked band is still returned so the collision check brakes along it: the lattice path
-  // beside an obstacle being passed runs through it.
+  // in lane) and arms the debounce: the band must then stay clear for REENTRY_UPDATES before it is used again. Once
+  // the vehicle is swerved, a blocked band is still returned so the collision check brakes along it (the lattice path
+  // beside an obstacle being passed runs through it), and the debounce is not armed: it only counts down near the
+  // lattice path, so an armed one would later drop the band right after the pass.
   const bool near_lattice = std::fabs(ego_offset) <= SWERVE_THRESHOLD;
   if (!clear) {
     usable_ = false;
-    reentry_wait_ = REENTRY_UPDATES;
     if (near_lattice) {
+      reentry_wait_ = REENTRY_UPDATES;
       return std::nullopt;
     }
     return band;
@@ -284,6 +285,7 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
     return std::nullopt;
   }
   usable_ = true;
+  reentry_wait_ = 0;
   return band;
 }
 

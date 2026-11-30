@@ -559,8 +559,8 @@ TEST_CASE_METHOD(
   "[elastic_band][trajectory_core]")
 {
   // The core must give the band the costmap's pose in the map (the output is converted back here, as the node does).
-  // Learn the swerve, then
-  // move and turn the car 10 m over an empty costmap: only a band kept in the map is still beside the parked car.
+  // Learn the swerve, then move and turn the car 10 m over an empty costmap: only a band kept in the map is still
+  // beside the parked car.
   TrajectoryCore core(band_core_config());
   const Pose2D first{0.0, 0.0, 0.1};
   auto grid = make_grid();
@@ -662,6 +662,43 @@ TEST_CASE_METHOD(wato::test::TestExecutorFixture, "band poses keep the lattice p
   REQUIRE(out.has_value());
   for (const auto & p : out->poses) {
     REQUIRE(p.pose.position.z == Catch::Approx(0.3 + 0.01 * p.pose.position.x).margin(1e-9));
+  }
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture,
+  "band stays in use after a block mid-swerve clears and the car returns to its lane",
+  "[elastic_band]")
+{
+  // A block while swerved must not leave the re-entry debounce armed: once the car is back near the lattice path after
+  // the pass, falling back to it would put the footprint behind the car on the parked car and stop the car dead.
+  ElasticBand band(band_config(), kFootprint);
+  double ego_x = 0.0;
+  double ego_y = 0.0;
+  bool seen_swerve = false;
+  for (int step = 0; step <= 30; ++step, ego_x += 1.0) {
+    auto grid = make_grid();
+    add_parked_car(grid, 15.0 - ego_x, -ego_y);
+    if (step >= 16 && step <= 18) {
+      add_box(grid, 22.0 - ego_x, 26.0 - ego_x, -0.5 - ego_y, 2.5 - ego_y);  // briefly blocks the way on
+    }
+    const auto path = make_path(-2.0, 35.0, -ego_y);
+    std::optional<nav_msgs::msg::Path> out;
+    for (int k = 0; k < 3; ++k) {
+      out = band.update(path, grid, Pose2D{ego_x, ego_y, 0.0});
+      INFO("step " << step << " update " << k << ", car at map (" << ego_x << ", " << ego_y << ")");
+      if (seen_swerve) {
+        REQUIRE(out.has_value());
+      }
+    }
+    REQUIRE(out.has_value());
+    for (const auto & p : out->poses) {
+      if (std::fabs(p.pose.position.x - 1.0) < 0.25) {
+        ego_y += p.pose.position.y;
+        break;
+      }
+    }
+    seen_swerve = seen_swerve || ego_y > 0.5;
   }
 }
 
