@@ -69,21 +69,20 @@ struct ElasticBandConfig
 class ElasticBand
 {
 public:
-  /// @throws std::invalid_argument if spacing <= 0, or iterations, step_gain, max_step or max_lateral_offset is
-  /// negative.
+  /// @throws std::invalid_argument if spacing <= 0, iterations is outside [0, 1000], or step_gain, max_step,
+  /// max_lateral_offset, influence_distance or a k_ gain is negative.
   ElasticBand(const ElasticBandConfig & config, const FootprintBox & footprint);
 
   /**
    * @param path Lattice path in the costmap frame. The vehicle is at the costmap frame origin.
    * @param costmap Costmap; cells >= 100 are obstacles.
    * @param costmap_in_path Pose of the costmap frame in the path frame (map). Carries the band between calls.
-   * @return The band in the costmap frame, one pose every `spacing` m. nullopt when the path is too short, or when
-   *         the part of the band that swerves (more than 0.5 m off the lattice path) is not clear: some footprint
-   *         circle there overlaps an obstacle. While the band is in use it tolerates circle clearance down to -0.15 m
-   *         so marginal passes don't flicker; after a nullopt or reset() it must be fully clear (>= 0) again. After
-   *         a blocked update the band must stay clear for 10 updates before it is used again, so a band that keeps
-   *         hitting an obstacle doesn't flicker. On nullopt plan on the lattice path, so the vehicle brakes in its
-   *         lane. Obstacles the band does not swerve around are left to a collision check along the band.
+   * @return The band in the costmap frame, one pose every `spacing` m; nullopt means "plan on the lattice path".
+   *         nullopt when the path is too short, or while the vehicle is still near the lattice path and either the
+   *         swerving part of the band (stations off the path by more than the swerve threshold) overlaps an obstacle,
+   *         or the band was blocked within the last few updates (debounce). Once the vehicle is swerved, a blocked band
+   *         is still returned so the caller's collision check brakes along it. Circle clearance must be >= 0 to start
+   *         using the band, and may drop to -0.15 m while it is in use, so marginal passes don't flicker.
    */
   std::optional<nav_msgs::msg::Path> update(
     const nav_msgs::msg::Path & path, const nav_msgs::msg::OccupancyGrid & costmap, const Pose2D & costmap_in_path);

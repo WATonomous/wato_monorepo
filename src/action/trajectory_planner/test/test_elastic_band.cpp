@@ -446,7 +446,7 @@ TEST_CASE_METHOD(wato::test::TestExecutorFixture, "band skips a broken path segm
 TEST_CASE_METHOD(
   wato::test::TestExecutorFixture, "band keeps the swerve as the car closes in and passes", "[elastic_band]")
 {
-  // PR #508 and the prototype dropped their swerve ~4 m before the obstacle and stopped. Here the car follows the
+  // An earlier approach dropped its swerve ~4 m before the obstacle and stopped. Here the car follows the
   // band 1 m at a time until it is well past the parked car; every band it sees must stay usable, and the
   // footprint check along it (front edge and rear corners), tail behind the car included, must miss the parked car.
   ElasticBand band(band_config(), kFootprint);
@@ -593,6 +593,57 @@ TEST_CASE_METHOD(
     ++waited;
   }
   REQUIRE(waited == 10);
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture, "band needs a fully clear update to come back after being blocked", "[elastic_band]")
+{
+  // After a block the band must be fully clear again (circle clearance >= 0) before it is used; the -0.15 m tolerance
+  // only applies while it is in use. A clear update during the debounce must not lower that bar.
+  auto blocked = make_grid();
+  add_box(blocked, 15.0, 19.5, -2.9, -0.1);  // needs more than the 1.0 m cap
+  auto marginal = make_grid();
+  add_box(marginal, 15.0, 19.5, -2.9, -0.3);  // at the cap the circles overlap by ~0.07 m: inside the tolerance
+  ElasticBand band(band_config(), kFootprint);
+  const auto path = make_path(-2.0, 35.0, 0.0);
+  for (int k = 0; k < 5; ++k) {
+    band.update(path, blocked, Pose2D{});
+  }
+  band.update(path, make_grid(), Pose2D{});  // one clear update during the debounce
+  for (int k = 0; k < 20; ++k) {
+    REQUIRE_FALSE(band.update(path, marginal, Pose2D{}).has_value());
+  }
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture,
+  "band stays in use when blocked mid-swerve so the car brakes on it",
+  "[elastic_band]")
+{
+  // Beside the parked car the lattice path runs through it. If the swerve gets blocked further on, the plan must stay
+  // on the band (and brake there) instead of jumping back onto the lattice path.
+  auto grid = make_grid();
+  add_parked_car(grid, 15.0, 0.0);
+  ElasticBand band(band_config(), kFootprint);
+  std::optional<nav_msgs::msg::Path> out;
+  for (int k = 0; k < 20; ++k) {
+    out = band.update(make_path(-2.0, 35.0, 0.0), grid, Pose2D{});
+  }
+  REQUIRE(out.has_value());
+  double car_y = 0.0;  // the band beside the parked car, where the car now is
+  for (const auto & p : out->poses) {
+    if (std::fabs(p.pose.position.x - 16.0) < 0.01) {
+      car_y = p.pose.position.y;
+    }
+  }
+  REQUIRE(car_y > 0.5);
+
+  // Car at map (16, car_y); something now blocks the way on: map box x 22..26, y -0.5..2.5.
+  auto blocked = make_grid();
+  add_parked_car(blocked, 15.0 - 16.0, -car_y);
+  add_box(blocked, 22.0 - 16.0, 26.0 - 16.0, -0.5 - car_y, 2.5 - car_y);
+  const auto next = band.update(make_path(-4.0, 35.0, -car_y), blocked, Pose2D{16.0, car_y, 0.0});
+  REQUIRE(next.has_value());  // the band, not the lattice path through the parked car beside us
 }
 
 }  // namespace wato

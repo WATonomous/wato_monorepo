@@ -15,10 +15,13 @@
 #include "trajectory_planner/elastic_band.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <stdexcept>
+#include <vector>
 
 #include "trajectory_planner/distance_field.hpp"
 
@@ -37,10 +40,10 @@ constexpr double WARM_START_REACH = 0.5;
 constexpr double CAP_TAPER = 0.2;
 // Upper bound on band length, so a garbage path cannot stall the costmap callback.
 constexpr size_t MAX_STATIONS = 400;
-// Only stations swerved more than this off the lattice path decide whether the band is usable. An obstacle the band
-// does not swerve around (a queue across the lane further on) is left to the collision check along the band.
-// Above the up to ~0.5 m that grid-snapped gradients slide a band sideways at a car stopped across the lane when
-// the costmap is yawed against it.
+// Only stations swerved more than this off the lattice path decide whether the band is usable, and while the vehicle
+// is within this of the lattice path a blocked band falls back to it. An obstacle the band does not swerve around (a
+// queue across the lane) is left to the collision check along the band. Grid-snapped gradients slide a band sideways
+// by up to about this much at a car stopped across the lane when the costmap is yawed against it.
 constexpr double SWERVE_THRESHOLD = 0.5;
 // Hysteresis on footprint-circle clearance (m): usable from >= 0, stays usable down to -this, so a marginal pass
 // doesn't flicker between band and lattice path. The exact footprint check along the band has the last word.
@@ -88,12 +91,13 @@ std::vector<Station> resample(const nav_msgs::msg::Path & path, double spacing)
 ElasticBand::ElasticBand(const ElasticBandConfig & config, const FootprintBox & footprint)
 : config_(config)
 {
-  if (
-    !(config.spacing > 0.0) || config.iterations < 0 || !(config.step_gain >= 0.0) || !(config.max_step >= 0.0) ||
-    !(config.max_lateral_offset >= 0.0))
-  {
+  const bool non_negative = config.step_gain >= 0.0 && config.max_step >= 0.0 && config.max_lateral_offset >= 0.0 &&
+                            config.influence_distance >= 0.0 && config.k_contraction >= 0.0 &&
+                            config.k_repulsion >= 0.0 && config.k_anchor >= 0.0;
+  if (!(config.spacing > 0.0) || config.iterations < 0 || config.iterations > 1000 || !non_negative) {
     throw std::invalid_argument(
-      "ElasticBandConfig: spacing must be > 0; iterations, step_gain, max_step, max_lateral_offset must be >= 0");
+      "ElasticBandConfig: spacing must be > 0, iterations in [0, 1000], and step_gain, max_step, max_lateral_offset, "
+      "influence_distance and the k_ gains >= 0");
   }
   const double length = footprint.x_max - footprint.x_min;
   const double width = footprint.y_max - footprint.y_min;
@@ -241,7 +245,6 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
       clear = clearance(i, gx, gy) >= min_clearance;
     }
   }
-  usable_ = clear;
 
   nav_msgs::msg::Path band;
   band.header = path.header;
@@ -261,14 +264,24 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
     previous_band_.push_back(
       {costmap_in_path.x + cos_yaw * b[0] - sin_yaw * b[1], costmap_in_path.y + sin_yaw * b[0] + cos_yaw * b[1]});
   }
+  // What the caller plans on. While the vehicle is still near the lattice path, a blocked band falls back to it (brake
+  // in lane), and after a block the band must stay clear for REENTRY_UPDATES before it is used again. Once the
+  // vehicle is swerved, a blocked band is still returned so the collision check brakes along it: the lattice path
+  // beside an obstacle being passed runs through it.
+  const bool near_lattice = std::fabs(ego_offset) <= SWERVE_THRESHOLD;
   if (!clear) {
+    usable_ = false;
     reentry_wait_ = REENTRY_UPDATES;
-    return std::nullopt;
+    if (near_lattice) {
+      return std::nullopt;
+    }
+    return band;
   }
-  if (reentry_wait_ > 0) {
+  if (reentry_wait_ > 0 && near_lattice) {
     --reentry_wait_;
     return std::nullopt;
   }
+  usable_ = true;
   return band;
 }
 
