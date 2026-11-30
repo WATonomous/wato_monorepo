@@ -15,7 +15,9 @@
 #include "trajectory_planner/trajectory_planner_node.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 #include "rclcpp_components/register_node_macro.hpp"
@@ -56,6 +58,18 @@ TrajectoryPlannerNode::TrajectoryPlannerNode(const rclcpp::NodeOptions & options
   declare_parameter("footprint_y_min", -1.2);
   declare_parameter("footprint_x_max", 3.5);
   declare_parameter("footprint_y_max", 1.2);
+
+  // Elastic band around obstacles (Quinlan & Khatib 1993). Off unless eb_enabled.
+  declare_parameter("eb_enabled", false);
+  declare_parameter("eb_spacing", 0.5);
+  declare_parameter("eb_iterations", 15);
+  declare_parameter("eb_influence_distance", 0.5);
+  declare_parameter("eb_k_contraction", 4.0);
+  declare_parameter("eb_k_repulsion", 2.0);
+  declare_parameter("eb_k_anchor", 0.1);
+  declare_parameter("eb_step_gain", 0.05);
+  declare_parameter("eb_max_step", 0.1);
+  declare_parameter("eb_max_lateral_offset", 1.0);
 }
 
 TrajectoryPlannerNode::CallbackReturn TrajectoryPlannerNode::on_configure(const rclcpp_lifecycle::State &)
@@ -85,12 +99,27 @@ TrajectoryPlannerNode::CallbackReturn TrajectoryPlannerNode::on_configure(const 
   config.footprint_y_min = get_parameter("footprint_y_min").as_double();
   config.footprint_x_max = get_parameter("footprint_x_max").as_double();
   config.footprint_y_max = get_parameter("footprint_y_max").as_double();
+  config.elastic_band.enabled = get_parameter("eb_enabled").as_bool();
+  config.elastic_band.spacing = get_parameter("eb_spacing").as_double();
+  config.elastic_band.iterations = static_cast<int>(get_parameter("eb_iterations").as_int());
+  config.elastic_band.influence_distance = get_parameter("eb_influence_distance").as_double();
+  config.elastic_band.k_contraction = get_parameter("eb_k_contraction").as_double();
+  config.elastic_band.k_repulsion = get_parameter("eb_k_repulsion").as_double();
+  config.elastic_band.k_anchor = get_parameter("eb_k_anchor").as_double();
+  config.elastic_band.step_gain = get_parameter("eb_step_gain").as_double();
+  config.elastic_band.max_step = get_parameter("eb_max_step").as_double();
+  config.elastic_band.max_lateral_offset = get_parameter("eb_max_lateral_offset").as_double();
   // footprint_frame stored for documentation; bounding box is defined in vehicle body frame
   // aligned with path pose orientation at runtime
   std::string footprint_frame = get_parameter("footprint_frame").as_string();
   (void)footprint_frame;  // used as configuration documentation; TF lookup deferred
 
-  core_ = std::make_unique<TrajectoryCore>(config);
+  try {
+    core_ = std::make_unique<TrajectoryCore>(config);
+  } catch (const std::invalid_argument & e) {
+    RCLCPP_ERROR(get_logger(), "Invalid elastic band parameters: %s", e.what());
+    return CallbackReturn::FAILURE;
+  }
 
   // Publishers — activated separately in on_activate
   traj_pub_ = create_publisher<wato_trajectory_msgs::msg::Trajectory>(traj_pub_topic, 10);
@@ -198,6 +227,7 @@ void TrajectoryPlannerNode::update_trajectory()
 
   // Transform path to costmap frame if the frames differ
   nav_msgs::msg::Path transformed_path = *latest_path_;
+  Pose2D costmap_in_path;  // identity when the path is already in the costmap frame
   if (latest_path_->header.frame_id != latest_costmap_->header.frame_id) {
     try {
       // Check if transform is available before attempting lookup
@@ -226,6 +256,16 @@ void TrajectoryPlannerNode::update_trajectory()
         tf2::doTransform(pose, transformed_pose, transform);
         transformed_path.poses.push_back(transformed_pose);
       }
+
+      // Pose of the costmap frame in the path frame: the inverse of `transform`, so both directions use the
+      // same TF sample. The core returns poses in the path frame with it, and the elastic band uses it to
+      // keep its shape from one costmap to the next.
+      const auto & t = transform.transform.translation;
+      const auto & q = transform.transform.rotation;
+      const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+      costmap_in_path.yaw = -yaw;
+      costmap_in_path.x = -(std::cos(yaw) * t.x + std::sin(yaw) * t.y);
+      costmap_in_path.y = -(-std::sin(yaw) * t.x + std::cos(yaw) * t.y);
     } catch (const tf2::TransformException & ex) {
       RCLCPP_ERROR(get_logger(), "Transform error: %s", ex.what());
       return;
@@ -235,13 +275,11 @@ void TrajectoryPlannerNode::update_trajectory()
   // Use lane speed limit if available, otherwise fall back to config max_speed
   double limit_speed = has_speed_limit_ ? current_speed_limit_mps_ : get_parameter("max_speed").as_double();
   if (bt_requested_behaviour == "standby") limit_speed = 0.0;
-  auto traj = core_->compute_trajectory(transformed_path, *latest_costmap_, limit_speed, current_speed_mps);
+  auto traj =
+    core_->compute_trajectory(transformed_path, *latest_costmap_, limit_speed, current_speed_mps, costmap_in_path);
 
-  // Publish trajectory in the original path frame (map) so it doesn't drift with the ego frame
+  // Poses come back in the path frame (map) so the trajectory doesn't drift with the ego frame
   traj.header.frame_id = latest_path_->header.frame_id;
-  for (size_t i = 0; i < traj.points.size() && i < latest_path_->poses.size(); ++i) {
-    traj.points[i].pose = latest_path_->poses[i].pose;
-  }
 
   // Publish trajectory
   traj_pub_->publish(traj);

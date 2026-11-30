@@ -76,6 +76,17 @@
     footprint_x_max: 3.5
     footprint_y_max: 1.2
 
+    eb_enabled: true
+    eb_spacing: 0.5
+    eb_iterations: 15
+    eb_influence_distance: 0.5
+    eb_k_contraction: 4.0
+    eb_k_repulsion: 2.0
+    eb_k_anchor: 0.1
+    eb_step_gain: 0.05
+    eb_max_step: 0.1
+    eb_max_lateral_offset: 1.0
+
 # =============================================================================
 # Lattice Planning Markers
 # =============================================================================
