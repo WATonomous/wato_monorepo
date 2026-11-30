@@ -14,6 +14,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <stdexcept>
 #include <vector>
 
 #include <catch2/catch_all.hpp>
@@ -75,6 +77,45 @@ static nav_msgs::msg::Path make_path(double x0, double x1, double y)
     pose.pose.position.x = x;
     pose.pose.position.y = y;
     pose.pose.orientation.w = 1.0;
+    path.poses.push_back(pose);
+  }
+  return path;
+}
+
+// Mark cells whose centre, moved into the map from a car at `car`, lies in the map box [x0, x1] x [y0, y1].
+static void add_map_box(
+  nav_msgs::msg::OccupancyGrid & grid, const Pose2D & car, double x0, double x1, double y0, double y1)
+{
+  const double res = grid.info.resolution;
+  const double c = std::cos(car.yaw);
+  const double s = std::sin(car.yaw);
+  for (unsigned cy = 0; cy < grid.info.height; ++cy) {
+    for (unsigned cx = 0; cx < grid.info.width; ++cx) {
+      const double x = grid.info.origin.position.x + (cx + 0.5) * res;
+      const double y = grid.info.origin.position.y + (cy + 0.5) * res;
+      const double mx = car.x + c * x - s * y;
+      const double my = car.y + s * x + c * y;
+      if (mx >= x0 && mx <= x1 && my >= y0 && my <= y1) {
+        grid.data[cy * grid.info.width + cx] = 100;
+      }
+    }
+  }
+}
+
+// Map path along y = 0 from map x0 to x1 (one pose per metre), as seen from a car at `car`.
+static nav_msgs::msg::Path make_map_path(double x0, double x1, const Pose2D & car)
+{
+  nav_msgs::msg::Path path;
+  const double c = std::cos(car.yaw);
+  const double s = std::sin(car.yaw);
+  for (double x = x0; x <= x1 + 1e-9; x += 1.0) {
+    const double dx = x - car.x;
+    const double dy = -car.y;
+    geometry_msgs::msg::PoseStamped pose;
+    pose.pose.position.x = c * dx + s * dy;
+    pose.pose.position.y = -s * dx + c * dy;
+    pose.pose.orientation.z = std::sin(-0.5 * car.yaw);
+    pose.pose.orientation.w = std::cos(-0.5 * car.yaw);
     path.poses.push_back(pose);
   }
   return path;
@@ -161,8 +202,9 @@ TEST_CASE_METHOD(
   ElasticBand band(band_config(), kFootprint);
   const auto out = band.update(make_path(-2.0, 35.0, 0.0), make_grid(), Pose2D{});
 
-  REQUIRE(out.poses.size() == 75u);  // 37 m, a point every 0.5 m, both ends included
-  for (const auto & p : out.poses) {
+  REQUIRE(out.has_value());
+  REQUIRE(out->poses.size() == 75u);  // 37 m, a point every 0.5 m, both ends included
+  for (const auto & p : out->poses) {
     REQUIRE(std::fabs(p.pose.position.y) < 1e-9);
   }
 }
@@ -179,11 +221,12 @@ TEST_CASE_METHOD(wato::test::TestExecutorFixture, "band does not cut road curves
     path.poses.push_back(pose);
   }
   ElasticBand band(band_config(), kFootprint);
-  nav_msgs::msg::Path out;
+  std::optional<nav_msgs::msg::Path> out;
   for (int k = 0; k < 10; ++k) {
     out = band.update(path, make_grid(), Pose2D{});
   }
-  for (const auto & p : out.poses) {
+  REQUIRE(out.has_value());
+  for (const auto & p : out->poses) {
     // 1 m chords sit at most 0.005 m inside the arc
     REQUIRE(std::hypot(p.pose.position.x, p.pose.position.y - 25.0) == Catch::Approx(25.0).margin(0.01));
   }
@@ -196,16 +239,70 @@ TEST_CASE_METHOD(wato::test::TestExecutorFixture, "band swerves around a parked 
   ElasticBand band(band_config(), kFootprint);
   TrajectoryCore checker(core_config());
 
-  nav_msgs::msg::Path out;
+  std::optional<nav_msgs::msg::Path> out;
   for (int k = 0; k < 20; ++k) {
     out = band.update(make_path(-2.0, 35.0, 0.0), grid, Pose2D{});
   }
 
-  REQUIRE_FALSE(checker.find_first_collision(out, grid).has_value());  // whole footprint clears the car
-  REQUIRE(max_y(out, 12.0, 19.5) > 0.4);  // swerved left beside it
-  REQUIRE(max_y(out, 12.0, 19.5) <= 1.0 + 1e-9);  // within max_lateral_offset
-  REQUIRE(std::fabs(max_y(out, 30.0, 35.0)) < 0.15);  // back on the lane centre
-  REQUIRE(std::fabs(out.poses.front().pose.position.y) < 1e-9);  // still starts at the car
+  REQUIRE(out.has_value());  // every footprint circle ahead of the car is clear
+  REQUIRE_FALSE(checker.find_first_collision(*out, grid).has_value());  // and so is the exact footprint box
+  REQUIRE(max_y(*out, 12.0, 19.5) > 0.6);  // swerved left beside it (settles ~0.8)
+  REQUIRE(max_y(*out, 12.0, 19.5) <= 1.0 + 1e-9);  // within max_lateral_offset
+  for (const auto & p : out->poses) {
+    if (p.pose.position.x >= 30.0) {
+      REQUIRE(std::fabs(p.pose.position.y) < 0.15);  // back on the lane centre
+    }
+  }
+  REQUIRE(std::fabs(out->poses.front().pose.position.y) < 1e-9);  // still starts at the car
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture, "band keeps its shape in the map while the car moves and turns", "[elastic_band]")
+{
+  // Learn the swerve with the car turned, then move and turn the car over an empty costmap: only the stored
+  // band can still bend the new one, so this pins down both frame transforms and the warm start.
+  ElasticBand band(band_config(), kFootprint);
+  const Pose2D first{0.0, 0.1, 0.25};
+  auto grid = make_grid();
+  add_map_box(grid, first, 15.0, 19.5, -2.9, -1.0);
+  for (int k = 0; k < 20; ++k) {
+    band.update(make_map_path(-2.0, 35.0, first), grid, first);
+  }
+
+  const Pose2D second{3.0, 0.0, -0.1};
+  const auto out = band.update(make_map_path(-2.0, 38.0, second), make_grid(), second);
+  REQUIRE(out.has_value());
+  double y_at_17 = 0.0;
+  for (const auto & p : out->poses) {
+    const double mx = second.x + std::cos(second.yaw) * p.pose.position.x - std::sin(second.yaw) * p.pose.position.y;
+    const double my = second.y + std::sin(second.yaw) * p.pose.position.x + std::cos(second.yaw) * p.pose.position.y;
+    if (std::fabs(mx - 17.0) < 0.26) {
+      y_at_17 = my;
+    }
+  }
+  REQUIRE(y_at_17 > 0.5);  // the swerve is still there, at the same place in the map
+
+  // Every pose faces along the band.
+  for (size_t i = 1; i + 1 < out->poses.size(); ++i) {
+    const auto & q = out->poses[i].pose.orientation;
+    const double yaw = std::atan2(2.0 * q.w * q.z, 1.0 - 2.0 * q.z * q.z);
+    const auto & a = out->poses[i - 1].pose.position;
+    const auto & c = out->poses[i + 1].pose.position;
+    REQUIRE(std::fabs(std::remainder(yaw - std::atan2(c.y - a.y, c.x - a.x), 2.0 * M_PI)) < 1e-6);
+  }
+}
+
+TEST_CASE_METHOD(wato::test::TestExecutorFixture, "band rejects a config that would hang the planner", "[elastic_band]")
+{
+  ElasticBandConfig cfg = band_config();
+  cfg.spacing = 0.0;
+  bool threw = false;
+  try {
+    ElasticBand band(cfg, kFootprint);
+  } catch (const std::invalid_argument &) {
+    threw = true;
+  }
+  REQUIRE(threw);
 }
 
 }  // namespace wato

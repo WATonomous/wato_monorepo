@@ -15,6 +15,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <vector>
 
 #include "nav_msgs/msg/occupancy_grid.hpp"
@@ -46,11 +47,11 @@ struct ElasticBandConfig
   double spacing = 0.5;  // distance between band points along the path (m)
   int iterations = 15;  // force iterations per costmap update
   double influence_distance = 0.5;  // rho0: obstacles push the band when clearance is below this (m)
-  double k_contraction = 1.0;  // smooths the swerve
+  double k_contraction = 4.0;  // smooths the swerve; higher = rounder swerve corners, faster passing
   double k_repulsion = 2.0;  // push away from obstacles
-  double k_anchor = 0.1;  // pull back onto the lattice path; lower = longer, gentler swerves
+  double k_anchor = 0.1;  // pull back onto the lattice path once past an obstacle
   // m moved per unit force; stable while step_gain * (k_repulsion + k_anchor + 4 * k_contraction / spacing) < 2
-  double step_gain = 0.1;
+  double step_gain = 0.05;
   double max_step = 0.1;  // cap on the sideways move per iteration (m)
   double max_lateral_offset = 1.0;  // cap on the distance from the lattice path (m)
 };
@@ -60,22 +61,25 @@ struct ElasticBandConfig
  *
  * Each band point only moves along its path normal, which removes the paper's tangential force by
  * construction. Forces: repulsion from obstacles closer than influence_distance, contraction on the
- * sideways offsets, and an anchor back to the lattice path. Points at or behind the vehicle are pinned
- * to it. The band is kept between calls in the path frame, so a swerve carries on as the car approaches
+ * sideways offsets, and an anchor back to the lattice path. The vehicle's station is pinned to its
+ * sideways offset, and stations behind it keep the band's history (where the vehicle drove). The band is kept between calls in the path frame, so a swerve carries on as the car approaches
  * an obstacle instead of being re-decided on every costmap.
  */
 class ElasticBand
 {
 public:
+  /// @throws std::invalid_argument if spacing <= 0, or iterations, step_gain, max_step or max_lateral_offset is negative.
   ElasticBand(const ElasticBandConfig & config, const FootprintBox & footprint);
 
   /**
    * @param path Lattice path in the costmap frame. The vehicle is at the costmap frame origin.
    * @param costmap Costmap; cells >= 100 are obstacles.
    * @param costmap_in_path Pose of the costmap frame in the path frame (map). Carries the band between calls.
-   * @return The band in the costmap frame, one pose every `spacing` m (the input path if it is too short).
+   * @return The band in the costmap frame, one pose every `spacing` m. nullopt when the path is too short, or when
+   *         the band is not clear ahead of the vehicle (some footprint circle still overlaps an obstacle); plan on
+   *         the lattice path then, so the vehicle brakes in its lane.
    */
-  nav_msgs::msg::Path update(
+  std::optional<nav_msgs::msg::Path> update(
     const nav_msgs::msg::Path & path, const nav_msgs::msg::OccupancyGrid & costmap, const Pose2D & costmap_in_path);
 
   /// Forget the previous band.

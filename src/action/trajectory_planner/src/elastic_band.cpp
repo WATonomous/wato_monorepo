@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 
 #include "trajectory_planner/distance_field.hpp"
 
@@ -29,6 +30,13 @@ namespace
 constexpr int8_t LETHAL_COST = 100;
 // ponytail: 3 circles over-cover a 4 x 2.4 m box by ~0.17 m at the sides; more circles fit tighter.
 constexpr int FOOTPRINT_CIRCLES = 3;
+// Previous band points farther than this beyond a station's cap belong to another path (lane change).
+constexpr double WARM_START_REACH = 0.5;
+// Ahead of a vehicle that sits beyond max_lateral_offset, the cap tapers down to it at this rate (m per m),
+// so the band leaves the vehicle smoothly instead of jumping to the cap.
+constexpr double CAP_TAPER = 0.2;
+// Upper bound on band length, so a garbage path cannot stall the costmap callback.
+constexpr size_t MAX_STATIONS = 400;
 
 struct Station
 {
@@ -45,16 +53,16 @@ std::vector<Station> resample(const nav_msgs::msg::Path & path, double spacing)
   std::vector<Station> stations;
   double segment_start = 0.0;
   double next = 0.0;
-  for (size_t i = 0; i + 1 < path.poses.size(); ++i) {
+  for (size_t i = 0; i + 1 < path.poses.size() && stations.size() < MAX_STATIONS; ++i) {
     const auto & a = path.poses[i].pose.position;
     const auto & b = path.poses[i + 1].pose.position;
     const double length = std::hypot(b.x - a.x, b.y - a.y);
-    if (length < 1e-9) {
+    if (!std::isfinite(length) || length < 1e-9) {
       continue;
     }
     const double tx = (b.x - a.x) / length;
     const double ty = (b.y - a.y) / length;
-    while (next <= segment_start + length + 1e-9) {
+    while (next <= segment_start + length + 1e-9 && stations.size() < MAX_STATIONS) {
       const double u = next - segment_start;
       stations.push_back({a.x + u * tx, a.y + u * ty, -ty, tx, next});
       next += spacing;
@@ -68,6 +76,13 @@ std::vector<Station> resample(const nav_msgs::msg::Path & path, double spacing)
 ElasticBand::ElasticBand(const ElasticBandConfig & config, const FootprintBox & footprint)
 : config_(config)
 {
+  if (
+    !(config.spacing > 0.0) || config.iterations < 0 || !(config.step_gain >= 0.0) || !(config.max_step >= 0.0) ||
+    !(config.max_lateral_offset >= 0.0))
+  {
+    throw std::invalid_argument(
+      "ElasticBandConfig: spacing must be > 0; iterations, step_gain, max_step, max_lateral_offset must be >= 0");
+  }
   const double length = footprint.x_max - footprint.x_min;
   const double width = footprint.y_max - footprint.y_min;
   for (int k = 0; k < FOOTPRINT_CIRCLES; ++k) {
@@ -82,28 +97,33 @@ void ElasticBand::reset()
   previous_band_.clear();
 }
 
-nav_msgs::msg::Path ElasticBand::update(
+std::optional<nav_msgs::msg::Path> ElasticBand::update(
   const nav_msgs::msg::Path & path, const nav_msgs::msg::OccupancyGrid & costmap, const Pose2D & costmap_in_path)
 {
   const std::vector<Station> stations = resample(path, config_.spacing);
   if (stations.size() < 2) {
     reset();
-    return path;
+    return std::nullopt;
   }
   const size_t n = stations.size();
-  const double max_offset = config_.max_lateral_offset;
 
-  // The vehicle is the costmap frame origin: find its station and its sideways offset from the path.
-  double ego_s = 0.0;
-  double ego_offset = 0.0;
+  // The vehicle is the costmap frame origin: its station is the closest one, pinned to its sideways offset.
+  size_t ego = 0;
   double closest = std::numeric_limits<double>::max();
-  for (const auto & st : stations) {
-    const double dist_sq = st.x * st.x + st.y * st.y;
+  for (size_t i = 0; i < n; ++i) {
+    const double dist_sq = stations[i].x * stations[i].x + stations[i].y * stations[i].y;
     if (dist_sq < closest) {
       closest = dist_sq;
-      ego_s = st.s;
-      ego_offset = -(st.x * st.nx + st.y * st.ny);
+      ego = i;
     }
+  }
+  const double ego_offset = -(stations[ego].x * stations[ego].nx + stations[ego].y * stations[ego].ny);
+
+  // Sideways cap per station: max_lateral_offset, but never below the vehicle's own offset near it.
+  std::vector<double> limit(n);
+  for (size_t i = 0; i < n; ++i) {
+    const double ahead = i > ego ? stations[i].s - stations[ego].s : 0.0;
+    limit[i] = std::max(config_.max_lateral_offset, std::fabs(ego_offset) - CAP_TAPER * ahead);
   }
 
   // Previous band, moved from the path frame into this costmap frame.
@@ -117,83 +137,100 @@ nav_msgs::msg::Path ElasticBand::update(
     previous.push_back({cos_yaw * dx + sin_yaw * dy, -sin_yaw * dx + cos_yaw * dy});
   }
 
-  // Warm start: each station takes the sideways offset of the nearest previous band point.
-  // Points far off this path (lane change) are ignored. Stations at or behind the vehicle are pinned to it.
+  // Warm start: each station takes the sideways offset of the nearest previous band point. Ahead of the vehicle
+  // that carries a swerve forward; behind it, it keeps where the vehicle actually drove, so the trajectory's tail
+  // never puts a footprint where the vehicle was not. Without history, stations behind the vehicle sit at its
+  // offset and stations ahead on the path.
   std::vector<double> offset(n, 0.0);
   for (size_t i = 0; i < n; ++i) {
     const Station & st = stations[i];
-    if (st.s <= ego_s) {
-      offset[i] = ego_offset;
-      continue;
+    offset[i] = i <= ego ? ego_offset : 0.0;
+    if (i == ego) {
+      continue;  // pinned to the vehicle
     }
     double best_along = config_.spacing;
     for (const auto & p : previous) {
       const double along = std::fabs((p[0] - st.x) * st.ny - (p[1] - st.y) * st.nx);
       const double lateral = (p[0] - st.x) * st.nx + (p[1] - st.y) * st.ny;
-      if (along < best_along && std::fabs(lateral) <= max_offset + 0.5) {
+      if (along < best_along && std::fabs(lateral) <= limit[i] + WARM_START_REACH) {
         best_along = along;
-        offset[i] = std::clamp(lateral, -max_offset, max_offset);
+        offset[i] = std::clamp(lateral, -limit[i], limit[i]);
       }
     }
   }
 
   const DistanceField field(
     costmap, LETHAL_COST, config_.influence_distance + circle_radius_ + 2.0 * costmap.info.resolution);
-  auto point = [&](size_t i, const std::vector<double> & off) {
-    return std::array<double, 2>{stations[i].x + off[i] * stations[i].nx, stations[i].y + off[i] * stations[i].ny};
+  auto point = [&](size_t i) {
+    return std::array<double, 2>{
+      stations[i].x + offset[i] * stations[i].nx, stations[i].y + offset[i] * stations[i].ny};
+  };
+  // Clearance at station i (i >= 1): distance field minus circle radius for the worst footprint circle, with the
+  // circles turned to the band's heading, plus the field gradient at that circle.
+  auto clearance = [&](size_t i, double & gx, double & gy) {
+    const auto b = point(i);
+    const auto before = point(i - 1);
+    const auto after = i + 1 < n ? point(i + 1) : b;
+    const double heading = std::atan2(after[1] - before[1], after[0] - before[0]);
+    const double ch = std::cos(heading);
+    const double sh = std::sin(heading);
+    double worst = std::numeric_limits<double>::max();
+    for (const double cx : circle_x_) {
+      const double px = b[0] + ch * cx - sh * circle_y_;
+      const double py = b[1] + sh * cx + ch * circle_y_;
+      const double rho = field.distance(px, py) - circle_radius_;
+      if (rho < worst) {
+        worst = rho;
+        field.gradient(px, py, gx, gy);
+      }
+    }
+    return worst;
   };
 
+  // Jacobi iterations: stations ahead of the vehicle move (reading `offset`, writing `next`); the vehicle's
+  // station and the history behind it stay put.
   std::vector<double> next = offset;
   for (int iteration = 0; iteration < config_.iterations; ++iteration) {
-    for (size_t i = 1; i < n; ++i) {
+    for (size_t i = ego + 1; i < n; ++i) {
       const Station & st = stations[i];
-      if (st.s <= ego_s) {
-        continue;  // pinned to the vehicle
-      }
-      const auto b = point(i, offset);
-      const auto before = point(i - 1, offset);
-      const auto after = i + 1 < n ? point(i + 1, offset) : b;
 
       // Contraction on the sideways offsets: smooths the swerve, leaves road curves alone.
       const double next_offset = i + 1 < n ? offset[i + 1] : offset[i];
       double force = config_.k_contraction * (offset[i - 1] - 2.0 * offset[i] + next_offset) / config_.spacing;
 
-      // Repulsion k_r (rho0 - rho) grad(rho) at the footprint circle closest to an obstacle.
-      const double heading = std::atan2(after[1] - before[1], after[0] - before[0]);
-      const double ch = std::cos(heading);
-      const double sh = std::sin(heading);
-      double clearance = std::numeric_limits<double>::max();
+      // Repulsion k_r (rho0 - rho) grad(rho) from the footprint circle closest to an obstacle.
       double gx = 0.0;
       double gy = 0.0;
-      for (const double cx : circle_x_) {
-        const double px = b[0] + ch * cx - sh * circle_y_;
-        const double py = b[1] + sh * cx + ch * circle_y_;
-        const double rho = field.distance(px, py) - circle_radius_;
-        if (rho < clearance) {
-          clearance = rho;
-          field.gradient(px, py, gx, gy);
-        }
-      }
-      if (clearance < config_.influence_distance) {
-        force += config_.k_repulsion * (config_.influence_distance - clearance) * (gx * st.nx + gy * st.ny);
+      const double rho = clearance(i, gx, gy);
+      if (rho < config_.influence_distance) {
+        force += config_.k_repulsion * (config_.influence_distance - rho) * (gx * st.nx + gy * st.ny);
       }
 
       // Anchor back onto the lattice path.
       force -= config_.k_anchor * offset[i];
 
       const double step = std::clamp(config_.step_gain * force, -config_.max_step, config_.max_step);
-      next[i] = std::clamp(offset[i] + step, -max_offset, max_offset);
+      next[i] = std::clamp(offset[i] + step, -limit[i], limit[i]);
     }
     offset = next;
+  }
+
+  // Usable only if every footprint circle ahead of the vehicle is clear (in the paper's terms, every bubble has a
+  // positive radius). Otherwise the caller plans on the lattice path and brakes before the obstacle.
+  bool clear = true;
+  for (size_t i = ego + 1; i < n && clear; ++i) {
+    double gx = 0.0;
+    double gy = 0.0;
+    clear = clearance(i, gx, gy) >= 0.0;
   }
 
   nav_msgs::msg::Path band;
   band.header = path.header;
   previous_band_.clear();
   for (size_t i = 0; i < n; ++i) {
-    const auto b = point(i, offset);
-    const auto before = point(i == 0 ? 0 : i - 1, offset);
-    const auto after = point(i + 1 < n ? i + 1 : i, offset);
+    const auto b = point(i);
+    const auto before = point(i == 0 ? 0 : i - 1);
+    const auto after = point(i + 1 < n ? i + 1 : i);
     const double heading = std::atan2(after[1] - before[1], after[0] - before[0]);
     geometry_msgs::msg::PoseStamped pose;
     pose.header = path.header;
@@ -204,6 +241,9 @@ nav_msgs::msg::Path ElasticBand::update(
     band.poses.push_back(pose);
     previous_band_.push_back(
       {costmap_in_path.x + cos_yaw * b[0] - sin_yaw * b[1], costmap_in_path.y + sin_yaw * b[0] + cos_yaw * b[1]});
+  }
+  if (!clear) {
+    return std::nullopt;
   }
   return band;
 }
