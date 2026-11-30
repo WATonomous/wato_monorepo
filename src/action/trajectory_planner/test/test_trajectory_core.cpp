@@ -179,12 +179,37 @@ TEST_CASE_METHOD(
   for (size_t i = 0; i < traj.points.size(); ++i) {
     REQUIRE(traj.points[i].pose.position.x == Catch::Approx(100.0).margin(1e-6));
     REQUIRE(traj.points[i].pose.position.y == Catch::Approx(50.0 + 4.0 * i).margin(1e-6));
+    const auto & q = traj.points[i].pose.orientation;
+    REQUIRE(std::atan2(2.0 * q.w * q.z, 1.0 - 2.0 * q.z * q.z) == Catch::Approx(M_PI / 2.0).margin(1e-6));
   }
 }
 
 TEST_CASE_METHOD(
-  wato::test::TestExecutorFixture, "non-lethal cost caps speed instead of compounding", "[trajectory_core][speed]")
+  wato::test::TestExecutorFixture, "non-lethal cost caps speed when the band is on", "[trajectory_core][speed]")
 {
+  trajectory_planner::TrajectoryConfig cfg;
+  cfg.max_speed = 20.0;
+  cfg.max_tangential_accel = 2.0;
+  cfg.max_emergency_accel = 5.0;
+  cfg.elastic_band.enabled = true;
+  trajectory_planner::TrajectoryCore core(cfg);
+
+  auto grid = make_empty_grid();
+  grid.data.assign(grid.data.size(), 50);  // cost 50 everywhere: half the speed limit
+  auto traj = core.compute_trajectory(make_straight_path({0.0, 4.0, 8.0, 12.0, 16.0}), grid, 20.0, 20.0);
+
+  REQUIRE(traj.points.size() == 33);
+  for (const auto & pt : traj.points) {
+    REQUIRE(pt.max_speed == Catch::Approx(10.0));  // old code: 10, 5.4, 3.4, ... down to a crawl
+  }
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture,
+  "non-lethal cost still multiplies speed when the band is off",
+  "[trajectory_core][speed]")
+{
+  // Unchanged from main on purpose: the real car runs with the band off.
   trajectory_planner::TrajectoryConfig cfg;
   cfg.max_speed = 20.0;
   cfg.max_tangential_accel = 2.0;
@@ -192,13 +217,11 @@ TEST_CASE_METHOD(
   trajectory_planner::TrajectoryCore core(cfg);
 
   auto grid = make_empty_grid();
-  grid.data.assign(grid.data.size(), 50);  // cost 50 everywhere: half the speed limit
+  grid.data.assign(grid.data.size(), 50);
   auto traj = core.compute_trajectory(make_straight_path({0.0, 4.0, 8.0, 12.0, 16.0}), grid, 20.0, 20.0);
 
   REQUIRE(traj.points.size() == 5);
-  for (const auto & pt : traj.points) {
-    REQUIRE(pt.max_speed == Catch::Approx(10.0));  // old code: 10, 5.4, 3.4, ... down to a crawl
-  }
+  REQUIRE(traj.points.back().max_speed < 3.0);  // 50% per point compounds down to a crawl
 }
 
 }  // namespace wato

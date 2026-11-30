@@ -16,8 +16,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iostream>
-#include <limits>
 #include <utility>
 
 namespace trajectory_planner
@@ -139,12 +137,18 @@ wato_trajectory_msgs::msg::Trajectory TrajectoryCore::compute_trajectory(
       }
     }
 
-    // Cap speed in non-lethal cost. A cap, not a multiplier: multiplying compounded along a run of
-    // costed points and slowed the car to a crawl next to obstacles.
+    // Slow down in non-lethal cost. With the band on, cap the speed instead of multiplying: on the band's 0.5 m
+    // spacing the multiplier compounds into a crawl beside obstacles. With the band off (the real car) keep main's
+    // multiplier, so behaviour near pedestrians is unchanged until the cap has been tested on the car.
     double yaw = yaw_from_pose(planning_path.poses[i].pose);
     int8_t cost = get_max_footprint_cost(pos.x, pos.y, yaw, costmap);
     if (cost > 0 && cost < LETHAL_COST) {
-      target_speed = std::min(target_speed, effective_max_speed * (1.0 - static_cast<double>(cost) / LETHAL_COST));
+      const double cost_scale = 1.0 - static_cast<double>(cost) / LETHAL_COST;
+      if (config_.elastic_band.enabled) {
+        target_speed = std::min(target_speed, effective_max_speed * cost_scale);
+      } else {
+        target_speed *= cost_scale;
+      }
     }
 
     target_speed = std::clamp(target_speed, 0.0, effective_max_speed);

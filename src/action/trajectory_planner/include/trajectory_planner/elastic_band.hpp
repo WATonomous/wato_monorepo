@@ -80,9 +80,10 @@ public:
    * @return The band in the costmap frame, one pose every `spacing` m. nullopt when the path is too short, or when
    *         the part of the band that swerves (more than 0.5 m off the lattice path) is not clear: some footprint
    *         circle there overlaps an obstacle. While the band is in use it tolerates circle clearance down to -0.15 m
-   *         so marginal passes don't flicker; after a nullopt or reset() it must be fully clear (>= 0) again. On
-   *         nullopt plan on the lattice path, so the vehicle brakes in its lane. Obstacles the band does not swerve
-   *         around are left to a collision check along the band.
+   *         so marginal passes don't flicker; after a nullopt or reset() it must be fully clear (>= 0) again. After
+   *         a blocked update the band must stay clear for 10 updates before it is used again, so a band that keeps
+   *         hitting an obstacle doesn't flicker. On nullopt plan on the lattice path, so the vehicle brakes in its
+   *         lane. Obstacles the band does not swerve around are left to a collision check along the band.
    */
   std::optional<nav_msgs::msg::Path> update(
     const nav_msgs::msg::Path & path, const nav_msgs::msg::OccupancyGrid & costmap, const Pose2D & costmap_in_path);
@@ -97,6 +98,7 @@ private:
   double circle_radius_;  // radius that makes the circles cover the footprint box (m)
   std::vector<std::array<double, 2>> previous_band_;  // last band, path frame
   bool usable_ = false;  // last decision, for hysteresis (see update())
+  int reentry_wait_ = 0;  // updates still to wait after a blocked band before using it again
 };
 
 }  // namespace trajectory_planner

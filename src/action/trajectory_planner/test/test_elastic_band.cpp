@@ -527,7 +527,7 @@ TEST_CASE_METHOD(
   REQUIRE(traj.points.size() == 75u);  // the band's points, not the lattice path's 38
   for (const auto & pt : traj.points) {
     INFO("x = " << pt.pose.position.x);
-    REQUIRE(pt.max_speed > 0.5);  // never told to stop (the swerve's own curvature slows it to ~2.4-3.4 m/s)
+    REQUIRE(pt.max_speed > 2.0);  // never told to stop (the swerve's own curvature slows it to ~2.4-3.4 m/s)
   }
 }
 
@@ -551,6 +551,48 @@ TEST_CASE_METHOD(
     stops = stops || pt.max_speed == 0.0;
   }
   REQUIRE(stops);  // and brakes before the obstacle
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture,
+  "compute_trajectory keeps the swerve fixed in the map when the car moves",
+  "[elastic_band][trajectory_core]")
+{
+  // The core must give the band the costmap's pose in the map and return poses in the map. Learn the swerve, then
+  // move and turn the car 10 m over an empty costmap: only a band kept in the map is still beside the parked car.
+  TrajectoryCore core(band_core_config());
+  const Pose2D first{0.0, 0.0, 0.1};
+  auto grid = make_grid();
+  add_map_box(grid, first, 15.0, 19.5, -2.9, -1.0);
+  for (int k = 0; k < 20; ++k) {
+    core.compute_trajectory(make_map_path(-2.0, 35.0, first), grid, 10.0, 5.0, first);
+  }
+
+  const Pose2D second{10.0, 0.0, -0.1};
+  const auto traj = core.compute_trajectory(make_map_path(8.0, 45.0, second), make_grid(), 10.0, 5.0, second);
+  double y_at_17 = -1e9;
+  for (const auto & pt : traj.points) {
+    if (std::fabs(pt.pose.position.x - 17.0) < 0.26) {  // map frame
+      y_at_17 = pt.pose.position.y;
+    }
+  }
+  REQUIRE(y_at_17 > 0.5);  // still swerved left beside the parked car's map position
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture, "band waits a moment before coming back after being blocked", "[elastic_band]")
+{
+  auto blocked = make_grid();
+  add_box(blocked, 15.0, 19.5, -2.9, -0.1);  // needs more than the 1.0 m cap
+  ElasticBand band(band_config(), kFootprint);
+  for (int k = 0; k < 5; ++k) {
+    band.update(make_path(-2.0, 35.0, 0.0), blocked, Pose2D{});
+  }
+  int waited = 0;
+  while (!band.update(make_path(-2.0, 35.0, 0.0), make_grid(), Pose2D{}).has_value() && waited < 100) {
+    ++waited;
+  }
+  REQUIRE(waited == 10);
 }
 
 }  // namespace wato

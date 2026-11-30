@@ -46,6 +46,10 @@ constexpr double SWERVE_THRESHOLD = 0.5;
 // doesn't flicker between band and lattice path. The exact footprint check along the band has the last word.
 constexpr double USABLE_HYSTERESIS = 0.15;
 
+// After a blocked update, the band must stay clear this many updates (1/3 s at 30 Hz) before it is used again, so a
+// band that keeps hitting a newly seen obstacle beside a swerve doesn't flip the plan between band and lattice path.
+constexpr int REENTRY_UPDATES = 10;
+
 struct Station
 {
   double x;  // point on the lattice path (costmap frame)
@@ -104,6 +108,7 @@ void ElasticBand::reset()
 {
   previous_band_.clear();
   usable_ = false;
+  reentry_wait_ = 0;
 }
 
 std::optional<nav_msgs::msg::Path> ElasticBand::update(
@@ -257,6 +262,11 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
       {costmap_in_path.x + cos_yaw * b[0] - sin_yaw * b[1], costmap_in_path.y + sin_yaw * b[0] + cos_yaw * b[1]});
   }
   if (!clear) {
+    reentry_wait_ = REENTRY_UPDATES;
+    return std::nullopt;
+  }
+  if (reentry_wait_ > 0) {
+    --reentry_wait_;
     return std::nullopt;
   }
   return band;

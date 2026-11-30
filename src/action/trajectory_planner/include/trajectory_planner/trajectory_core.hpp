@@ -54,7 +54,9 @@ public:
    * @param current_speed Current vehicle speed (m/s).
    * @param costmap_in_path Pose of the costmap frame in the path's own frame (map). Output poses are
    *        returned in that frame, and the elastic band uses it to keep its shape between costmaps.
-   * @return wato_trajectory_msgs::msg::Trajectory
+   *        Required when the band is enabled.
+   * @return Trajectory with poses in the path's own frame; its header is the input path's, so the caller sets
+   *         frame_id.
    */
   wato_trajectory_msgs::msg::Trajectory compute_trajectory(
     const nav_msgs::msg::Path & path,
