@@ -62,13 +62,15 @@ struct ElasticBandConfig
  * Each band point only moves along its path normal, which removes the paper's tangential force by
  * construction. Forces: repulsion from obstacles closer than influence_distance, contraction on the
  * sideways offsets, and an anchor back to the lattice path. The vehicle's station is pinned to its
- * sideways offset, and stations behind it keep the band's history (where the vehicle drove). The band is kept between calls in the path frame, so a swerve carries on as the car approaches
- * an obstacle instead of being re-decided on every costmap.
+ * sideways offset, and stations behind it keep the band's history (where the vehicle drove). The band is
+ * kept between calls in the path frame, so a swerve carries on as the car approaches an obstacle instead
+ * of being re-decided on every costmap.
  */
 class ElasticBand
 {
 public:
-  /// @throws std::invalid_argument if spacing <= 0, or iterations, step_gain, max_step or max_lateral_offset is negative.
+  /// @throws std::invalid_argument if spacing <= 0, or iterations, step_gain, max_step or max_lateral_offset is
+  /// negative.
   ElasticBand(const ElasticBandConfig & config, const FootprintBox & footprint);
 
   /**
@@ -76,8 +78,10 @@ public:
    * @param costmap Costmap; cells >= 100 are obstacles.
    * @param costmap_in_path Pose of the costmap frame in the path frame (map). Carries the band between calls.
    * @return The band in the costmap frame, one pose every `spacing` m. nullopt when the path is too short, or when
-   *         the band is not clear ahead of the vehicle (some footprint circle still overlaps an obstacle); plan on
-   *         the lattice path then, so the vehicle brakes in its lane.
+   *         the part of the band that swerves (more than 0.3 m off the lattice path) is not clear: some footprint
+   *         circle there overlaps an obstacle. Entering needs clearance >= 0; once usable the band stays usable down
+   *         to -0.15 m so marginal passes don't flicker. On nullopt plan on the lattice path, so the vehicle brakes
+   *         in its lane. Obstacles the band does not swerve around are left to a collision check along the band.
    */
   std::optional<nav_msgs::msg::Path> update(
     const nav_msgs::msg::Path & path, const nav_msgs::msg::OccupancyGrid & costmap, const Pose2D & costmap_in_path);
@@ -91,6 +95,7 @@ private:
   double circle_y_;  // lateral position of the circle centres (m)
   double circle_radius_;  // radius that makes the circles cover the footprint box (m)
   std::vector<std::array<double, 2>> previous_band_;  // last band, path frame
+  bool usable_ = false;  // last decision, for hysteresis (see update())
 };
 
 }  // namespace trajectory_planner

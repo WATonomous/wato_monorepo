@@ -37,6 +37,13 @@ constexpr double WARM_START_REACH = 0.5;
 constexpr double CAP_TAPER = 0.2;
 // Upper bound on band length, so a garbage path cannot stall the costmap callback.
 constexpr size_t MAX_STATIONS = 400;
+// Only stations swerved more than this off the lattice path decide whether the band is usable. An obstacle the band
+// does not swerve around (a queue across the lane further on) is left to the collision check along the band. Above
+// the 0.06-0.24 m that grid-snapped gradients push a band sideways at an obstacle straddling the path.
+constexpr double SWERVE_THRESHOLD = 0.3;
+// Hysteresis on footprint-circle clearance (m): usable from >= 0, stays usable down to -this, so a marginal pass
+// doesn't flicker between band and lattice path. The exact footprint check along the band has the last word.
+constexpr double USABLE_HYSTERESIS = 0.15;
 
 struct Station
 {
@@ -95,6 +102,7 @@ ElasticBand::ElasticBand(const ElasticBandConfig & config, const FootprintBox & 
 void ElasticBand::reset()
 {
   previous_band_.clear();
+  usable_ = false;
 }
 
 std::optional<nav_msgs::msg::Path> ElasticBand::update(
@@ -215,14 +223,19 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
     offset = next;
   }
 
-  // Usable only if every footprint circle ahead of the vehicle is clear (in the paper's terms, every bubble has a
-  // positive radius). Otherwise the caller plans on the lattice path and brakes before the obstacle.
+  // Usable only if the swerving part of the band is clear: every footprint circle at stations more than
+  // SWERVE_THRESHOLD off the lattice path has clearance >= 0 (>= -USABLE_HYSTERESIS once usable), i.e. the paper's
+  // bubbles have positive radius where the band actually bends. Otherwise the caller brakes on the lattice path.
+  const double min_clearance = usable_ ? -USABLE_HYSTERESIS : 0.0;
   bool clear = true;
   for (size_t i = ego + 1; i < n && clear; ++i) {
-    double gx = 0.0;
-    double gy = 0.0;
-    clear = clearance(i, gx, gy) >= 0.0;
+    if (std::fabs(offset[i]) > SWERVE_THRESHOLD) {
+      double gx = 0.0;
+      double gy = 0.0;
+      clear = clearance(i, gx, gy) >= min_clearance;
+    }
   }
+  usable_ = clear;
 
   nav_msgs::msg::Path band;
   band.header = path.header;

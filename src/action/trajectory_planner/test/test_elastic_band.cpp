@@ -305,4 +305,98 @@ TEST_CASE_METHOD(wato::test::TestExecutorFixture, "band rejects a config that wo
   REQUIRE(threw);
 }
 
+TEST_CASE_METHOD(wato::test::TestExecutorFixture, "band behind the car keeps where the car drove", "[elastic_band]")
+{
+  // After the swerve, put the car 2 m past the parked car, on the band: the trajectory's tail 2 m behind the car
+  // must be where the band was (where the car drove), not at the car's current offset (that ghost footprint would
+  // sit on the parked car).
+  auto grid = make_grid();
+  add_parked_car(grid, 15.0, 0.0);
+  ElasticBand band(band_config(), kFootprint);
+  std::optional<nav_msgs::msg::Path> first;
+  for (int k = 0; k < 20; ++k) {
+    first = band.update(make_path(-2.0, 35.0, 0.0), grid, Pose2D{});
+  }
+  REQUIRE(first.has_value());
+  double y19 = 0.0;
+  double y21 = 0.0;
+  for (const auto & p : first->poses) {
+    if (std::fabs(p.pose.position.x - 19.0) < 0.01) {
+      y19 = p.pose.position.y;
+    }
+    if (std::fabs(p.pose.position.x - 21.0) < 0.01) {
+      y21 = p.pose.position.y;
+    }
+  }
+
+  auto grid_at_21 = make_grid();
+  add_parked_car(grid_at_21, 15.0 - 21.0, -y21);
+  const auto out = band.update(make_path(17.0 - 21.0, 56.0 - 21.0, -y21), grid_at_21, Pose2D{21.0, y21, 0.0});
+  REQUIRE(out.has_value());
+  double tail = 0.0;
+  for (const auto & p : out->poses) {
+    if (std::fabs(p.pose.position.x + 2.0) < 0.01) {
+      tail = y21 + p.pose.position.y;  // map y of the band at map x = 19
+    }
+  }
+  INFO("band at x=19 before: " << y19 << ", car y: " << y21 << ", tail now: " << tail);
+  REQUIRE(tail == Catch::Approx(y19).margin(0.05));
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture, "band leaves a car that is off the lattice path smoothly", "[elastic_band]")
+{
+  // The car is 1.5 m left of the lattice path, beyond the 1.0 m cap: the cap tapers down ahead of it instead of
+  // yanking the band to 1.0 m at the first free station.
+  ElasticBand band(band_config(), kFootprint);
+  std::optional<nav_msgs::msg::Path> out;
+  for (int k = 0; k < 20; ++k) {
+    out = band.update(make_path(-2.0, 35.0, -1.5), make_grid(), Pose2D{});
+  }
+  REQUIRE(out.has_value());
+  double max_jump = 0.0;
+  for (size_t i = 1; i < out->poses.size(); ++i) {
+    max_jump = std::max(max_jump, std::fabs(out->poses[i].pose.position.y - out->poses[i - 1].pose.position.y));
+  }
+  REQUIRE(max_jump < 0.25);
+}
+
+TEST_CASE_METHOD(wato::test::TestExecutorFixture, "band stops at 400 points on an absurdly long path", "[elastic_band]")
+{
+  nav_msgs::msg::Path path;
+  for (const double x : {0.0, 1e6}) {
+    geometry_msgs::msg::PoseStamped pose;
+    pose.pose.position.x = x;
+    pose.pose.orientation.w = 1.0;
+    path.poses.push_back(pose);
+  }
+  ElasticBand band(band_config(), kFootprint);
+  const auto out = band.update(path, make_grid(), Pose2D{});
+  REQUIRE(out.has_value());
+  REQUIRE(out->poses.size() == 400u);
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture,
+  "band still swerves past a parked car when the lane is blocked further on",
+  "[elastic_band]")
+{
+  // A queue (a car across the lane) further on must not cancel the swerve around a nearer parked car: the band
+  // stays usable, and the collision check along it stops the car at the queue, not behind the parked car.
+  auto grid = make_grid();
+  add_parked_car(grid, 15.0, 0.0);
+  add_box(grid, 30.0, 34.5, -1.0, 1.0);  // stopped car straddling the lane centre
+  ElasticBand band(band_config(), kFootprint);
+  TrajectoryCore checker(core_config());
+  std::optional<nav_msgs::msg::Path> out;
+  for (int k = 0; k < 20; ++k) {
+    out = band.update(make_path(-2.0, 35.0, 0.0), grid, Pose2D{});
+  }
+  REQUIRE(out.has_value());
+  REQUIRE(max_y(*out, 12.0, 19.5) > 0.6);  // still passes the parked car
+  const auto hit = checker.find_first_collision(*out, grid);
+  REQUIRE(hit.has_value());
+  REQUIRE(*hit > 25.0);  // first contact is the queue (~28.5 m along the band), not the parked car (~13.5 m)
+}
+
 }  // namespace wato
