@@ -27,6 +27,15 @@ x-common-settings: &common_settings
   device_clock_window_s: 10.0     # offset estimation window; arrival-time stamps for the first window
   device_clock_latency_ms: 0.0    # constant transfer latency to subtract; calibrate before changing
 
+  # Trigger pulse timestamping (#564). Needs device_clock_stamp_enable and camera_trigger running.
+  # false = keep the device clock stamps above.
+  trigger_stamp_enable: false
+  trigger_topic: "/camera_trigger"
+  trigger_period_s: 0.05          # 20 Hz trigger
+  trigger_latency_ms: 0.5         # pulse to device clock stamp; tune if frames show as unmatched
+  trigger_tolerance_ms: 5.0       # max frame-to-pulse distance for a match, must be < period / 2
+  trigger_stale_s: 0.5            # no valid pulses for this long = round stamps to the 50 ms grid
+
   # Jumbo packets cut the packets per frame ~6x, but every hop (NIC, switch) must pass
   # 9000-byte frames. Test on their own before enabling.
   # TransportLayerControl:

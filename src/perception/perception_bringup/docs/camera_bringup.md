@@ -125,3 +125,36 @@ When enabled, every camera logs a summary every 5 s:
 `change` should stay well under 1 ms, `arrival-stamp min` must be >= 0, and `clamped` and
 `resets` should be 0. To measure stamp jitter for all cameras, run
 `camera_aravis2/scripts/stamp_jitter.py` from the `camera_aravis2_nitros` repository.
+
+### Trigger stamps
+
+With the cameras in trigger mode, `trigger_stamp_enable: true` stamps each image with the time
+of the trigger pulse that captured it, as reported by `camera_trigger` on `/camera_trigger`. All
+cameras then get the same stamp for the same pulse.
+
+Needs `device_clock_stamp_enable: true`, the `camera_trigger` node running and the computer clock
+synced to GPS (chrony).
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `trigger_stamp_enable` | `false` | Use trigger pulse times. `false` keeps the device clock stamps |
+| `trigger_topic` | `/camera_trigger` | Topic the pulses come in on |
+| `trigger_period_s` | `0.05` | Trigger period (20 Hz) |
+| `trigger_latency_ms` | `0.5` | Expected delay from pulse to device clock stamp |
+| `trigger_tolerance_ms` | `5.0` | Max distance between a frame and a pulse for a match |
+| `trigger_stale_s` | `0.5` | No valid pulses for this long = round stamps to the 50 ms grid |
+
+A frame only gets a pulse if one was reported within the tolerance. Otherwise it keeps its device
+clock stamp. When enabled, every camera adds a line to the 5 s summary:
+
+```text
+(camera_pano_nn) trigger: matched=100 rounded=0 unmatched=0 not_yet=0 no_clock=0 large_round=0 dropped=0 residual min/max=0.31/1.12 ms
+```
+
+- `matched`: stamped with the pulse time. Should be every frame.
+- `rounded`: no valid pulses (trigger node down or clock not synced), rounded onto the 50 ms grid.
+- `unmatched`: pulses are coming in but none is close enough. If most frames are unmatched,
+  `trigger_latency_ms` probably needs tuning (check `residual`).
+- `not_yet`: the frame was stamped before its pulse report arrived.
+- `no_clock`: device clock not converged yet (first `device_clock_window_s` after start-up).
+- `dropped`: frames missing, from gaps in the device clock.
