@@ -28,6 +28,29 @@ launch:
       default: "true"
       description: "Launch physical camera drivers (set to false when using a rosbag or simulator)"
 
+  - arg:
+      name: camera_trigger
+      default: "$(var live_cameras)"
+      description: "Launch camera_trigger_node, which publishes the trigger board's pulses on /camera_trigger"
+
+  - arg:
+      name: camera_trigger_bind_address
+      default: "10.8.0.1"
+      description: "Local address camera_trigger_node listens on for board reports (10.8.0.1 = sensor network, br0)"
+
+  # Camera trigger node, in its own process (not perception_container) so a fault in it can
+  # never stop the camera drivers
+  - node:
+      if: "$(var camera_trigger)"
+      pkg: camera_trigger
+      exec: camera_trigger_node
+      name: camera_trigger
+      output: screen
+      param:
+        - from: "$(find-pkg-share camera_trigger)/config/camera_trigger.yaml"
+        - name: udp_bind_address
+          value: "$(var camera_trigger_bind_address)"
+
   # ===========================================================================
   # Single component container: cameras, camera_sync, deep object detection, tracking, patchwork++
   # ===========================================================================
