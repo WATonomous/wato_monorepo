@@ -193,6 +193,7 @@ private:
 
   // ---- Pending correction for incremental odometry ----
   // Written by onOptimizationComplete (SLAM thread), consumed by lidarCallback (sensor thread).
+  // World-frame correction (corrected * previous^-1), left-multiplied onto prev_incremental_pose_.
   gtsam::Pose3 pending_incremental_correction_;
   std::atomic<bool> has_pending_incremental_correction_{false};
   std::mutex incremental_correction_mtx_;

@@ -261,12 +261,20 @@ void LisoFactor::onOptimizationComplete(const gtsam::Values & optimized_values, 
   if (has_prev_liso_ && optimized_values.exists(prev_liso_key_)) {
     gtsam::Pose3 corrected = optimized_values.at<gtsam::Pose3>(prev_liso_key_);
 
-    // Store correction delta for the lidar callback to apply to prev_incremental_pose_.
-    // This avoids a data race — the correction is consumed in the same thread that
-    // owns prev_incremental_pose_.
+    // Store the correction for the lidar callback to apply to prev_incremental_pose_, so the next
+    // incremental delta excludes the optimizer's jump. This avoids a data race — the correction is
+    // consumed in the same thread that owns prev_incremental_pose_.
+    // It is a world-frame correction (corrected * previous^-1) because prev_incremental_pose_ is the
+    // newest scan, not this keyframe: a keyframe-frame correction (previous.between(corrected))
+    // composed onto a pose metres ahead of the keyframe leaves about (rotation change x distance) in
+    // the delta, a velocity spike on liso/odometry and liso/odometry_incremental. Corrections that
+    // arrive before the next scan are chained instead of overwriting each other.
     {
       std::lock_guard lock(incremental_correction_mtx_);
-      pending_incremental_correction_ = prev_liso_pose_.between(corrected);
+      const gtsam::Pose3 world_correction = corrected * prev_liso_pose_.inverse();
+      pending_incremental_correction_ = has_pending_incremental_correction_.load(std::memory_order_relaxed)
+                                          ? world_correction * pending_incremental_correction_
+                                          : world_correction;
       has_pending_incremental_correction_.store(true, std::memory_order_release);
     }
 
@@ -500,7 +508,7 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
   // Apply any pending correction from SLAM optimization before computing delta.
   if (has_pending_incremental_correction_.load(std::memory_order_acquire)) {
     std::lock_guard lock(incremental_correction_mtx_);
-    prev_incremental_pose_ = prev_incremental_pose_.compose(pending_incremental_correction_);
+    prev_incremental_pose_ = pending_incremental_correction_ * prev_incremental_pose_;
     has_pending_incremental_correction_.store(false, std::memory_order_release);
   }
 

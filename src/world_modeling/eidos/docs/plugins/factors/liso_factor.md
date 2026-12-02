@@ -42,7 +42,7 @@ LisoFactor overrides `isReady()` to return `false` until IMU warmup is complete 
 
 - LISO is the only built-in plugin that creates new states via `produceFactor()`.
 - Implements `onTrackingBegin()` to build an initial submap from the prior map at the relocalized position.
-- Implements `onOptimizationComplete(values, graph_corrected)` to re-anchor the GICP initial guess and trigger submap rebuilds when `graph_corrected` is true (loop closure or GPS correction). A pending incremental correction is queued for the sensor thread to apply to `prev_incremental_pose_` on the next LiDAR callback, avoiding a data race between the SLAM and sensor threads.
+- Implements `onOptimizationComplete(values, graph_corrected)` to re-anchor the GICP initial guess and trigger submap rebuilds when `graph_corrected` is true (loop closure or GPS correction). A pending incremental correction is queued for the sensor thread to apply to `prev_incremental_pose_` on the next LiDAR callback, avoiding a data race between the SLAM and sensor threads. The correction is applied in the world frame (`corrected * previous⁻¹`, left-multiplied), since `prev_incremental_pose_` is the newest scan rather than the keyframe, and corrections that arrive before the next scan are chained.
 - Published twist is in body frame, derived from the `between()` delta of consecutive matched poses divided by dt.
 - IMU is used only for gyro integration (initial guess rotation) and warmup detection, not for preintegration factors.
 
