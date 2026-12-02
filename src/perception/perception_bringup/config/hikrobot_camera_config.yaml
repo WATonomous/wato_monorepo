@@ -24,7 +24,7 @@ x-common-settings: &common_settings
   verbose: false
 
   # Device clock timestamping (#559). false = stamp with host arrival time (previous behaviour).
-  device_clock_stamp_enable: false
+  device_clock_stamp_enable: true
   device_clock_window_s: 10.0     # offset estimation window; arrival-time stamps for the first window
   device_clock_latency_ms: 0.0    # constant transfer latency to subtract; calibrate before changing
 
@@ -32,7 +32,7 @@ x-common-settings: &common_settings
   # false = keep the device clock stamps above.
   # Only with "#2_TriggerMode": "On" below: free-running frames are not on the pulse grid, and
   # many of them would still land within the tolerance of some pulse and get its (wrong) stamp.
-  trigger_stamp_enable: false
+  trigger_stamp_enable: true
   trigger_topic: "/camera_trigger"
   trigger_period_s: 0.05          # 20 Hz trigger
   trigger_latency_ms: 0.5         # pulse to device clock stamp; tune if frames show as unmatched
