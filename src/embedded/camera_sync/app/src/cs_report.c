@@ -63,6 +63,29 @@ static void put_i32(writer_t * w, int32_t v)
   }
 }
 
+static void put_u64(writer_t * w, uint64_t v)
+{
+  char tmp[20];
+  int n = 0;
+  do {
+    tmp[n++] = (char)('0' + (v % 10u));
+    v /= 10u;
+  } while (v != 0u);
+  while (n > 0) {
+    put_char(w, tmp[--n]);
+  }
+}
+
+static void put_i64(writer_t * w, int64_t v)
+{
+  if (v < 0) {
+    put_char(w, '-');
+    put_u64(w, 0u - (uint64_t)v);  // well defined for INT64_MIN too
+  } else {
+    put_u64(w, (uint64_t)v);
+  }
+}
+
 static char hex_digit(uint32_t v)
 {
   return (char)(v < 10u ? '0' + v : 'A' + (v - 10u));
@@ -173,6 +196,110 @@ size_t cs_report_stat(char * buf, size_t cap, const cs_stat_t * st)
   put_u32(&w, st->stray_strobes);
   put_char(&w, ',');
   put_u32(&w, st->tx_drops);
+  return finish(&w);
+}
+
+size_t cs_report_ptp(char * buf, size_t cap, const cs_ptp_sample_t * s, uint32_t steps)
+{
+  if (s->t1_ns < 0) {
+    if (buf != NULL && cap > 0u) {
+      buf[0] = '\0';
+    }
+    return 0;
+  }
+  writer_t w = start(buf, cap, "PTP");
+  put_char(&w, ',');
+  put_u32(&w, s->sequence);
+  put_char(&w, ',');
+  for (size_t i = 0; i < sizeof(s->master.clock); ++i) {
+    put_hex(&w, s->master.clock[i], 2);
+  }
+  put_char(&w, ',');
+  put_u64(&w, (uint64_t)(s->t1_ns / 1000000000LL));
+  put_char(&w, ',');
+  put_u32(&w, (uint32_t)(s->t1_ns % 1000000000LL));
+  put_char(&w, ',');
+  put_i64(&w, s->offset_ns);
+  put_char(&w, ',');
+  if (s->announced) {
+    put_u32(&w, s->clock_class);
+  } else {
+    put_char(&w, '-');
+  }
+  put_char(&w, ',');
+  if (s->announced && s->utc_offset_valid) {
+    put_i32(&w, s->utc_offset);
+  } else {
+    put_char(&w, '-');
+  }
+  put_char(&w, ',');
+  put_u32(&w, steps);
+  return finish(&w);
+}
+
+const char * cs_report_source_name(cs_time_source_t source)
+{
+  switch (source) {
+    case CS_SOURCE_PPS:
+      return "PPS";
+    case CS_SOURCE_PTP:
+      return "PTP";
+    case CS_SOURCE_NONE:
+    default:
+      return "NONE";
+  }
+}
+
+const char * cs_report_servo_name(cs_servo_state_t state)
+{
+  switch (state) {
+    case CS_SERVO_LOCKING:
+      return "LOCKING";
+    case CS_SERVO_LOCKED:
+      return "LOCKED";
+    case CS_SERVO_HOLDOVER:
+      return "HOLDOVER";
+    case CS_SERVO_UNLOCKED:
+    default:
+      return "UNLOCKED";
+  }
+}
+
+static void put_dash_or_i64(writer_t * w, bool have, int64_t v)
+{
+  put_char(w, ',');
+  if (have) {
+    put_i64(w, v);
+  } else {
+    put_char(w, '-');
+  }
+}
+
+size_t cs_report_sync(char * buf, size_t cap, const cs_sync_t * s)
+{
+  writer_t w = start(buf, cap, "SYNC");
+  put_char(&w, ',');
+  put_u32(&w, s->pps_count);
+  put_char(&w, ',');
+  put_str(&w, cs_report_source_name(s->source));
+  put_dash_or_i64(&w, s->have_ptp_time, s->ptp_sec);
+  put_dash_or_i64(&w, s->have_ptp_time, s->pulse_err_ns);
+  put_char(&w, ',');
+  put_str(&w, s->ptp_on ? cs_report_servo_name(s->servo) : "OFF");
+  put_dash_or_i64(&w, s->ptp_on && s->have_offset, s->offset_ns);
+  put_dash_or_i64(&w, s->ptp_on, s->freq_ppb);
+  put_char(&w, ',');
+  if (s->ptp_on && s->have_master) {
+    for (size_t i = 0; i < sizeof(s->master); ++i) {
+      put_hex(&w, s->master[i], 2);
+    }
+  } else {
+    put_char(&w, '-');
+  }
+  const bool ann = s->ptp_on && s->have_master && s->announced;
+  put_dash_or_i64(&w, ann, s->clock_class);
+  put_dash_or_i64(&w, ann, s->time_traceable ? 1 : 0);
+  put_dash_or_i64(&w, ann && s->utc_offset_valid, s->utc_offset);
   return finish(&w);
 }
 

@@ -227,6 +227,9 @@ extern "C"
 #define ETH_RXBUFNB 4U /* 4 Rx buffers of size ETH_RX_BUF_SIZE  */
 #define ETH_TXBUFNB 4U /* 4 Tx buffers of size ETH_TX_BUF_SIZE  */
 
+/* IEEE 1588 PTP clock and hardware timestamps (camera_sync: port/stm32/eth_port.c, CS_PTP_ENABLE) */
+#define HAL_ETH_USE_PTP
+
 /* Section 2: PHY configuration section */
 
 /* DP83848 PHY Address*/
