@@ -34,16 +34,16 @@ x-common-settings: &common_settings
   # # starts a YAML comment) and use one digit (#10_ would sort before #2_).
   AcquisitionControl:
     ExposureAuto: "Continuous"
-    # Free-running: frame rate limit at 20 Hz (the lidar rate).
-    # Triggered: set AcquisitionFrameRateEnable to false, or the limit can drop a trigger whenever
-    # the camera's clock runs slightly faster than the board's 20 Hz.
-    AcquisitionFrameRateEnable: true
-    AcquisitionFrameRate: 20.0 # Limited to Lidar publish rate (30 may be possible in the future)
+    # Triggered: the board sets the rate (20 Hz). The frame rate limit stays off, or it can drop a
+    # trigger whenever the camera's clock runs slightly faster than the board's.
+    # To free-run instead: TriggerMode "Off" below and AcquisitionFrameRateEnable true (20 Hz).
+    AcquisitionFrameRateEnable: false
+    AcquisitionFrameRate: 20.0 # Free-running rate only, limited to the lidar publish rate
     BEGIN:
       "#1_TriggerSelector": "FrameBurstStart"
       # The trigger switch. "On" = one frame per board pulse, and NO frames at all while the board
-      # isn't pulsing. Keep "Off" until the board is installed on the car.
-      "#2_TriggerMode": "Off"
+      # isn't pulsing (no board, board unplugged, firmware not running).
+      "#2_TriggerMode": "On"
       "#3_TriggerSource": "Line0"          # opto input, wired to the board's trigger output
       "#4_TriggerActivation": "RisingEdge"
     END:
