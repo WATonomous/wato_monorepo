@@ -108,3 +108,69 @@ To check what a camera is actually running, read it while no driver is using it:
 ```sh
 arv-tool-0.8 -n <guid> control GammaEnable AutoExposureTimeUpperLimit AutoGainUpperLimit Brightness TriggerMode TriggerSource StrobeEnable
 ```
+
+## Timestamps
+
+The Hikrobot cameras do not support PTP. By default, each image is stamped with the time its
+first packet reached the computer, which includes exposure, readout, network and driver delay
+(varies per frame by tens of ms).
+
+With `device_clock_stamp_enable: true` (in `config/hikrobot_camera_config.yaml`), the driver
+instead stamps each image with the camera's internal capture timestamp, mapped onto the computer
+clock per camera using the minimum of `arrival - device` over a sliding window:
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `device_clock_stamp_enable` | `false` | Use the device clock. `false` keeps the arrival-time stamps |
+| `device_clock_window_s` | `10.0` | Offset estimation window. Arrival time is used for the first window after start-up |
+| `device_clock_latency_ms` | `0.0` | Constant transfer latency subtracted from stamps. Calibrate before changing |
+
+When enabled, every camera logs a summary every 5 s:
+
+```text
+(camera_pano_nn) device clock: converged=1 offset=... s (change +0.012 ms) arrival-stamp min/mean/max=7.90/9.40/31.20 ms clamped=0 resets=0 frames=100
+```
+
+`change` should stay well under 1 ms, `arrival-stamp min` must be >= 0, and `clamped` and
+`resets` should be 0. To measure stamp jitter for all cameras, run
+`camera_aravis2/scripts/stamp_jitter.py` from the `camera_aravis2_nitros` repository.
+
+### Trigger stamps
+
+With the cameras in trigger mode, `trigger_stamp_enable: true` stamps each image with the time
+of the trigger pulse that captured it, as reported by `camera_trigger` on `/camera_trigger`. All
+cameras then get the same stamp for the same pulse.
+
+Needs `device_clock_stamp_enable: true`, the `camera_trigger` node running and the computer clock
+synced to GPS (chrony).
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `trigger_stamp_enable` | `false` | Use trigger pulse times. `false` keeps the device clock stamps |
+| `trigger_topic` | `/camera_trigger` | Topic the pulses come in on |
+| `trigger_period_s` | `0.05` | Trigger period (20 Hz) |
+| `trigger_latency_ms` | `0.5` | Expected delay from pulse to device clock stamp |
+| `trigger_tolerance_ms` | `5.0` | Max distance between a frame and a pulse for a match |
+| `trigger_stale_s` | `0.5` | No valid pulses for this long = round stamps to the 50 ms grid |
+
+A frame only gets a pulse if one was reported within the tolerance. Otherwise it keeps its device
+clock stamp. When enabled, every camera adds a line to the 5 s summary:
+
+```text
+(camera_pano_nn) trigger: matched=100 rounded=0 unmatched=0 not_yet=0 no_clock=0 large_round=0 dropped=0 residual min/max=0.31/1.12 ms
+```
+
+- `matched`: stamped with the pulse time. Should be every frame.
+- `rounded`: no valid pulses (trigger node down or clock not synced), rounded onto the 50 ms grid.
+- `unmatched`: pulses are coming in but none is close enough. If most frames are unmatched,
+  `trigger_latency_ms` probably needs tuning (check `residual`).
+- `not_yet`: the frame was stamped before its pulse report arrived.
+- `no_clock`: device clock not converged yet (first `device_clock_window_s` after start-up).
+- `dropped`: frames missing, from gaps in the device clock.
+
+With `device_clock_stamp_enable: true`, every camera also publishes a status named
+`<camera>: timestamps` on `/diagnostics` once per second (Foxglove's diagnostics panel shows it).
+ERROR means no frames for 2 s (in trigger mode: the board is not pulsing), or more than half of the
+frames matching no pulse while pulses arrive (`trigger_latency_ms` / `trigger_tolerance_ms` wrong,
+or `TriggerMode` not `"On"`). WARN covers rounded stamps, a few unmatched frames, dropped frames
+and the device clock converging.
