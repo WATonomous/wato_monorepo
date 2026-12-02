@@ -13,22 +13,27 @@ the repo.
 
 ## How the test works
 
-`tools/exposure_latch_test.py` takes one camera, puts it in trigger mode on the trigger board's 20 Hz
-pulses, and switches `ExposureTime` between 1 ms and 10 ms every 4 s **without stopping the stream**.
-Pulses are exactly 50 ms apart, so the device timestamps sit on a 50 ms grid:
+`tools/exposure_latch_test.py` takes one camera and switches `ExposureTime` between 1 ms and 10 ms
+every 4 s **without stopping the stream**. In the default `--mode software`, the script triggers each
+frame itself with the camera's `TriggerSoftware` command, so **nothing has to be wired to the
+camera**. It checks two things when the exposure goes 1 → 10 ms:
 
-| Latched at | Grid when exposure goes 1 → 10 ms | `arrival - device` |
+| Latched at | `arrival - device` | `device - command time` |
 |---|---|---|
-| exposure start | does not move | grows by ~9 ms |
-| exposure end | shifts by ~9 ms | stays the same |
+| exposure start | grows by ~9 ms | stays the same |
+| exposure end | stays the same | grows by ~9 ms |
 
-It does not need GPS, chrony or `camera_trigger_node`. It restores the camera's settings at the end.
+Both checks have to agree for a START or END verdict. The command time has ~1 ms of network jitter;
+the script uses medians over ~80 frames per step, which is far below the 9 ms it looks for.
+
+Fallback `--mode freerun` (camera streams on its own at 20 Hz) only has the first check. `--mode
+board` is for later, once the trigger board is wired to Line0. The script does not need GPS, chrony,
+the trigger board or `camera_trigger_node`, and it restores the camera's settings at the end.
 
 ## Before you start (ask the human if any of these is not true)
 
 1. The car is parked. Nobody needs the cameras for the next ~15 minutes.
-2. The trigger board is powered, running firmware, and wired to the cameras' trigger input (Line0).
-3. You are on the `camera-trigger` branch of the monorepo (it has the script):
+2. You are on the `camera-trigger` branch of the monorepo (it has the script):
    `git -C <monorepo> status -sb` and `git pull` if needed.
 
 ## Steps
@@ -72,17 +77,21 @@ python3 <monorepo>/src/perception/camera_trigger/tools/exposure_latch_test.py \
 ```
 
 It takes about 30 s. Expected output: `GevTimestampTickFrequency = ... Hz`, six steps that alternate
-1000 / 10000 us, one line per step, then `VERDICT: ...`.
+1000 / 10000 us, one line per step, then `VERDICT: ...` with both checks marked `(START)` or both
+marked `(END)`.
 
 Run it on **a second camera** as well (all cameras are the same model, so the two should agree).
+
+If `--mode software` fails to produce frames (see below), run the same command with
+`--mode freerun` and report that the verdict comes from one check only.
 
 ### 5. If it stops early
 
 | Message | What to do |
 |---|---|
-| `no frames for 2 s` | The board is not pulsing into Line0. Ask the human to check board power, firmware (UDP reports on port 5800: `nc -ul 5800` should print `TRG,...` lines 20 times a second) and the trigger wiring. Try `--trigger-source Line2` only if the human says the trigger is wired there. |
+| `no frames for 2 s: TriggerSoftware does not produce frames` | Rerun with `--mode freerun`. Report that software trigger did not work. |
+| `no frames for 2 s: the camera does not stream` | Network or camera problem: check `arv-tool-0.8` still lists the camera and that the interface MTU and receive buffers match `perception_bringup/docs/camera_bringup.md`. |
 | `Tick frequency is 0` | The camera gives no usable device timestamp. Report this: it is the answer (neither fix C nor the device clock mapper can work). |
-| `VERDICT: UNITS` | Device deltas are not 50 ms: missed pulses, or the camera is not triggered. Check that `TriggerMode` reads `On` during the run (`arv-tool-0.8 -n <GUID> control TriggerMode` in another terminal) and that the board runs at 20 Hz. |
 | `VERDICT: UNCLEAR` | Do not guess. Run it once more with `--step-s 6 --steps 8`. If still unclear, report both outputs. |
 | `camera reports` differs from the set exposure | Report it: the camera clamps or ignores the exposure (e.g. still in auto exposure). |
 | Device busy / cannot open | Something still controls the camera. Check `docker ps` and that no `camera_driver_gv` process is running. |
@@ -94,14 +103,17 @@ cd <monorepo>
 ./watod up -d perception_bringup     # or however the stack is normally started on this car
 ```
 
-Check that images come back: `ros2 topic hz /camera_pano_nn/image_rect` (about 20 Hz, only while the
-board is pulsing, because the cameras are in trigger mode).
+The camera config on `camera-trigger` has trigger mode on, and the board is not wired yet, so
+**the cameras will send no images after the restart**. That is expected, not caused by this test.
+Tell the human. To get images back before the board is wired, they can set `"#2_TriggerMode": "Off"`
+and `AcquisitionFrameRateEnable: true` in `perception_bringup/config/hikrobot_camera_config.yaml`
+(do not change it yourself).
 
 ## What to report back
 
 Paste this for each camera tested:
 
-1. The full script output: the step lines and the `VERDICT` line.
+1. The mode used and the full script output: the step lines and the `VERDICT` line.
 2. `GevTimestampTickFrequency`.
 3. The CSV path (keep the file. It may be asked for).
 4. Anything unusual (dropped frames, exposure not applied, errors).
@@ -109,7 +121,7 @@ Paste this for each camera tested:
 Example of a clear result:
 
 ```text
-step 1: exposure 10.00 ms, frames 77, device delta 50.000 ms, grid phase +0.004 ms (spread 0.003), arrival-device 13.120 ms
+step 1: exposure 10.00 ms, frames 77, device delta 50.412 ms, arrival-device 13.120 ms, device_minus_command_ms +0.610
 ...
-VERDICT: START: exposure change 9.00 ms -> grid phase change +0.002 ms, (arrival - device) change +9.010 ms: device timestamp latched at exposure START (fix C works)
+VERDICT: START: exposure change 9.00 ms -> (arrival - device) change +9.010 ms (START), (device - command) change +0.040 ms (START): device timestamp latched at exposure START (fix C works)
 ```
