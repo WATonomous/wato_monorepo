@@ -59,6 +59,7 @@ bool cs_ptp_decode(const uint8_t * data, size_t length, cs_ptp_message_t * out)
   if (type == CS_PTP_ANNOUNCE) {
     decoded.ptp_timescale = (data[7] & 0x08u) != 0;
     decoded.utc_offset_valid = (data[7] & 0x04u) != 0;
+    decoded.time_traceable = (data[7] & 0x10u) != 0;
     const uint16_t offset = (uint16_t)read_be(data + 44, 2);
     decoded.utc_offset = (int16_t)(offset < 0x8000u ? (int32_t)offset : (int32_t)offset - 0x10000);
     decoded.grandmaster_clock_class = data[48];
@@ -118,6 +119,7 @@ static void fill_sample(
     out->clock_class = rx->clock_class;
     out->utc_offset_valid = rx->utc_offset_valid;
     out->utc_offset = rx->utc_offset;
+    out->time_traceable = rx->time_traceable;
   }
 }
 
@@ -146,6 +148,7 @@ bool cs_ptp_rx_handle(
       rx->clock_class = msg->grandmaster_clock_class;
       rx->utc_offset_valid = msg->utc_offset_valid;
       rx->utc_offset = msg->utc_offset;
+      rx->time_traceable = msg->time_traceable;
       return false;
 
     case CS_PTP_SYNC:

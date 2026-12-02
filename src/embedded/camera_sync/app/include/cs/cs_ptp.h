@@ -42,6 +42,7 @@ typedef struct
   uint16_t requesting_port;
   bool ptp_timescale;
   bool utc_offset_valid;
+  bool time_traceable;  // Announce: the master's time is traceable to a primary reference (GPS fix)
   int16_t utc_offset;
   uint8_t grandmaster_clock_class;
   uint8_t grandmaster_identity[8];
@@ -76,6 +77,7 @@ typedef struct
   uint8_t clock_class;
   bool utc_offset_valid;
   int16_t utc_offset;
+  bool time_traceable;
 } cs_ptp_sample_t;
 
 typedef struct
@@ -93,6 +95,7 @@ typedef struct
   uint8_t clock_class;
   bool utc_offset_valid;
   int16_t utc_offset;
+  bool time_traceable;
 
   uint32_t samples;
   uint32_t unmatched_follow_ups;  // no pending Sync with the same source and sequence

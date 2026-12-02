@@ -64,6 +64,7 @@ static bool g_started;
   #endif
 static bool g_ptp_ok;
 static cs_eth_ptp_rx_cb_t g_ptp_cb;
+static uint32_t g_ptp_addend;  // nominal addend: the PTP clock at exactly 1e9 ns per second
 #endif
 
 // ---- RX buffer pool (HAL callbacks) ---------------------------------------------------------
@@ -184,6 +185,7 @@ static void phy_reset(void)
     #define PTP_NANOSECONDS (ETH->MACSTNR)
     #define PTP_SECONDS_UPDATE (ETH->MACSTSUR)
     #define PTP_NANOSECONDS_UPDATE (ETH->MACSTNUR)
+    #define PTP_ADDEND (ETH->MACTSAR)
     // MACSSIR holds the sub-second increment in bits 23:16 on this MAC (bits 7:0 on the F7).
     #define PTP_SSINC(ns) ((uint32_t)(ns) << 16)
   #else
@@ -195,6 +197,7 @@ static void phy_reset(void)
     #define PTP_NANOSECONDS (ETH->PTPTSLR)
     #define PTP_SECONDS_UPDATE (ETH->PTPTSHUR)
     #define PTP_NANOSECONDS_UPDATE (ETH->PTPTSLUR)
+    #define PTP_ADDEND (ETH->PTPTSAR)
     #define PTP_SSINC(ns) ((uint32_t)(ns))
   #endif
 
@@ -321,9 +324,9 @@ static bool ptp_init(void)
   // The time-stamp unit runs from HCLK (216 MHz on the F767, 200 MHz on the H753). Fine update:
   // an accumulator gains `addend` every HCLK cycle and each overflow advances the clock by
   // CS_PTP_TICK_NS, so the clock rate is HCLK * addend / 2^32 = 1e9 / CS_PTP_TICK_NS ticks per
-  // second. A servo will adjust `addend` (about one count per 0.001 ppm).
+  // second. The servo adjusts `addend` around this value (one count is about 1 ppb).
   // TODO(hardware check): on the H753, confirm the PTP reference clock is HCLK. If it is not, the
-  // PTP lines' offset_ns drifts by thousands of ppm instead of a few.
+  // servo hits its frequency limit (SYNC freq_ppb at +-500000) and never locks.
   const uint64_t hclk = HAL_RCC_GetHCLKFreq();
   const uint64_t tick_hz = 1000000000u / CS_PTP_TICK_NS;
   if (hclk <= tick_hz) {
@@ -344,7 +347,8 @@ static bool ptp_init(void)
   cfg.TimestampV2 = ENABLE;
   cfg.TimestampIPv4 = ENABLE;
   cfg.TimestampEvent = ENABLE;
-  cfg.TimestampAddend = (uint32_t)((tick_hz << 32) / hclk);
+  g_ptp_addend = (uint32_t)((tick_hz << 32) / hclk);
+  cfg.TimestampAddend = g_ptp_addend;
   cfg.TimestampSubsecondInc = PTP_SSINC(CS_PTP_TICK_NS);
   if (HAL_ETH_PTP_SetConfig(&g_heth, &cfg) != HAL_OK) {
     return false;
@@ -404,6 +408,45 @@ bool cs_eth_ptp_step(int64_t delta_ns)
   PTP_CTRL |= PTP_CMD_INIT;  // initialize: overwrite the clock with the update registers
   return ptp_wait_clear(PTP_CMD_INIT);
 }
+
+bool cs_eth_ptp_set_freq(int32_t ppb)
+{
+  if (!g_ptp_ok || !ptp_wait_clear(PTP_CMD_ADDEND)) {
+    return false;
+  }
+  const int64_t base = (int64_t)g_ptp_addend;
+  const int64_t addend = base + (base * (int64_t)ppb) / 1000000000LL;
+  if (addend <= 0 || addend > (int64_t)UINT32_MAX) {
+    return false;
+  }
+  PTP_ADDEND = (uint32_t)addend;
+  PTP_CTRL |= PTP_CMD_ADDEND;  // the MAC loads it within a few clock cycles
+  return true;
+}
+
+bool cs_eth_ptp_cross(int64_t * ptp_ns, uint32_t * tick)
+{
+  if (!g_ptp_ok) {
+    return false;
+  }
+  // Read TIM2, the PTP clock, TIM2 again, and take the middle. Interrupts stay enabled (a pulse
+  // must never wait): if one landed in between, the window is long and the pair is read again.
+  static uint32_t max_window;  // 1 us of TIM2 ticks: the clean read takes a fraction of that
+  if (max_window == 0u) {
+    max_window = board_tim2_clock_hz() / 1000000u;
+  }
+  for (int tries = 0; tries < 4; ++tries) {
+    const uint32_t before = TIM2->CNT;
+    const int64_t now = ptp_now_ns();
+    const uint32_t after = TIM2->CNT;
+    if (after - before <= max_window) {
+      *ptp_ns = now;
+      *tick = before + (after - before) / 2u;
+      return true;
+    }
+  }
+  return false;
+}
 #else
 void cs_eth_set_ptp_rx(cs_eth_ptp_rx_cb_t cb)
 {
@@ -418,6 +461,19 @@ bool cs_eth_ptp_ready(void)
 bool cs_eth_ptp_step(int64_t delta_ns)
 {
   (void)delta_ns;
+  return false;
+}
+
+bool cs_eth_ptp_set_freq(int32_t ppb)
+{
+  (void)ppb;
+  return false;
+}
+
+bool cs_eth_ptp_cross(int64_t * ptp_ns, uint32_t * tick)
+{
+  (void)ptp_ns;
+  (void)tick;
   return false;
 }
 #endif

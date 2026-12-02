@@ -135,6 +135,57 @@ static void test_ptp_line(void)
   CHECK_EQ_INT(cs_report_ptp(buf, sizeof(buf), &s, 0), 0);
 }
 
+static void test_sync_line(void)
+{
+  char buf[CS_REPORT_MAX_LINE];
+  cs_sync_t y;
+  memset(&y, 0, sizeof(y));
+
+  // PTP compiled out or not running: everything but the grid is OFF or "-".
+  y.pps_count = 7;
+  CHECK(cs_report_sync(buf, sizeof(buf), &y) > 0);
+  expect_line(buf, "SYNC,1,7,NONE,-,-,OFF,-,-,-,-,-,-");
+
+  // Locked to a traceable GPS master: pulse 0 sits 120 ns after PTP second 1795808088.
+  y.pps_count = 106937;
+  y.source = CS_SOURCE_PTP;
+  y.have_ptp_time = true;
+  y.ptp_sec = 1795808088;
+  y.pulse_err_ns = 120;
+  y.ptp_on = true;
+  y.servo = CS_SERVO_LOCKED;
+  y.have_offset = true;
+  y.offset_ns = -35;
+  y.freq_ppb = 7213;
+  y.have_master = true;
+  const uint8_t clock[8] = {0x00, 0x21, 0x66, 0xff, 0xfe, 0x04, 0xa1, 0xec};
+  memcpy(y.master, clock, sizeof(clock));
+  y.announced = true;
+  y.clock_class = 6;
+  y.time_traceable = true;
+  y.utc_offset_valid = true;
+  y.utc_offset = 37;
+  CHECK(cs_report_sync(buf, sizeof(buf), &y) > 0);
+  expect_line(buf, "SYNC,1,106937,PTP,1795808088,120,LOCKED,-35,7213,002166FFFE04A1EC,6,1,37");
+
+  // Indoors: free-running master, grid on PPS, servo still acquiring, no UTC offset.
+  y.source = CS_SOURCE_PPS;
+  y.pulse_err_ns = -2147483647 - 1;
+  y.servo = CS_SERVO_LOCKING;
+  y.clock_class = 248;
+  y.time_traceable = false;
+  y.utc_offset_valid = false;
+  CHECK(cs_report_sync(buf, sizeof(buf), &y) > 0);
+  expect_line(buf, "SYNC,1,106937,PPS,1795808088,-2147483648,LOCKING,-35,7213,002166FFFE04A1EC,248,0,-");
+
+  // No Announce yet, holdover.
+  y.announced = false;
+  y.servo = CS_SERVO_HOLDOVER;
+  y.have_ptp_time = false;
+  CHECK(cs_report_sync(buf, sizeof(buf), &y) > 0);
+  expect_line(buf, "SYNC,1,106937,PPS,-,-,HOLDOVER,-35,7213,002166FFFE04A1EC,-,-,-");
+}
+
 static void test_boot_sanitizes_version(void)
 {
   char buf[CS_REPORT_MAX_LINE];
@@ -179,6 +230,7 @@ int main(void)
   RUN(test_max_values_fit);
   RUN(test_stat_line);
   RUN(test_ptp_line);
+  RUN(test_sync_line);
   RUN(test_boot_sanitizes_version);
   RUN(test_small_buffer_returns_zero);
   RUN(test_ring_fifo_and_full);

@@ -4,11 +4,11 @@ Fires a PPS-locked 20 Hz trigger pulse into all cameras at the same instant, and
 pulse to the computer (issues #561, #564). One source tree builds for both the **NUCLEO-F767ZI**
 and the **NUCLEO-H753ZI**.
 
-The target is to replace PPS synchronization of the STM32 with GPS-referenced PTP; that change is
-not implemented yet. See [GPS-referenced PTP for camera synchronization](docs/ptp_time_sync.md).
-The first step is in, on both boards: the board timestamps PTP messages in hardware and reports
-its offset from the master (`PTP` lines), without steering anything. The rest of this README describes
-the current PPS-based firmware.
+The target is to replace PPS synchronization of the STM32 with GPS-referenced PTP. Since firmware
+1.2.0, on both boards, the board steers its Ethernet PTP clock onto a PTP master, and without PPS
+the trigger grid locks to that clock's seconds (`SYNC` lines say which reference it follows). See
+[GPS-referenced PTP for camera synchronization](docs/ptp_time_sync.md) for what is done and what
+is left. The PPS path below is unchanged and wins whenever a PPS signal is present.
 
 ```text
 PwrPak7 PPS --> TIM2 capture --+                       +--> CAM_TRIG_1..12 (one BSRR write)
@@ -27,6 +27,10 @@ The computer side is `camera_trigger_node` (PR #611). The lines it reads are spe
   at `PPS + i * 50 ms`, with pulse 0 at the predicted PPS edge. In host simulation (20 ns PPS
   jitter, a +37 ppm crystal, counter wrap-around) every locked pulse is within 0.2 us of the ideal
   grid. On hardware, add a fixed interrupt delay of roughly 0.1-0.2 us, the same for every pulse.
+- **Or locked to PTP.** Without PPS, the main loop reads the PTP clock and TIM2 back to back, works
+  out the TIM2 tick of each PTP second, and hands it to the same scheduler as if it were a PPS
+  edge. On the F767 against the PwrPak7, pulse 0 lands within 0.3 us of the PTP second (rms
+  0.13 us). Pulses count as `pps_locked = 1` only if the master's time is traceable (GPS fix).
 - **All outputs switch together.** Every trigger output is on one GPIO port and set by one BSRR
   write, so there is no skew between cameras.
 - **Holdover.** If PPS is lost, pulses continue at the last measured rate and are marked
@@ -125,11 +129,13 @@ ping 10.8.0.60
 nc -ul 5800   # on the computer (10.8.0.1): the same lines over UDP
 ```
 
-With a PTP master on the sensor network, a `PTP` line follows every Sync, about once per second.
-`nc -ul 5800 | grep ^PTP` shows them; `offset_ns` should change slowly and smoothly after the
-first line (see [report_protocol.md](docs/report_protocol.md#ptp-one-ptp-offset-measurement-diagnostic)).
-A drift of a few ppm is the crystal; thousands of ppm means the PTP clock rate is set wrong.
-No `PTP` lines with a master present means the frames are not arriving or not timestamped.
+With a PTP master on the sensor network, a `PTP` line follows every Sync, about once per second,
+and a `SYNC` line follows every `STAT`. `nc -ul 5800 | grep -E '^(PTP|SYNC)'` shows them (see
+[report_protocol.md](docs/report_protocol.md#sync-time-base-of-one-grid-second)). Within about
+10 s of boot `SYNC` should read `LOCKED` with `offset_ns` within a few hundred ns, then the grid
+follows: `SYNC` source `PTP`, `pulse_err_ns` within a few hundred ns, `STAT` `LOCKED`. A
+`freq_ppb` of a few thousand is the crystal; +-500000 means the PTP clock rate is set wrong. No
+`PTP` lines with a master present means the frames are not arriving or not timestamped.
 
 Then run the computer side: `ros2 launch camera_trigger camera_trigger.launch.yaml`
 (`udp_bind_address: 10.8.0.1`, `udp_source_ip: 10.8.0.60`).
@@ -138,7 +144,7 @@ Then run the computer side: `ros2 launch camera_trigger camera_trigger.launch.ya
 
 | LED | On | Blinking | Off |
 |---|---|---|---|
-| LD1 green (lock) | locked to PPS | 1 Hz: holdover (PPS lost). Short flash every 2 s: free-running, no PPS yet | |
+| LD1 green (lock) | locked to PPS or PTP | 1 Hz: holdover (PPS lost). Short flash every 2 s: free-running, no PPS yet | |
 | LD2 blue/yellow (link) | computer reachable (ARP answered) | 2 Hz: Ethernet link, computer not answering | no Ethernet link |
 | LD3 red (fault) | for 1 s after a dropped report line, a skipped pulse or a PPS glitch; steady before a reset after a crash | | normal |
 
@@ -156,7 +162,10 @@ cmake --preset host && cmake --build --preset host && ctest --preset host
 | `sched` | Simulated timer and PPS: lock time, accuracy against the ideal grid, 108 and 200 MHz, HSI error (0.8 %), PPS loss, holdover and rejoin, phase jump and realign, glitch edges, counter wrap-around, skipped pulses |
 | `report` | Lines byte for byte against the examples in the node's protocol doc, field limits, STAT, the record queue |
 | `net` | ARP request, reply and learning, UDP frame and checksums, ping replies, ignored traffic, MAC from the chip ID, PTP datagram filter |
-| `ptp` | PTP message decoding; Sync/Follow_Up pairing, corrections, one-step Sync, missing timestamps, wrong master/sequence/domain, out-of-range values |
+| `ptp` | PTP message decoding (including `timeTraceable`); Sync/Follow_Up pairing, corrections, one-step Sync, missing timestamps, wrong master/sequence/domain, out-of-range values |
+| `servo` | Simulated clock with crystal error and jitter: acquisition steps, lock time, accuracy, frequency estimate, re-step after a jump, slewing small errors, holdover and resume, new master, frequency limit |
+| `xmap` | PTP second boundaries in TIM2 ticks at 64-200 MHz, counter wrap, clock steps, gaps, tick to PTP time |
+| `sync` | End to end: PTP clock, TIM2 on its own crystal, read jitter, the scheduler locking the grid to PTP seconds (every pulse within 0.5 us), holdover and rejoin |
 | `pins_*` | The default map compiles for both boards; each kind of bad map fails with its message |
 
 ## Configuration
@@ -173,17 +182,21 @@ In [config/cs_config.h](config/cs_config.h):
 | `CS_PPS_TIMEOUT_MS` | 1500 | locked to holdover after this long without a valid edge |
 | `CS_NET_IP` / `CS_NET_DEST_IP` | 10.8.0.60 / 10.8.0.1 | static; port 5800 |
 | `CS_UART_ENABLE` / `CS_NET_ENABLE` | 1 / 1 | report transports |
-| `CS_PTP_ENABLE` | 1 | PTP hardware timestamps and `PTP` lines (both boards) |
+| `CS_PTP_ENABLE` | 1 | PTP: timestamps, servo, `PTP` and `SYNC` lines (both boards) |
 | `CS_PTP_DOMAIN` | 0 | PTP domain to listen to |
-| `CS_PTP_STEP_NS` | 1 s | step the board's PTP clock onto the master beyond this offset |
+| `CS_PTP_TRIGGER_ENABLE` | 1 | lock the grid to PTP when there is no PPS (0: steer the PTP clock only) |
+| `CS_PTP_PATH_DELAY_NS` | 0 | one-way network delay to remove (not measured: no Delay_Req yet) |
+| `CS_PTP_MASTER_TIMEOUT_MS` | 3000 | follow another master only after the current one is silent this long |
+| `CS_PTP_STEP_NS` | 1 ms | after acquisition, step the PTP clock beyond this offset (servo settings follow it in the header) |
 
 Rates, widths and windows are checked at compile time (for example, the window must be shorter
 than half the pulse period).
 
 ## Before wiring it to the car
 
-Not yet verified on hardware. The build, the host tests and the cross-check against the node's
-parser pass, but no board has run this firmware.
+Partly verified on hardware: the F767 has run it on the bench (reports over UDP, PTP lock and the
+grid on PTP against the PwrPak7). Not yet: the H753, a PPS signal on the input, and the outputs on
+a scope against an independent reference.
 
 - **PPS level and edge.** Check the PwrPak7 PPS voltage against the STM32 input (3.3 V logic,
   5 V tolerant only on FT pins). The edge must match the receiver's polarity: saved NEGATIVE until

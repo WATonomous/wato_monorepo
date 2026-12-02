@@ -96,7 +96,14 @@ static void test_announce_time_properties(void)
   CHECK_EQ_INT(result.utc_offset, 37);
   CHECK_EQ_INT(result.grandmaster_clock_class, 6);
   CHECK_EQ_INT(result.grandmaster_identity[0], 0x34);
+  CHECK(!result.time_traceable);
   CHECK(!cs_ptp_decode(msg, sizeof(msg) - 1, &result));
+
+  msg[7] = 0x10;  // timeTraceable only (a GPS master with a fix sets it)
+  CHECK(cs_ptp_decode(msg, sizeof(msg), &result));
+  CHECK(result.time_traceable);
+  CHECK(!result.ptp_timescale);
+  CHECK(!result.utc_offset_valid);
 }
 
 // ---- Listen-only offset measurement ---------------------------------------------------------
@@ -127,6 +134,7 @@ static void test_rx_two_step_pair(void)
   announce.grandmaster_clock_class = 6;
   announce.utc_offset_valid = true;
   announce.utc_offset = 37;
+  announce.time_traceable = true;
   CHECK(!cs_ptp_rx_handle(&rx, &announce, false, 0, &s));
 
   cs_ptp_message_t sync = message(CS_PTP_SYNC, 0xA, 10, 0, 0);  // two-step: no usable origin time
@@ -145,6 +153,7 @@ static void test_rx_two_step_pair(void)
   CHECK_EQ_INT(s.clock_class, 6);
   CHECK(s.utc_offset_valid);
   CHECK_EQ_INT(s.utc_offset, 37);
+  CHECK(s.time_traceable);
   CHECK_EQ_INT(rx.samples, 1);
 
   // The same Follow_Up again has no pending Sync.

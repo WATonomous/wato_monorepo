@@ -19,7 +19,7 @@
 
 #include "cs/cs_net.h"
 
-#define CS_FW_VERSION "1.1.0"
+#define CS_FW_VERSION "1.2.0"
 
 // ---------------------------------------------------------------------------------------------
 // Trigger timing
@@ -57,16 +57,33 @@
 #define CS_STAT_ENABLE 1  // one STAT line per second, after the TRG line of pulse_idx 0
 
 // ---------------------------------------------------------------------------------------------
-// PTP, listen-only measurement (docs/ptp_time_sync.md). The Ethernet MAC timestamps received
-// frames in hardware; each Sync/Follow_Up pair gives the board-minus-master offset, reported as a
-// PTP line. The trigger grid still follows PPS: nothing here moves TIM2. Both boards.
+// PTP (docs/ptp_time_sync.md), both boards. The Ethernet MAC timestamps Sync messages in hardware,
+// a PI servo steers the board's PTP clock onto the master, and while the servo is locked and no
+// PPS is present, the trigger grid follows the PTP clock's second boundaries.
 #define CS_PTP_ENABLE 1
 #define CS_PTP_DOMAIN 0  // PwrPak7 PTP_UDP profile default
 #define CS_PTP_TICK_NS 20  // PTP clock resolution: the clock advances 20 ns at a 50 MHz rate
-// Step the board's PTP clock onto the master when they differ by more than this (at boot, or
-// after a master change). Smaller offsets are reported and left alone: there is no servo yet.
-#define CS_PTP_STEP_NS 1000000000LL
+// Lock the trigger grid to PTP time when there is no PPS. 0: measure and steer the PTP clock only.
+#define CS_PTP_TRIGGER_ENABLE 1
+// One-way network delay from the master, removed from every offset. No Delay_Req is sent, so it is
+// not measured: with 0 the board's clock runs this much behind the master (a few microseconds
+// through one switch). Set it from a measurement to remove it.
+#define CS_PTP_PATH_DELAY_NS 0
+// The board follows the first master it hears and changes to another only after this long
+// without Syncs from the current one (no best-master selection yet).
+#define CS_PTP_MASTER_TIMEOUT_MS 3000
+// Servo (app/include/cs/cs_servo.h)
+#define CS_PTP_FIRST_STEP_NS 20000  // acquisition: step the clock when more than 20 us off
+#define CS_PTP_STEP_NS 1000000  // after acquisition: step and re-acquire beyond 1 ms
+#define CS_PTP_LOCK_NS 2000  // servo LOCKED after CS_PTP_LOCK_COUNT offsets in a row within 2 us
+#define CS_PTP_UNLOCK_NS 20000  // and back to LOCKING beyond 20 us
+#define CS_PTP_LOCK_COUNT 4
+#define CS_PTP_MAX_PPB 500000  // frequency correction limit, +-500 ppm
+#define CS_PTP_HOLDOVER_MS 3000  // servo HOLDOVER after 3 s without a Sync
+#define CS_PTP_KP 0.7  // PI gains per second (linuxptp defaults for a 1 s Sync interval)
+#define CS_PTP_KI 0.3
 #define CS_PTP_REPORT_ENABLE 1  // one PTP line per Sync received
+#define CS_SYNC_REPORT_ENABLE 1  // one SYNC line per second, after the STAT line
 
 // ---------------------------------------------------------------------------------------------
 // Checks
@@ -85,5 +102,8 @@ _Static_assert(
   CS_PTP_TICK_NS >= 10 && 1000000000 % CS_PTP_TICK_NS == 0,
   "CS_PTP_TICK_NS must divide one second and be slower than HCLK");
 _Static_assert(!CS_PTP_ENABLE || CS_NET_ENABLE, "PTP needs the Ethernet port (CS_NET_ENABLE)");
+_Static_assert(
+  CS_PTP_LOCK_NS < CS_PTP_UNLOCK_NS && CS_PTP_UNLOCK_NS <= CS_PTP_STEP_NS && CS_PTP_FIRST_STEP_NS <= CS_PTP_STEP_NS,
+  "PTP servo thresholds: LOCK < UNLOCK <= STEP and FIRST_STEP <= STEP");
 
 #endif  // CS_CONFIG_H_

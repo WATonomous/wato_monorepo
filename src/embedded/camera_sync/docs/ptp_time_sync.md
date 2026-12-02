@@ -1,8 +1,9 @@
 # GPS-referenced PTP for camera synchronization
 
-**Status: planned.** Replace the direct GPS PPS input as the STM32's synchronization source with
-PTP from a GPS-referenced grandmaster. The STM32 must synchronize its clock over Ethernet and
-schedule the common camera trigger grid from that clock. The goal is for camera capture times to
+**Status: in progress** (firmware 1.2.0 locks the grid to PTP; see below). Replace the direct
+GPS PPS input as the STM32's synchronization source with PTP from a GPS-referenced grandmaster.
+The STM32 must synchronize its clock over Ethernet and schedule the common camera trigger grid
+from that clock. The goal is for camera capture times to
 be comparable with the host and other sensors, within a measured end-to-end error budget.
 The final board is not decided yet, so the NUCLEO-F767ZI and NUCLEO-H753ZI builds keep the same
 features; the PTP connection is Ethernet.
@@ -33,12 +34,49 @@ measurement during validation.
 
 The merged firmware builds for the NUCLEO-F767ZI and NUCLEO-H753ZI. Today TIM2 captures PPS
 edges, estimates the timer rate and aligns a 20 Hz trigger grid to PPS. It holds the last rate on
-PPS loss and reports `pps_locked=0`; it has no PTP synchronization implementation. See the
-[firmware README](../README.md) and [scheduler](../app/include/cs/cs_sched.h).
+PPS loss and reports `pps_locked=0`. See the [firmware README](../README.md) and
+[scheduler](../app/include/cs/cs_sched.h). Firmware 1.2.0 feeds the same scheduler from PTP when
+there is no PPS:
 
-**PTP measurement (F767 and H753, firmware 1.1.0): listen-only, no steering.** First part of
-task 2 of the [plan](../../../../docs/superpowers/plans/2026-11-26-camera-ptp.md); not yet run on
-hardware.
+**PTP time for the trigger grid (F767 and H753, firmware 1.2.0).** Tasks 2 and 3 of the
+[plan](../../../../docs/superpowers/plans/2026-11-26-camera-ptp.md) in a first form: the board
+follows a PTP master with a servo, and without PPS the 20 Hz grid locks to the PTP clock's
+seconds. Run on the F767 against the PwrPak7 (2026-11-29, indoors, master class 248); not yet on
+an H753.
+
+```text
+Sync/Follow_Up --> hardware RX timestamp --> offset --> servo --> PTP clock (step, addend)
+main loop: read PTP clock and TIM2 back to back --> cs_xmap --> TIM2 tick of each PTP second
+  --> timer interrupt --> cs_sched (the PPS scheduler, unchanged) --> 20 Hz grid on PTP seconds
+```
+
+- **Servo** (`app/src/cs_servo.c`): PI on the clock's addend (linuxptp's default gains for a 1 s
+  Sync interval), a step at acquisition, a re-step beyond 1 ms, holdover on the learned frequency
+  when Syncs stop. LOCKED after 4 offsets in a row within 2 us.
+- **PTP clock to TIM2** (`app/src/cs_xmap.c`): the two are separate counters, and no TIM2 channel
+  is free for a hardware capture. The main loop reads TIM2, the PTP clock and TIM2 again many
+  times per second (`cs_eth_ptp_cross`), and interpolates the TIM2 tick at which each PTP second
+  began between the reads just before and after it. Same code on both chips, no wiring. The error
+  is the read jitter of one pair (well under 1 us).
+- **Grid** (`port/stm32/trigger.c`): each such tick is handed to the timer interrupt (never within
+  0.5 ms of a pulse) and fed to the scheduler as a PPS edge, so lock, holdover and relock behave as
+  with PPS. A present PPS signal wins. `pps_locked` is 1 on PTP only if the master's Announce
+  says its time is traceable.
+- **Reports**: a `SYNC` line per second gives the grid's source, the PTP second of pulse 0 and
+  the servo state ([report protocol](report_protocol.md)).
+
+Measured on the F767 after lock (105 s): pulse 0 vs PTP second mean -9 ns, rms 125 ns, worst
+272 ns; board PTP clock vs master rms 217 ns, worst 540 ns; servo frequency +7.06 ppm (the board's
+crystal is -7.2 ppm against the PwrPak7); no glitches, skipped pulses or dropped lines. These
+figures come from the board's own reports, not from a scope against an independent reference,
+and exclude the one-way network delay (below).
+
+Not yet: Delay_Req/Delay_Resp (the board runs behind the master by the one-way network delay, a
+few microseconds through one switch; `CS_PTP_PATH_DELAY_NS` can remove a measured value), best-
+master selection (the board follows the first master it hears), measurement against an
+independent reference, and host parsing of `SYNC` (the node ignores it).
+
+The receive path from firmware 1.1.0:
 
 - The Ethernet MAC's IEEE 1588 unit is on: a PTP clock at 20 ns resolution (fine-update mode,
   digital rollover, rate set from HCLK), and a hardware receive timestamp on every frame. The MAC
@@ -49,20 +87,17 @@ hardware.
   DMA'd to a garbage address), so the firmware reads the context descriptor itself and repairs it
   before the HAL re-arms it. The H753 uses 8 receive descriptors instead of 4 for that reason.
 - To confirm on hardware: that the H753's PTP reference clock is HCLK (200 MHz). If not, the
-  `PTP` lines drift by thousands of ppm instead of a few.
+  servo saturates (`SYNC` `freq_ppb` at +-500000) and never locks.
 - Received PTP datagrams (`cs_net_ptp_datagram`) are decoded (`cs_ptp_decode`); each Sync is paired
   with its Follow_Up by master and sequence, and `offset = t2 - t1` is computed with the correction
   fields applied (`cs_ptp_rx_handle`, host-tested in `tests/test_ptp.c`).
-- Every sample is reported as a `PTP` line ([report protocol](report_protocol.md)). The board's PTP
-  clock is stepped onto the master only when more than 1 s off (boot, master change).
-
-Not yet: Delay_Req and Delay_Resp (so the offset includes the one-way network delay), master
-selection from Announce (the latest Announce is only reported), a clock servo, the mapping from the
-PTP clock to TIM2, triggering from PTP time, and the version 2 report.
+- Every sample is reported as a `PTP` line ([report protocol](report_protocol.md)).
 
 The host node currently interprets the version 1 report's `pps_count`, `pulse_idx` and
-`pps_locked` as a PPS-based grid and reconstructs timestamps using the host clock. Its
-`time_valid` check does not verify PTP lock or GPS time quality. Camera frame association and car
+`pps_locked` as a PPS-based grid and reconstructs timestamps using the host clock. On PTP the
+firmware sets `pps_locked` only for a traceable master, so `time_valid` keeps meaning "on real
+seconds"; the node still relies on the host clock being within half a pulse period of UTC to name
+the second, and does not read `SYNC`. Camera frame association and car
 integration remain open; see the [host open items](../../../perception/camera_trigger/docs/open_items.md).
 
 ## Work required
