@@ -16,6 +16,9 @@ velodyne_driver_node_lidar_cc:
     rpm: 600.0
     port: 2371
     timestamp_first_packet: false
+    # One cloud per revolution, seam behind the car (pi - lidar_cc mount yaw 0.798 rad).
+    # Without it the driver cuts every 626 packets; this VLS-128 sends 603 per revolution.
+    cut_angle: 2.3436
 
 velodyne_transform_node_lidar_cc:
   ros__parameters:
