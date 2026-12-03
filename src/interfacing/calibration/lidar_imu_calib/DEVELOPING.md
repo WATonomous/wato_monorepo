@@ -53,21 +53,28 @@ ros2 run lidar_imu_calib li_init \
 Then play a bag file or drive the vehicle:
 
 ```bash
-ros2 bag play <bag_file> --topics /lidar_cc/velodyne_points /novatel/oem7/imu/data --rate 0.75
+ros2 bag play <bag_file> --topics /lidar_cc/velodyne_points /novatel/oem7/imu/data_raw --rate 0.75
 ```
 
-The node accumulates data until it has enough rotational excitation, then prints the result and exits.
+The node accumulates data until it has enough rotational excitation, then prints the result (it keeps running; stop it once `[Final Result]` is printed).
+
+**IMU topic and axes.** The config uses `/novatel/oem7/imu/data_raw` because `/novatel/oem7/imu/data` has gravity removed from its acceleration, and LI-Init needs gravity. `data_raw` is in the IMU's own axes (forward = +y), not `imu_link` axes: `imu_link = Rz(-90°) · data_raw`. Every "IMU" frame the node prints is that raw frame, so a printed `parent=lidar_link, child=imu_link` rpy is not yet the URDF `imu_rpy`. Multiply it by Rz(+90°) on the right (translation is unchanged):
+
+```bash
+python3 -c "from scipy.spatial.transform import Rotation as R; print((R.from_euler('xyz',[ROLL,PITCH,YAW])*R.from_euler('z',90,degrees=True)).as_euler('xyz'))"
+```
+
+`iterative_calibration.sh` applies this rotation to its recommended values.
 
 ### Iterative calibration (recommended for accuracy)
 
-Run the iterative script to refine the estimate over many passes of the same bag:
+Run the iterative script to refine the estimate over many passes of the same bag (paths inside the container):
 
 ```bash
-cd scripts/
-./iterative_calibration.sh 100   # 100 iterations
+src/interfacing/calibration/lidar_imu_calib/scripts/iterative_calibration.sh 100 /ws/bags/<bag>   # 100 iterations
 ```
 
-Each iteration uses the previous result as the initial guess. Results are saved to `scripts/calibration_results.csv`. The script prints a convergence summary at the end.
+Pass 1 runs the full initialization, which also estimates the time lag. Each later pass runs `skip_init`, seeded with the previous pass's rotation, translation and time lag. `skip_init` does not re-estimate the time lag. A pass whose refinement did not finish is skipped and its log is kept. To seed pass 1 instead of running the full initialization, set `INIT_RPY="r p y" INIT_XYZ="x y z" INIT_LAG=t` (the `parent=imu_link, child=lidar_link` line and the time lag of an earlier run). The script edits a copy of the config, never the installed one. Results, logs and that copy go to `OUT_DIR` (default `./calibration_<date>_<time>`). The script prints a convergence summary at the end.
 
 ## Internal Architecture
 
@@ -93,9 +100,9 @@ Then, after refinement:
    Refinement result:
    ```
 
-Results are also written to `result/Initialization_result.txt` and printed as a ready-to-paste URDF `<origin>` block.
+Results are also written to `Initialization_result.txt` in the node's working directory (parameter `result_file`; the node prints the full path) and printed as a ready-to-paste URDF `<origin>` block.
 
-1. **Apply the result** — copy the printed `<origin xyz="..." rpy="..."/>` block into `eve_description/urdf/eve_kia_soul_ev.xacro` for the IMU joint.
+1. **Apply the result** — the result is `lidar_cc → imu_link`: `imu_xyz` / `imu_rpy` of `xacro:roof_mount` in `eve_description/urdf/eve_kia_soul_ev.xacro`. Convert a single run's printed rpy to `imu_link` axes first (see **IMU topic and axes**). The iterative script's "Recommended URDF" line is already converted. This calibrates the IMU against the lidar only. The lidar's own mount (`base_link → lidar_cc`) comes from `tools/lidar_extrinsic/lidar_vehicle_extrinsic_v2.py`; don't move the IMU's roll/pitch onto the lidar joint.
 
 ## Definition of Good Result
 

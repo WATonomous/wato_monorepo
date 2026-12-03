@@ -27,6 +27,11 @@ launch:
       default: "Oem7ReceiverTcp"
       description: "Interface type (Oem7ReceiverTcp or Oem7ReceiverUdp)"
 
+  - arg:
+      name: "enable_side_lidars"
+      default: "true"
+      description: "Launch the mirror lidars lidar_ne / lidar_nw and the lidar aggregator that merges them with lidar_cc"
+
   # GPS - Novatel OEM7
   - include:
       file: "$(find-pkg-share sensor_interfacing)/launch/gps.launch.yaml"
@@ -41,9 +46,14 @@ launch:
   # LiDARs (VLS-128 center, VLP-16 NE/NW)
   - include:
       file: "$(find-pkg-share sensor_interfacing)/launch/all_lidars_composed.yaml"
+      arg:
+        - name: "enable_side_lidars"
+          value: "$(var enable_side_lidars)"
 
-  # LiDAR Aggregator (merges all 3 lidars into /lidar/all/points_merged)
+  # LiDAR Aggregator (merges all 3 lidars into /lidar/all/points_merged). It only publishes when
+  # all three have a scan, so it is skipped without the side lidars.
   - include:
+      if: "$(var enable_side_lidars)"
       file: "$(find-pkg-share lidar_aggregator)/launch/lidar_runtime_fusion.yaml"
 
   # Eve Robot Description

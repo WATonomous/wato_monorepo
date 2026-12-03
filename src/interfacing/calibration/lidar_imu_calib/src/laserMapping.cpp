@@ -56,7 +56,7 @@ condition_variable sig_buffer;
 
 // string root_dir = ament_index_cpp::get_package_share_directory("lidar_imu_calib2");
 string root_dir = ROOT_DIR;  // NOLINT(runtime/string)
-string map_file_path, lid_topic, imu_topic;  // NOLINT(runtime/string)
+string map_file_path, lid_topic, imu_topic, result_file_path;  // NOLINT(runtime/string)
 
 int iterCount = 0, feats_down_size = 0, NUM_MAX_ITERATIONS = 0, laserCloudValidNum = 0, effect_feat_num = 0,
     scan_count = 0, publish_count = 0;
@@ -86,12 +86,18 @@ double online_refine_time = 20.0;  // unit: s
 vector<double> init_rpy_LI(3, 0.0);  // Initial RPY (rad) for skip_init mode
 vector<double> init_xyz_LI(3, 0.0);  // Initial XYZ (m) for skip_init mode
 double init_time_lag = 0.0;  // Initial time lag (s) for skip_init mode
+// Variance ((m/s^2)^2) of the gravity state when the LIO refinement starts. With the default state
+// covariance (1e-5) gravity stays where the switch put it, and the refinement then holds the extrinsic
+// roll/pitch to whatever matches that gravity instead of estimating them.
+double refine_grav_cov = 0.05;
+M3D skip_init_R_LI(M3D::Identity());  // skip_init extrinsic, applied at the switch to LIO
+V3D skip_init_T_LI(Zero3d);
 vector<double> Trans_LI_cov(3, 0.0005);
 vector<double> Rot_LI_cov(3, 0.00005);
 V3D mean_acc = Zero3d;
 ofstream fout_result;
 
-MatrixXd Jaco_rot(90000, 3);
+M3D Hessian_rot = M3D::Zero();  // rotational excitation, see LI_Init::data_sufficiency_assess
 ofstream fout_out;
 FILE * fp;
 
@@ -529,7 +535,7 @@ void publish_frame_world(rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::Share
     sensor_msgs::msg::PointCloud2 laserCloudmsg;
     pcl::toROSMsg(*laserCloudWorld, laserCloudmsg);
 
-    laserCloudmsg.header.stamp = rclcpp::Time(lidar_end_time);
+    laserCloudmsg.header.stamp = get_ros_time(lidar_end_time);
     laserCloudmsg.header.frame_id = "camera_init";
     pubLaserCloudFullRes->publish(laserCloudmsg);
     publish_count -= PUBFRAME_PERIOD;
@@ -565,7 +571,7 @@ void publish_frame_body(rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::Shared
   PointCloudXYZI::Ptr laserCloudFullRes(feats_undistort);
   sensor_msgs::msg::PointCloud2 laserCloudmsg;
   pcl::toROSMsg(*feats_undistort, laserCloudmsg);
-  laserCloudmsg.header.stamp = rclcpp::Time(lidar_end_time);
+  laserCloudmsg.header.stamp = get_ros_time(lidar_end_time);
   laserCloudmsg.header.frame_id = "camera_init";
   pubLaserCloudFullRes_body->publish(laserCloudmsg);
 }
@@ -578,7 +584,7 @@ void publish_effect_world(rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::Shar
   }
   sensor_msgs::msg::PointCloud2 laserCloudFullRes3;
   pcl::toROSMsg(*laserCloudWorld, laserCloudFullRes3);
-  laserCloudFullRes3.header.stamp = rclcpp::Time(lidar_end_time);
+  laserCloudFullRes3.header.stamp = get_ros_time(lidar_end_time);
   laserCloudFullRes3.header.frame_id = "camera_init";
   pubLaserCloudEffect->publish(laserCloudFullRes3);
 }
@@ -587,7 +593,7 @@ void publish_map(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedP
 {
   sensor_msgs::msg::PointCloud2 laserCloudMap;
   pcl::toROSMsg(*featsFromMap, laserCloudMap);
-  laserCloudMap.header.stamp = rclcpp::Time(lidar_end_time);
+  laserCloudMap.header.stamp = get_ros_time(lidar_end_time);
   laserCloudMap.header.frame_id = "camera_init";
   pubLaserCloudMap->publish(laserCloudMap);
 }
@@ -645,6 +651,7 @@ void publish_path(rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath)
   if (jjj % 5 == 0)  // if path is too large, the RVIZ will crash
   {
     path.poses.push_back(msg_body_pose);
+    path.header.stamp = msg_body_pose.header.stamp;
     pubPath->publish(path);
   }
 }
@@ -713,6 +720,29 @@ void print_refine_result()
   cout << "rpy=\"" << rpy_LI(0) << " " << rpy_LI(1) << " " << rpy_LI(2) << "\"" << endl;
 }
 
+// Mean IMU acceleration and angular velocity while the vehicle stood still before it started to move.
+// Movement is detected once the LiDAR has moved 5 cm, so the window ends 1 s before that. Returns false
+// (and leaves the outputs alone) if there are too few samples or the IMU was not at rest.
+bool static_IMU_before(double move_detect_time, V3D & acc_static, V3D & gyr_static)
+{
+  V3D acc, gyr;
+  double acc_std, gyr_std;
+  const double t_end = move_detect_time - 1.0;
+  const int n = Init_LI->mean_IMU(t_end - 5.0, t_end, acc, gyr, acc_std, gyr_std);
+  const bool at_rest = n >= 50 && acc_std < 0.3 && gyr_std < 0.02 && fabs(acc.norm() - G_m_s2) < 1.0;
+  printf(
+    "IMU before the movement: %d samples, |acc| %.4f, acc std %.3f m/s^2, gyro std %.4f rad/s -> %s\n",
+    n,
+    acc.norm(),
+    acc_std,
+    gyr_std,
+    at_rest ? "at rest" : "not at rest, not used");
+  if (!at_rest) return false;
+  acc_static = acc;
+  gyr_static = gyr;
+  return true;
+}
+
 void printProgress(double percentage)
 {
   int val = static_cast<int>(percentage * 100);
@@ -769,6 +799,7 @@ public:
     this->declare_parameter<std::vector<double>>("initialization.init_rpy_LI", init_rpy_LI);
     this->declare_parameter<std::vector<double>>("initialization.init_xyz_LI", init_xyz_LI);
     this->declare_parameter<double>("initialization.init_time_lag", init_time_lag);
+    this->declare_parameter<double>("initialization.refine_grav_cov", refine_grav_cov);
     this->declare_parameter<bool>("publish.path_en", path_en);
     this->declare_parameter<bool>("publish.scan_publish_en", scan_pub_en);
     this->declare_parameter<bool>("publish.dense_publish_en", dense_pub_en);
@@ -776,6 +807,7 @@ public:
     this->declare_parameter<bool>("runtime_pos_log_enable", runtime_pos_log);
     this->declare_parameter<bool>("pcd_save.pcd_save_en", pcd_save_en);
     this->declare_parameter<int>("pcd_save.interval", pcd_save_interval);
+    this->declare_parameter<std::string>("result_file", "Initialization_result.txt");
 
     // Get parameters
     this->get_parameter_or<int>("max_iteration", NUM_MAX_ITERATIONS, 4);
@@ -808,6 +840,7 @@ public:
     this->get_parameter_or<std::vector<double>>("initialization.init_rpy_LI", init_rpy_LI, std::vector<double>(3, 0.0));
     this->get_parameter_or<std::vector<double>>("initialization.init_xyz_LI", init_xyz_LI, std::vector<double>(3, 0.0));
     this->get_parameter_or<double>("initialization.init_time_lag", init_time_lag, 0.0);
+    this->get_parameter_or<double>("initialization.refine_grav_cov", refine_grav_cov, 0.05);
     this->get_parameter_or<bool>("publish.path_en", path_en, true);
     this->get_parameter_or<bool>("publish.scan_publish_en", scan_pub_en, true);
     this->get_parameter_or<bool>("publish.dense_publish_en", dense_pub_en, true);
@@ -815,6 +848,7 @@ public:
     this->get_parameter_or<bool>("runtime_pos_log_enable", runtime_pos_log, false);
     this->get_parameter_or<bool>("pcd_save.pcd_save_en", pcd_save_en, false);
     this->get_parameter_or<int>("pcd_save.interval", pcd_save_interval, -1);
+    this->get_parameter_or<std::string>("result_file", result_file_path, "Initialization_result.txt");
 
     cout << "lidar_type: " << lidar_type << endl;
 
@@ -825,23 +859,25 @@ public:
       double roll = init_rpy_LI[0];
       double pitch = init_rpy_LI[1];
       double yaw = init_rpy_LI[2];
-      Eigen::Matrix3d R_LI;
-      R_LI = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()) * Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitY()) *
-             Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitX());
-
-      state.offset_R_L_I = R_LI;
-      state.offset_T_L_I = V3D(init_xyz_LI[0], init_xyz_LI[1], init_xyz_LI[2]);
+      // Kept aside until the switch to LIO, like the full init's result. It must not go into
+      // state.offset_R_L_I / offset_T_L_I yet: pointBodyToWorld and the measurement model always apply
+      // them, so the LiDAR-only odometry would track the IMU pose, and the LiDAR-to-IMU conversion at the
+      // switch would then apply the extrinsic a second time (points ~43 deg off right after the switch).
+      skip_init_R_LI = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()) *
+                       Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitY()) *
+                       Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitX());
+      skip_init_T_LI = V3D(init_xyz_LI[0], init_xyz_LI[1], init_xyz_LI[2]);
 
       time_lag_IMU_wtr_lidar = init_time_lag;
 
-      cout << "  R_LI (deg): " << RotMtoEuler(state.offset_R_L_I).transpose() * 57.3 << endl;
-      cout << "  T_LI (m):   " << state.offset_T_L_I.transpose() << endl;
+      cout << "  R_LI (deg): " << RotMtoEuler(skip_init_R_LI).transpose() * 57.3 << endl;
+      cout << "  T_LI (m):   " << skip_init_T_LI.transpose() << endl;
       cout << "  Time lag:   " << time_lag_IMU_wtr_lidar << " s" << endl;
     } else {
       cout << "LiDAR-only odometry starts." << endl;
     }
 
-    path.header.stamp = rclcpp::Time(lidar_end_time);
+    path.header.stamp = get_ros_time(lidar_end_time);
     path.header.frame_id = "camera_init";
 
     _featsArray.reset(new PointCloudXYZI());
@@ -868,20 +904,32 @@ public:
     I_STATE.setIdentity();
 
     // LI Init Related
-    Jaco_rot.setZero();
+    Hessian_rot.setZero();
 
     /*** debug record ***/
     fout_out.open(DEBUG_FILE_DIR("mat_out.txt"), ios::out);
-    fout_result.open(RESULT_FILE_DIR("Initialization_result.txt"), ios::out);
+    // The result file used to go to <source dir>/result/, which does not exist, so it was never written
+    // (and the path printed at the end pointed into the install space). A relative result_file is
+    // relative to the working directory of the node.
+    if (!result_file_path.empty() && result_file_path[0] != '/') {
+      char cwd[4096];
+      if (getcwd(cwd, sizeof(cwd))) result_file_path = string(cwd) + "/" + result_file_path;
+    }
+    fout_result.open(result_file_path, ios::out);
+    if (!fout_result) cout << BOLDRED << "Cannot open the result file " << result_file_path << RESET << endl;
     if (fout_out)
       cout << "~~~~" << ROOT_DIR << " file opened" << endl;
     else
       cout << "~~~~" << ROOT_DIR << " doesn't exist" << endl;
 
     /*** ROS subscribe initialization ***/
-    sub_pcl_ = this->create_subscription<sensor_msgs::msg::PointCloud2>(lid_topic, 20, standard_pcl_cbk);
+    // Deep queues: the scan processing (timer_callback) and the cloud callback run on this node's
+    // single-threaded executor, so no IMU message is taken while a scan is processed. A VLS-128 scan
+    // takes longer than 10 IMU periods, and with depth 10 most IMU messages were dropped (li_init
+    // reported ~8 Hz for a 125 Hz IMU). 2000 is 16 s of IMU at 125 Hz.
+    sub_pcl_ = this->create_subscription<sensor_msgs::msg::PointCloud2>(lid_topic, 100, standard_pcl_cbk);
 
-    sub_imu_ = this->create_subscription<sensor_msgs::msg::Imu>(imu_topic, 10, imu_cbk);
+    sub_imu_ = this->create_subscription<sensor_msgs::msg::Imu>(imu_topic, 2000, imu_cbk);
 
     pubIMU_sync = this->create_publisher<sensor_msgs::msg::Imu>("/li_init/imu/async", 20);
     pubLaserCloudFullRes = this->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 20);
@@ -902,7 +950,7 @@ public:
   {
     fout_out.close();
     fout_result.close();
-    fclose(fp);
+    if (fp) fclose(fp);  // fp is never opened; fclose(NULL) crashed every shutdown
   }
 
 private:
@@ -1192,21 +1240,43 @@ void LaserMappingNode::timer_callback()
         data_accum_finished = true;
 
         // Convert odometry from LiDAR frame to IMU frame
+        state.offset_R_L_I = skip_init_R_LI;
+        state.offset_T_L_I = skip_init_T_LI;
         state.pos_end = -state.rot_end * state.offset_R_L_I.transpose() * state.offset_T_L_I + state.pos_end;
         state.rot_end = state.rot_end * state.offset_R_L_I.transpose();
-        state.gravity = V3D(0, 0, -mean_acc_norm);
+
+        // The world frame is the first LiDAR frame, which is not level (2.2 deg on the 2026-11-24
+        // drive), and in LiDAR-only mode bias_g holds the LiDAR angular velocity. The full init gets
+        // gravity and the gyro bias from its batch solve; here they come from the IMU at rest before
+        // the movement: gravity = -R_WI * mean acc, gyro bias = mean angular velocity. The IMU acc is
+        // then normalized by its measured norm so that it matches |gravity| = G at rest.
+        V3D acc_static, gyr_static;
+        double imu_acc_norm = mean_acc_norm;
+        if (static_IMU_before(lidar_end_time, acc_static, gyr_static)) {
+          state.gravity = -state.rot_end * acc_static.normalized() * G_m_s2;
+          state.bias_g = gyr_static;
+          imu_acc_norm = acc_static.norm() * mean_acc_norm / G_m_s2;
+        } else {
+          printf(BOLDYELLOW
+                 "[Skip-Init] No IMU at rest before the movement: assuming the first LiDAR frame is level "
+                 "and zero gyro bias. Start the bag while the vehicle is standing still.\n" RESET);
+          state.gravity = V3D(0, 0, -G_m_s2);
+          state.bias_g.setZero();
+        }
+        state.bias_a.setZero();
+        cout << "  Gravity in world frame: " << state.gravity.transpose() << " (tilt "
+             << acos(std::min(1.0, -state.gravity.z() / state.gravity.norm())) * 57.3
+             << " deg), gyro bias: " << state.bias_g.transpose() << endl;
 
         cut_frame_num = 2;
 
-        // Compensate IMU timestamps in buffer
-        for (size_t i = 0; i < imu_buffer.size(); i++) {
-          imu_buffer[i]->header.stamp =
-            rclcpp::Time(rclcpp::Time(imu_buffer[i]->header.stamp).seconds() - time_lag_IMU_wtr_lidar);
-        }
+        // No re-stamping of the buffered IMU messages: with skip_init, time_lag_IMU_wtr_lidar is set
+        // before the IMU subscription exists, so imu_cbk has already subtracted it from every stamp.
 
         p_imu->imu_en = imu_en;
         p_imu->LI_init_done = true;
-        p_imu->set_mean_acc_norm(mean_acc_norm);
+        p_imu->set_mean_acc_norm(imu_acc_norm);
+        if (refine_grav_cov > 0) state.cov.block<3, 3>(21, 21) = M3D::Identity() * refine_grav_cov;
         p_imu->set_gyr_cov(V3D(0.1, 0.1, 0.1));
         p_imu->set_acc_cov(V3D(0.1, 0.1, 0.1));
         p_imu->set_gyr_bias_cov(V3D(0.0001, 0.0001, 0.0001));
@@ -1251,12 +1321,13 @@ void LaserMappingNode::timer_callback()
         print_refine_result();
         fout_result << "Refinement result:" << endl;
         fileout_calib_result();
-        string path = ament_index_cpp::get_package_share_directory("lidar_imu_calib");
-        cout << "path ---------------------- " << path << endl;
-        path += "/result/Initialization_result.txt";
-        cout << endl
-             << "Initialization and refinement result is written to " << endl
-             << BOLDGREEN << path << RESET << endl;
+        if (fout_result) {
+          cout << endl
+               << "Initialization and refinement result is written to " << endl
+               << BOLDGREEN << result_file_path << RESET << endl;
+        } else {
+          cout << endl << BOLDRED << "Could not write " << result_file_path << RESET << endl;
+        }
       }
     }
 
@@ -1265,7 +1336,7 @@ void LaserMappingNode::timer_callback()
       Init_LI->push_Lidar_CalibState(state.rot_end, state.bias_g, state.vel_end, lidar_end_time);
       // Data Accumulation Sufficience Appraisal
       data_accum_finished =
-        Init_LI->data_sufficiency_assess(Jaco_rot, frame_num, state.bias_g, orig_odom_freq, cut_frame_num);
+        Init_LI->data_sufficiency_assess(Hessian_rot, frame_num, state.bias_g, orig_odom_freq, cut_frame_num);
 
       if (data_accum_finished) {
         Init_LI->LI_Initialization(orig_odom_freq, cut_frame_num, timediff_imu_wrt_lidar, move_start_time);
@@ -1286,14 +1357,24 @@ void LaserMappingNode::timer_callback()
         cut_frame_num = 2;
 
         time_lag_IMU_wtr_lidar = Init_LI->get_total_time_lag();  // Compensate IMU's time in the buffer
-        for (int i = 0; i < imu_buffer.size(); i++) {
+        // get_ros_time, not rclcpp::Time(double): that constructor takes int64 nanoseconds, so it turned
+        // every buffered stamp into ~1.8 s and the first IMU messages after the switch were thrown away.
+        for (size_t i = 0; i < imu_buffer.size(); i++) {
           imu_buffer[i]->header.stamp =
-            rclcpp::Time(rclcpp::Time(imu_buffer[i]->header.stamp).seconds() - time_lag_IMU_wtr_lidar);
+            get_ros_time(get_time_sec(imu_buffer[i]->header.stamp) - time_lag_IMU_wtr_lidar);
         }
+
+        // LI-Init solves gravity (norm G) against the IMU acc normalized to G at rest (normalize_acc), so
+        // normalize the acc of the LIO the same way. Keep mean_acc_norm if the IMU was not at rest.
+        V3D acc_static, gyr_static;
+        double imu_acc_norm = mean_acc_norm;
+        if (static_IMU_before(move_start_time, acc_static, gyr_static))
+          imu_acc_norm = acc_static.norm() * mean_acc_norm / G_m_s2;
 
         p_imu->imu_en = imu_en;
         p_imu->LI_init_done = true;
-        p_imu->set_mean_acc_norm(mean_acc_norm);
+        p_imu->set_mean_acc_norm(imu_acc_norm);
+        if (refine_grav_cov > 0) state.cov.block<3, 3>(21, 21) = M3D::Identity() * refine_grav_cov;
         p_imu->set_gyr_cov(V3D(0.1, 0.1, 0.1));
         p_imu->set_acc_cov(V3D(0.1, 0.1, 0.1));
         p_imu->set_gyr_bias_cov(V3D(0.0001, 0.0001, 0.0001));
@@ -1310,7 +1391,9 @@ void LaserMappingNode::timer_callback()
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
-  signal(SIGINT, SigHandle);
+  // Let rclcpp handle SIGINT so that Ctrl+C stops spin(); SigHandle (PCD save) runs on shutdown.
+  // Replacing rclcpp's handler with signal(SIGINT, SigHandle) left spin() running forever.
+  rclcpp::on_shutdown([]() { SigHandle(SIGINT); });
 
   rclcpp::spin(std::make_shared<LaserMappingNode>());
 
