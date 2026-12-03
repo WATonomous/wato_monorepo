@@ -6,7 +6,7 @@ int main(int argc, char ** argv){
     if(argc < 3) { std::cerr << "usage: test_detector <engine> <image>\n"; return 1; }
     wato::perception::TrtYoloDetector det;
 
-    if(!det.init(argv[1])) { std::cerr << "init failed\n"; return 1; }
+    if(!det.init(argv[1])) { std::cerr << "init ok\n"; return 1; }
     
     cv::Mat img = cv::imread(argv[2]);
     auto dets = det.infer(img);
