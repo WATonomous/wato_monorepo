@@ -17,10 +17,17 @@ launch:
       name: "config_file"
       default: "$(find-pkg-share interfacing_bringup)/config/interfacing.yaml"
       description: "Path to the CAN/control configuration file"
+  - arg:
+      name: "enable_side_lidars"
+      default: "true"
+      description: "Launch the mirror lidars lidar_ne / lidar_nw and the lidar aggregator (record_session.sh sets false)"
 
   # Sensors (GPS, LiDAR, TF) — cameras run in the perception container
   - include:
       file: "$(find-pkg-share interfacing_bringup)/launch/interfacing_sensors.launch.yaml"
+      arg:
+        - name: "enable_side_lidars"
+          value: "$(var enable_side_lidars)"
 
   # CAN / Controls (joystick, ackermann mux, PID, OSCC, CAN state estimator)
   - include:

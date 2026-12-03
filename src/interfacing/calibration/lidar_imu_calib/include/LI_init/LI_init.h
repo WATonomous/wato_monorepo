@@ -293,8 +293,15 @@ public:
 
   void normalize_acc(deque<CalibState> & signal_in);
 
+  // Hessian_rot accumulates skew(w)^T skew(w) over the LiDAR frames (the J^T J of the stacked rotation
+  // Jacobian, kept as a running sum so that a long drive cannot overflow a fixed-size Jacobian).
   bool data_sufficiency_assess(
-    MatrixXd & Jacobian_rot, int & frame_num, V3D & lidar_omg, int & orig_odom_freq, int & cut_frame_num);
+    M3D & Hessian_rot, int & frame_num, V3D & lidar_omg, int & orig_odom_freq, int & cut_frame_num);
+
+  // Mean of the raw IMU samples (acceleration scaled as in push_ALL_IMU_CalibState) with stamps in
+  // [t_begin, t_end]. acc_std / gyr_std are the largest per-axis standard deviations.
+  // Returns the number of samples used.
+  int mean_IMU(double t_begin, double t_end, V3D & mean_acc, V3D & mean_gyr, double & acc_std, double & gyr_std) const;
 
   void solve_Rotation_only();
 

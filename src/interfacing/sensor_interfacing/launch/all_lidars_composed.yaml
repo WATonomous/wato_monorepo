@@ -20,6 +20,10 @@ launch:
       name: "lidar_config_file"
       default: "$(find-pkg-share sensor_interfacing)/config/velodyne_lidar_config.yaml"
       description: "Path to lidar driver configuration file"
+  - arg:
+      name: "enable_side_lidars"
+      default: "true"
+      description: "Also launch the mirror lidars lidar_ne / lidar_nw (VLP-16). record_session.sh sets false: only lidar_cc is used for now."
 
   # Center Lidar (VLS-128)
   - include:
@@ -34,6 +38,7 @@ launch:
 
   # Northeast Lidar (VLP-16)
   - include:
+      if: "$(var enable_side_lidars)"
       file: "$(find-pkg-share sensor_interfacing)/launch/template_lidar_pipeline.yaml"
       arg:
         - name: "lidar_name"
@@ -45,6 +50,7 @@ launch:
 
   # Northwest Lidar (VLP-16)
   - include:
+      if: "$(var enable_side_lidars)"
       file: "$(find-pkg-share sensor_interfacing)/launch/template_lidar_pipeline.yaml"
       arg:
         - name: "lidar_name"

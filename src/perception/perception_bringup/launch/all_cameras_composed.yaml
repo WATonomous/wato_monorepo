@@ -30,6 +30,11 @@ launch:
       default: "true"
       description: "Load the per-camera JPEG encoder (image_rect_compressed). CPU intensive; set false to disable."
 
+  - arg:
+      name: "enable_pano_ee_ww"
+      default: "false"
+      description: "Also load pano EE and WW. BEVFusion uses 6 pano cameras, so they are off by default; record_session.sh turns them on for the full 8-camera ring."
+
   # Panorama Cameras (8 cameras)
   # camera 0 - pano NN
   - include:
@@ -61,20 +66,21 @@ launch:
         - name: "enable_jpeg"
           value: "$(var enable_jpeg)"
 
-  # camera 2 - pano EE
-  # - include:
-  #     file: "$(find-pkg-share perception_bringup)/launch/template_camera_load.yaml"
-  #     arg:
-  #       - name: "container_name"
-  #         value: "$(var container_name)"
-  #       - name: "camera_name"
-  #         value: "camera_pano_ee"
-  #       - name: "guid"
-  #         value: "Hikrobot-MV-CU013-80GC-DA8386084"
-  #       - name: "cameras_config_file"
-  #         value: "$(var cameras_config_file)"
-  #       - name: "enable_jpeg"
-  #         value: "$(var enable_jpeg)"
+  # camera 2 - pano EE (only with enable_pano_ee_ww:=true)
+  - include:
+      if: "$(var enable_pano_ee_ww)"
+      file: "$(find-pkg-share perception_bringup)/launch/template_camera_load.yaml"
+      arg:
+        - name: "container_name"
+          value: "$(var container_name)"
+        - name: "camera_name"
+          value: "camera_pano_ee"
+        - name: "guid"
+          value: "Hikrobot-MV-CU013-80GC-DA8386084"
+        - name: "cameras_config_file"
+          value: "$(var cameras_config_file)"
+        - name: "enable_jpeg"
+          value: "$(var enable_jpeg)"
 
   # camera 3 - pano SE
   - include:
@@ -121,20 +127,21 @@ launch:
         - name: "enable_jpeg"
           value: "$(var enable_jpeg)"
 
-  # camera 6 - pano WW
-  # - include:
-  #     file: "$(find-pkg-share perception_bringup)/launch/template_camera_load.yaml"
-  #     arg:
-  #       - name: "container_name"
-  #         value: "$(var container_name)"
-  #       - name: "camera_name"
-  #         value: "camera_pano_ww"
-  #       - name: "guid"
-  #         value: "Hikrobot-MV-CU013-80GC-DA8386110"
-  #       - name: "cameras_config_file"
-  #         value: "$(var cameras_config_file)"
-  #       - name: "enable_jpeg"
-  #         value: "$(var enable_jpeg)"
+  # camera 6 - pano WW (only with enable_pano_ee_ww:=true)
+  - include:
+      if: "$(var enable_pano_ee_ww)"
+      file: "$(find-pkg-share perception_bringup)/launch/template_camera_load.yaml"
+      arg:
+        - name: "container_name"
+          value: "$(var container_name)"
+        - name: "camera_name"
+          value: "camera_pano_ww"
+        - name: "guid"
+          value: "Hikrobot-MV-CU013-80GC-DA8386110"
+        - name: "cameras_config_file"
+          value: "$(var cameras_config_file)"
+        - name: "enable_jpeg"
+          value: "$(var enable_jpeg)"
 
   # camera 7 - pano NW
   - include:

@@ -13,13 +13,16 @@
     max_correspondence_distance: 1.0  # meters
     max_iterations: 10000
 
-    # Initial guess (transformation from source to target)
+    # Initial guess (transformation from source to target): the lidar_nw pose in lidar_cc, i.e. the
+    # mirror_mount_nw <origin> in eve_description/urdf/eve_kia_soul_ev.xacro (lidar_nw sits at the
+    # mount origin). GICP only converges from a nearby guess, so keep these equal to that origin;
+    # tools/lidar_extrinsic/rederive_lidar_children.py --write updates both together.
     # Translation in meters
-    initial_translation_x: 1.102008
-    initial_translation_y: 0.748385
-    initial_translation_z: -0.824361
+    initial_translation_x: 0.043137
+    initial_translation_y: 1.339865
+    initial_translation_z: -0.841772
 
     # Rotation in radians (roll, pitch, yaw)
-    initial_rotation_roll: 0.049416
-    initial_rotation_pitch: 0.068287
-    initial_rotation_yaw: 0.246267  # 10 degrees
+    initial_rotation_roll: 0.048966
+    initial_rotation_pitch: 0.057493
+    initial_rotation_yaw: 1.144247  # 65.6 degrees

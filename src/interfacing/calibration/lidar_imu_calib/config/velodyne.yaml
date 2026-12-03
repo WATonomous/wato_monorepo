@@ -1,9 +1,23 @@
 ---
 laser_mapping:
   ros__parameters:
+    # Keep every 4th point (~54k of a VLS-128 scan). With all points (the default when this is
+    # unset) li_init falls behind even at 0.75x playback: 322 sub-frames of backlog after 45 s.
+    point_filter_num: 4
+    # Must be set here: li_init declares these with 0 as the default, so without them the scan
+    # matching never iterates (max_iteration 0) and the local map has size 0. LiDAR-only odometry
+    # then never moves and initialization never starts.
+    max_iteration: 5
+    cube_side_length: 1000.0
+
     common:
       lid_topic: "/lidar_cc/velodyne_points"
-      imu_topic: "/novatel/oem7/imu/data"
+      # data_raw, not imu/data: imu/data has gravity removed from its acceleration (|a| ~0.7 m/s^2
+      # at rest), and LI-Init needs gravity. data_raw is in the raw IMU axes (forward = +y), so every
+      # "imu" frame this node prints is that raw frame: imu_link = Rz(-90 deg) * raw. Turn a printed
+      # parent=lidar_link, child=imu_link rpy into the URDF imu_rpy with R * Rz(+90 deg);
+      # scripts/iterative_calibration.sh does this for its recommended values.
+      imu_topic: "/novatel/oem7/imu/data_raw"
 
     preprocess:
       lidar_type: 2  # Velodyne LiDAR
@@ -19,7 +33,14 @@ laser_mapping:
       data_accum_length: 60.0
       Rot_LI_cov: [0.00005, 0.00005, 0.00005]
       Trans_LI_cov: [0.0001, 0.0001, 0.0001]
-      # Skip initialization and use provided extrinsic (set to true to enable)
+      # Variance ((m/s^2)^2) of the gravity estimate when the LIO refinement starts. 0 keeps the state's
+      # default (1e-5): gravity then stays where the switch put it and pins the extrinsic roll/pitch
+      # to it. 0.05 lets the refinement re-estimate gravity together with the extrinsic.
+      refine_grav_cov: 0.05
+      # Skip initialization and use provided extrinsic (set to true to enable). The time lag is only
+      # estimated by the initialization; with skip_init it stays at init_time_lag. Start the bag (or the
+      # node) while the vehicle stands still: gravity and the gyro bias come from the IMU at rest.
+      # scripts/iterative_calibration.sh sets these four values in its own copy of this file.
       skip_init: false
       # R_LI as rpy in radians (coordinate transform from LiDAR to IMU)
       init_rpy_LI: [0.0, 0.0, 0.0]

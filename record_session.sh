@@ -29,13 +29,25 @@
 # tracking, world modeling and prediction outputs are not. /tf is recorded, so with --wm it also
 # carries the map -> odom -> base_footprint transforms that eidos_transform broadcasts.
 #
-# Bags go to $BAG_DIRECTORY (default /mnt/data/bags).
+# The sensors are the 8 pano cameras, the top lidar lidar_cc (the VLS-128), the Novatel GPS/INS and
+# the CAN/vehicle topics. The mirror lidars (lidar_ne / lidar_nw) and the lower cameras are not used:
+#   - up launches interfacing with enable_side_lidars:=false (no lidar_ne / lidar_nw drivers and no
+#     lidar aggregator, whose merged cloud needs them) and the cameras with enable_pano_ee_ww:=true
+#     (BEVFusion alone uses 6 pano cameras). With --b, ground removal reads /lidar_cc/velodyne_points.
+#   - up refuses to start unless the lidar_cc driver config in sensor_interfacing says VLS128
+#   - record refuses to start unless the 8 cameras, lidar_cc, the INS, the raw IMU and the CAN
+#     velocity are publishing (RECORD_ANYWAY=1 ./record_session.sh record overrides that)
+#
+# Bags go to $BAG_DIRECTORY (default /mnt/data/bags), one <take>_<timestamp> folder per take, where
+# <take> is $TAKE_NAME (default pano_lidar_cc), e.g. TAKE_NAME=lidar_calib_fig8 ./record_session.sh record.
+# Export BAG_DIRECTORY before both up and record to use another folder.
 
 set -euo pipefail
 
 MONO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WATOD="$MONO_DIR/watod"
 PROFILE="$MONO_DIR/src/perception/perception_bringup/config/bag_recorder/pano_cameras_lidar_cc.yaml"
+LIDAR_CONFIG="$MONO_DIR/src/interfacing/sensor_interfacing/config/velodyne_lidar_config.yaml"
 
 usage() {
   echo "Usage: $0 [up|status|record|down] [--b|--bevfusion] [--wm|--world-modeling] [--p|--prediction]" >&2
@@ -157,6 +169,21 @@ preflight() {
     exit 1
   fi
 
+  # lidar_cc is the VLS-128. With an old VLP-32C driver config it listens for a lidar that is gone
+  # and /lidar_cc/velodyne_points never publishes.
+  local lidar_model="" lidar_ip=""
+  read -r lidar_model lidar_ip < <(python3 -c 'import sys, yaml
+p = yaml.safe_load(open(sys.argv[1]))["velodyne_driver_node_lidar_cc"]["ros__parameters"]
+print(p["model"], p["device_ip"])' "$LIDAR_CONFIG") || true
+  if [[ "$lidar_model" != VLS128 ]]; then
+    echo "lidar_cc is configured as '${lidar_model:-unreadable}' in $LIDAR_CONFIG, not the VLS-128." >&2
+    exit 1
+  fi
+  if ! ping -c1 -W1 "$lidar_ip" > /dev/null 2>&1; then
+    echo "Warning: the VLS-128 at $lidar_ip does not answer ping. After the car is powered on the" >&2
+    echo "         sensor rack takes about a minute to boot; /lidar_cc/velodyne_points stays empty until then." >&2
+  fi
+
   # Each perception mode starts its own camera drivers, and the cameras accept one at a time
   if $WITH_BEVFUSION && cameras_only_running; then
     echo "Cameras-only drivers are running. Run ./record_session.sh down, then up --b." >&2
@@ -218,9 +245,9 @@ start() {
   if in_container "$INTERFACING" "pgrep -f '[i]nterfacing_bringup interfacing.launch' > /dev/null"; then
     echo "==> Interfacing drivers already running"
   else
-    echo "==> Starting interfacing drivers (GPS, lidars, CAN)"
+    echo "==> Starting interfacing drivers (GPS, lidar_cc, CAN)"
     in_container_detached "$INTERFACING" /tmp/interfacing.log \
-      "ros2 launch interfacing_bringup interfacing.launch.yaml"
+      "ros2 launch interfacing_bringup interfacing.launch.yaml enable_side_lidars:=false"
   fi
 
   if $WITH_BEVFUSION; then
@@ -231,7 +258,8 @@ start() {
     else
       echo "==> Starting perception (cameras, BEVFusion, tracking)"
       in_container_detached "$PERCEPTION" /tmp/perception.log \
-        "ros2 launch perception_bringup perception.launch.yaml"
+        "ros2 launch perception_bringup perception.launch.yaml enable_pano_ee_ww:=true \
+          ground_removal_input:=/lidar_cc/velodyne_points"
     fi
   else
     # Cameras only: a component container plus all_cameras_composed, without the
@@ -242,7 +270,7 @@ start() {
       echo "==> Starting camera drivers"
       in_container_detached "$PERCEPTION" /tmp/cameras.log \
         "ros2 run rclcpp_components component_container_mt --ros-args -r __node:=camera_container &
-         ros2 launch perception_bringup all_cameras_composed.yaml container_name:=camera_container
+         ros2 launch perception_bringup all_cameras_composed.yaml container_name:=camera_container enable_pano_ee_ww:=true
          wait"
     fi
   fi
@@ -273,6 +301,55 @@ start() {
   fi
 }
 
+# The sensors a take needs, and the ones that are not used and should not be publishing
+REQUIRED_TOPICS=(
+  /camera_pano_nn/image_rect_compressed /camera_pano_ne/image_rect_compressed
+  /camera_pano_ee/image_rect_compressed /camera_pano_se/image_rect_compressed
+  /camera_pano_ss/image_rect_compressed /camera_pano_sw/image_rect_compressed
+  /camera_pano_ww/image_rect_compressed /camera_pano_nw/image_rect_compressed
+  /lidar_cc/velodyne_points /novatel/oem7/inspva /novatel/oem7/imu/data_raw
+  /interfacing/can_state_estimator/body_velocity
+)
+UNUSED_TOPICS=(
+  /lidar_ne/velodyne_points /lidar_nw/velodyne_points
+  /camera_lower_ne/image_rect_compressed /camera_lower_se/image_rect_compressed
+  /camera_lower_sw/image_rect_compressed /camera_lower_nw/image_rect_compressed
+)
+
+# The recorder records whatever is publishing, so a missing sensor would only show up after the
+# drive. Wait for one message on each required topic before starting.
+require_sensors() {
+  if ! container_running "$PERCEPTION"; then
+    echo "The perception container is not running. Run ./record_session.sh up first." >&2
+    return 1
+  fi
+  # A plain watod up recreates the dev containers when BAG_DIRECTORY differs from the value they
+  # were started with, which wipes the build and kills the drivers. Say so instead of listing topics.
+  if ! cameras_only_running && ! full_perception_running; then
+    echo "The camera drivers are not running (containers recreated, e.g. by a plain watod up?)." >&2
+    echo "Run ./record_session.sh up (with the same BAG_DIRECTORY exported) to rebuild and restart." >&2
+    return 1
+  fi
+  if ! container_running "$INTERFACING" \
+    || ! in_container "$INTERFACING" "pgrep -f '[i]nterfacing_bringup interfacing.launch' > /dev/null"; then
+    echo "The interfacing drivers (lidar_cc, GPS, CAN) are not running." >&2
+    echo "Run ./record_session.sh up (with the same BAG_DIRECTORY exported) to rebuild and restart." >&2
+    return 1
+  fi
+  echo "==> Checking that the 8 pano cameras, lidar_cc, the INS, the raw IMU and CAN are publishing"
+  local missing
+  missing=$(in_container "$PERCEPTION" "
+    for t in ${REQUIRED_TOPICS[*]}; do
+      ( timeout -s INT 12 ros2 topic echo --once --no-arr \"\$t\" > /dev/null 2>&1 || echo \"\$t\" ) &
+    done
+    wait") || true
+  if [[ -n "$missing" ]]; then
+    echo "Nothing received on:" >&2
+    sort <<< "$missing" | sed 's/^/  /' >&2
+    return 1
+  fi
+}
+
 # Checks the sensor topics, plus perception and world modeling outputs when those are running
 status() {
   echo "==> Publish rates over 5 s (blank = nothing received)"
@@ -281,7 +358,8 @@ status() {
     /camera_pano_ee/image_rect_compressed /camera_pano_se/image_rect_compressed
     /camera_pano_ss/image_rect_compressed /camera_pano_sw/image_rect_compressed
     /camera_pano_ww/image_rect_compressed /camera_pano_nw/image_rect_compressed
-    /lidar_cc/velodyne_points /novatel/oem7/fix /interfacing/can_state_estimator/body_velocity
+    /lidar_cc/velodyne_points /novatel/oem7/inspva /novatel/oem7/imu/data_raw /novatel/oem7/fix
+    /interfacing/can_state_estimator/body_velocity
   )
   # Not recorded: BEVFusion, tracking and prediction outputs
   full_perception_running && topics+=(/perception/detections_3d_bev /perception/detections_3D_tracked)
@@ -293,6 +371,20 @@ status() {
         printf '  %-48s %s Hz\n' \"\$t\" \"\${rate:--}\" ) &
     done
     wait"
+
+  echo "==> Sensors not used, should be silent: lidar_ne, lidar_nw, the 4 lower cameras"
+  local loud
+  loud=$(in_container "$PERCEPTION" "
+    for t in ${UNUSED_TOPICS[*]}; do
+      ( timeout -s INT 4 ros2 topic echo --once --no-arr \"\$t\" > /dev/null 2>&1 && echo \"\$t\" ) &
+    done
+    wait") || true
+  if [[ -n "$loud" ]]; then
+    echo "  Publishing although not used (launched by another stack or an old launch?):" >&2
+    sort <<< "$loud" | sed 's/^/    /' >&2
+  else
+    echo "  all silent"
+  fi
 
   local port
   port=$(docker inspect -f '{{join .Config.Cmd " "}}' "$INFRASTRUCTURE" 2> /dev/null \
@@ -335,9 +427,16 @@ case "$COMMAND" in
     status
     ;;
   record)
+    if [[ "${RECORD_ANYWAY:-}" != 1 ]] && ! require_sensors; then
+      echo "Not recording. Fix the sensors above (./record_session.sh status, and the logs under up)," >&2
+      echo "or run RECORD_ANYWAY=1 ./record_session.sh record to record without them." >&2
+      exit 1
+    fi
     # Only the profile's sensor topics: perception and world modeling outputs are left out
     mapfile -t topics < <(profile_topics)
-    "$WATOD" "${MODULES[@]}" bag record -o "pano_lidar_cc_$(date +%Y%m%d_%H%M%S)" --topics "${topics[@]}"
+    take="${TAKE_NAME:-pano_lidar_cc}_$(date +%Y%m%d_%H%M%S)"
+    echo "==> Recording to $BAG_DIRECTORY/$take (Ctrl+C to stop)"
+    "$WATOD" "${MODULES[@]}" bag record -o "$take" --topics "${topics[@]}"
     ;;
   down)
     "$WATOD" "${ALL_MODULES[@]}" down

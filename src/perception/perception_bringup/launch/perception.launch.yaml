@@ -28,6 +28,16 @@ launch:
       default: "true"
       description: "Launch physical camera drivers (set to false when using a rosbag or simulator)"
 
+  - arg:
+      name: enable_pano_ee_ww
+      default: "false"
+      description: "Also load pano EE and WW (BEVFusion uses the other 6). record_session.sh sets this for the full 8-camera ring."
+
+  - arg:
+      name: ground_removal_input
+      default: /lidar/all/points_merged
+      description: "Cloud for patchwork++ ground removal. record_session.sh uses /lidar_cc/velodyne_points, since the merged cloud needs the mirror lidars."
+
   # ===========================================================================
   # Single component container: cameras, camera_sync, deep object detection, tracking, patchwork++
   # ===========================================================================
@@ -53,7 +63,7 @@ launch:
             - from: $(var config_file)
           remap:
             - from: input_cloud
-              to: /lidar/all/points_merged
+              to: $(var ground_removal_input)
             - from: ground_cloud
               to: /perception/ground_cloud
             - from: non_ground_cloud
@@ -70,6 +80,8 @@ launch:
           value: "$(var cameras_config_file)"
         - name: "enable_jpeg"
           value: "true"
+        - name: "enable_pano_ee_ww"
+          value: "$(var enable_pano_ee_ww)"
 
   # Load multi-camera sync into the shared container
   - load_composable_node:

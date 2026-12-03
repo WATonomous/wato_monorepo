@@ -116,9 +116,9 @@ void LI_Init::downsample_interpolate_IMU(const double & move_start_time)
   while (IMU_state_group_ALL.front().timeStamp < move_start_time - 3.0) IMU_state_group_ALL.pop_front();
   while (Lidar_state_group.front().timeStamp < move_start_time - 3.0) Lidar_state_group.pop_front();
 
-  // Original IMU measurements
+  // Original IMU measurements (all of them: the mean filter below reads up to the last sample)
   deque<CalibState> IMU_states_all_origin;
-  IMU_states_all_origin.assign(IMU_state_group_ALL.begin(), IMU_state_group_ALL.end() - 1);
+  IMU_states_all_origin.assign(IMU_state_group_ALL.begin(), IMU_state_group_ALL.end());
 
   // Mean filter to attenuate noise
   int mean_filt_size = 2;
@@ -516,18 +516,39 @@ void LI_Init::normalize_acc(deque<CalibState> & signal_in)
   }
 }
 
-bool LI_Init::data_sufficiency_assess(
-  MatrixXd & Jacobian_rot, int & frame_num, V3D & lidar_omg, int & orig_odom_freq, int & cut_frame_num)
+int LI_Init::mean_IMU(
+  double t_begin, double t_end, V3D & mean_acc, V3D & mean_gyr, double & acc_std, double & gyr_std) const
 {
-  // Calculation of Rotation Jacobian
+  mean_acc.setZero();
+  mean_gyr.setZero();
+  V3D acc_sq = Zero3d, gyr_sq = Zero3d;
+  int n = 0;
+  for (const auto & s : IMU_state_group_ALL) {
+    if (s.timeStamp < t_begin || s.timeStamp > t_end) continue;
+    n++;
+    mean_acc += (s.linear_acc - mean_acc) / n;
+    mean_gyr += (s.ang_vel - mean_gyr) / n;
+    acc_sq += (s.linear_acc.cwiseProduct(s.linear_acc) - acc_sq) / n;
+    gyr_sq += (s.ang_vel.cwiseProduct(s.ang_vel) - gyr_sq) / n;
+  }
+  acc_std = n > 0 ? (acc_sq - mean_acc.cwiseProduct(mean_acc)).cwiseMax(0.0).cwiseSqrt().maxCoeff() : 0.0;
+  gyr_std = n > 0 ? (gyr_sq - mean_gyr.cwiseProduct(mean_gyr)).cwiseMax(0.0).cwiseSqrt().maxCoeff() : 0.0;
+  return n;
+}
+
+bool LI_Init::data_sufficiency_assess(
+  M3D & Hessian_rot, int & frame_num, V3D & lidar_omg, int & orig_odom_freq, int & cut_frame_num)
+{
+  // Rotation Jacobian of this frame. Hessian_rot = J^T J of all frames so far, accumulated here instead
+  // of stacking J: the old fixed 90000 x 3 Jacobian was indexed by frame_num (frames since the node
+  // started) and was written past its end after 30000 frames, about 17 minutes at 10 Hz x 3 sub-frames.
   M3D lidar_omg_skew;
   lidar_omg_skew << SKEW_SYM_MATRX(lidar_omg);
-  Jacobian_rot.block<3, 3>(3 * frame_num, 0) = lidar_omg_skew;
+  Hessian_rot += lidar_omg_skew.transpose() * lidar_omg_skew;
   bool data_sufficient = false;
 
   // Give a Data Appraisal every second
   if (frame_num % orig_odom_freq * cut_frame_num == 0) {
-    M3D Hessian_rot = Jacobian_rot.transpose() * Jacobian_rot;
     EigenSolver<M3D> es(Hessian_rot);
     V3D EigenValue = es.eigenvalues().real();
     M3D EigenVec_mat = es.eigenvectors().real();
