@@ -33,7 +33,7 @@ namespace wato::perception{
         void* d_output = nullptr;
         std::vector<float> h_output;
         cudaStream_t stream = nullptr;
-        float score_threshold = 0.65f;
+        float score_threshold = 0.60f;
 
         ~Impl(){
             if(d_input) cudaFree(d_input);
@@ -135,16 +135,41 @@ namespace wato::perception{
         cudaMemcpyAsync(impl_->h_output.data(), impl_->d_output, impl_->h_output.size() * sizeof(float), cudaMemcpyDeviceToHost, impl_->stream);
         cudaStreamSynchronize(impl_->stream);
 
-        // temporary test
+        // post processing
         const int N = impl_->output_dims.d[2];
-        const float * out = impl_->h_output.data();
-        float best_tl = 0.f, best_ss = 0.f;
-        for(int i = 0; i < N; i++){
-            best_tl = std::max(best_tl, out[(4 + 9) * N + i]);
-            best_ss = std::max(best_ss, out[(4 + 11) * N + i]);
-        }
-        std::cout << "max traffic light score " << best_tl << ", max stop sign score " << best_ss << "\n";
+        const float* out = impl_->h_output.data();
+        static constexpr int kClasses[] = {9, 11}; // 9 for traffic lightm, 11 for stop sign
+        static constexpr float kNmsIou = 0.45f;
 
-        return {};
+        std::vector<Detection> dets;
+        for(int c : kClasses){
+            std::vector<cv::Rect2d> boxes;
+            std::vector<float> scores;
+
+            for(int i = 0; i < N; ++i){
+                float s = out[(4 + c) * N + i];
+                if(s < impl_->score_threshold) continue;
+
+                float cx = out[0 * N + i], cy = out[1 * N + i];
+                float w = out[2 * N + i], h = out[3 * N + i];
+
+                float x1 = std::clamp((cx - w / 2 - pad_x) / scale, 0.f, static_cast<float>(bgr.cols));
+                float y1 = std::clamp((cy - h / 2 - pad_y) / scale, 0.f, static_cast<float>(bgr.rows));
+                float x2 = std::clamp((cx + w / 2 - pad_x) / scale, 0.f, static_cast<float>(bgr.cols));
+                float y2 = std::clamp((cy + h / 2 - pad_y) / scale, 0.f, static_cast<float>(bgr.rows));
+
+                boxes.emplace_back(x1, y1, x2 - x1, y2 - y1);
+                scores.push_back(s);
+            }
+
+            std::vector<int> keep;
+            cv::dnn::NMSBoxes(boxes, scores, impl_->score_threshold, kNmsIou, keep);
+            for(int k : keep){
+                const auto &b = boxes[k];
+                dets.push_back({static_cast<float>(b.x), static_cast<float>(b.y), static_cast<float>(b.x + b.width),
+                                static_cast<float>(b.y + b.height), c, scores[k]});
+            }
+        }
+        return dets;
     }
 }
