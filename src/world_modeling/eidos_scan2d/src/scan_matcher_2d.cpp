@@ -21,7 +21,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <vector>
 
 namespace eidos::scan2d
@@ -43,6 +42,26 @@ inline double normalizeAngle(double a)
 }
 }  // namespace
 
+double distancePenalty(double squared_distance, const MatcherConfig & cfg)
+{
+  return std::max(1.0 - kPenaltyGain * squared_distance / cfg.distance_variance_penalty, cfg.minimum_distance_penalty);
+}
+
+double anglePenalty(double angle_difference, const MatcherConfig & cfg)
+{
+  return std::max(
+    1.0 - kPenaltyGain * angle_difference * angle_difference / cfg.angle_variance_penalty, cfg.minimum_angle_penalty);
+}
+
+double penalizedResponse(const MatchResult & result, const gtsam::Pose2 & center, const MatcherConfig & cfg)
+{
+  const double dx = result.sensor_pose.x() - center.x();
+  const double dy = result.sensor_pose.y() - center.y();
+  const double dth = normalizeAngle(result.sensor_pose.theta() - center.theta());
+  return result.response * distancePenalty(dx * dx + dy * dy, cfg) * anglePenalty(dth, cfg);
+}
+
+// Port of Karto's ScanMatcher::FindValidPoints().
 Points2 findValidPoints(const Points2 & pts, const Eigen::Vector2d & viewpoint)
 {
   // Walk the scan in angular order; every time the walk has moved more than 10 cm, test on which side
@@ -70,6 +89,38 @@ Points2 findValidPoints(const Points2 & pts, const Eigen::Vector2d & viewpoint)
     }
   }
   return valid;
+}
+
+Points2 scanToPoints(
+  const std::vector<float> & ranges,
+  double angle_min,
+  double angle_increment,
+  double range_min,
+  double range_max,
+  const gtsam::Pose3 & laser_in_base,
+  const gtsam::Pose2 & base_to_sensor,
+  std::vector<std::size_t> * used)
+{
+  Points2 pts;
+  pts.reserve(ranges.size());
+  if (used) {
+    used->clear();
+    used->reserve(ranges.size());
+  }
+  for (std::size_t i = 0; i < ranges.size(); ++i) {
+    const double r = ranges[i];
+    if (!std::isfinite(r) || r <= 0.0 || r < range_min || r > range_max) continue;
+    const double a = angle_min + static_cast<double>(i) * angle_increment;
+    const gtsam::Point3 pb = laser_in_base.transformFrom(gtsam::Point3(r * std::cos(a), r * std::sin(a), 0.0));
+    pts.push_back(base_to_sensor.transformTo(gtsam::Point2(pb.x(), pb.y())));
+    if (used) used->push_back(i);
+  }
+  const bool upside_down = laser_in_base.rotation().matrix()(2, 2) < 0.0;
+  if (upside_down != (angle_increment < 0.0)) {
+    std::reverse(pts.begin(), pts.end());
+    if (used) std::reverse(used->begin(), used->end());
+  }
+  return pts;
 }
 
 ScanMatcher2D::ScanMatcher2D(const MatcherConfig & config)
@@ -143,6 +194,27 @@ void ScanMatcher2D::addScans(const std::vector<BaseScan> & base, const Eigen::Ve
   }
 }
 
+void ScanMatcher2D::maxPoolGrid()
+{
+  // 3x3 max filter, separable: rows into pool_rows_, then columns back into grid_.
+  const int w = width_;
+  pool_rows_.resize(grid_.size());
+  for (int y = 0; y < w; ++y) {
+    const std::uint8_t * g = &grid_[static_cast<std::size_t>(y) * w];
+    std::uint8_t * r = &pool_rows_[static_cast<std::size_t>(y) * w];
+    r[0] = std::max(g[0], g[1]);
+    for (int x = 1; x < w - 1; ++x) r[x] = std::max({g[x - 1], g[x], g[x + 1]});
+    r[w - 1] = std::max(g[w - 2], g[w - 1]);
+  }
+  for (int y = 0; y < w; ++y) {
+    const std::uint8_t * a = &pool_rows_[static_cast<std::size_t>(std::max(y - 1, 0)) * w];
+    const std::uint8_t * b = &pool_rows_[static_cast<std::size_t>(y) * w];
+    const std::uint8_t * c = &pool_rows_[static_cast<std::size_t>(std::min(y + 1, w - 1)) * w];
+    std::uint8_t * g = &grid_[static_cast<std::size_t>(y) * w];
+    for (int x = 0; x < w; ++x) g[x] = std::max({a[x], b[x], c[x]});
+  }
+}
+
 void ScanMatcher2D::computeOffsets(const Points2 & pts, const std::vector<double> & angles)
 {
   offsets_.resize(angles.size());
@@ -176,7 +248,8 @@ ScanMatcher2D::Search ScanMatcher2D::correlate(
   double angle_offset,
   double angle_step,
   bool penalize,
-  bool fine)
+  bool fine,
+  const gtsam::Pose2 & penalty_center)
 {
   const int nx = static_cast<int>(std::lround(2.0 * pos_offset / pos_step)) + 1;
   const int ny = nx;
@@ -196,21 +269,19 @@ ScanMatcher2D::Search ScanMatcher2D::correlate(
 
   const std::size_t plane = static_cast<std::size_t>(nx) * ny;
   std::vector<double> resp(plane * na);
+  const double pen_dx = center.x() - penalty_center.x();
+  const double pen_dy = center.y() - penalty_center.y();
 #pragma omp parallel for schedule(static)
   for (int k = 0; k < na; ++k) {
-    const double da = angles[k] - center.theta();
-    const double angle_penalty =
-      std::max(1.0 - kPenaltyGain * da * da / cfg_.angle_variance_penalty, cfg_.minimum_angle_penalty);
+    double da = angles[k] - penalty_center.theta();
+    if (std::abs(da) > M_PI) da = normalizeAngle(da);
+    const double angle_penalty = anglePenalty(da, cfg_);
     for (int iy = 0; iy < ny; ++iy) {
-      const double y = -pos_offset + iy * pos_step;
+      const double y = -pos_offset + iy * pos_step + pen_dy;
       for (int ix = 0; ix < nx; ++ix) {
-        const double x = -pos_offset + ix * pos_step;
+        const double x = -pos_offset + ix * pos_step + pen_dx;
         double r = responseAt(cells[iy * nx + ix], k);
-        if (penalize && !nearlyEqual(r, 0.0)) {
-          const double distance_penalty = std::max(
-            1.0 - kPenaltyGain * (x * x + y * y) / cfg_.distance_variance_penalty, cfg_.minimum_distance_penalty);
-          r *= distance_penalty * angle_penalty;
-        }
+        if (penalize && !nearlyEqual(r, 0.0)) r *= distancePenalty(x * x + y * y, cfg_) * angle_penalty;
         resp[k * plane + iy * nx + ix] = r;
       }
     }
@@ -307,8 +378,10 @@ MatchResult ScanMatcher2D::match(
   const gtsam::Pose2 & guess,
   const std::vector<BaseScan> & base,
   bool penalize,
-  bool refine)
+  bool refine,
+  const gtsam::Pose2 * penalty_center)
 {
+  const gtsam::Pose2 pc = penalty_center ? *penalty_center : guess;
   MatchResult out;
   out.sensor_pose = guess;
   Points2 pts;
@@ -325,30 +398,62 @@ MatchResult ScanMatcher2D::match(
   n_points_ = pts.size();
   resetGrid(Eigen::Vector2d(guess.x(), guess.y()));
   addScans(base, Eigen::Vector2d(guess.x(), guess.y()));
+  if (cfg_.max_pool_grid) maxPoolGrid();
 
   const double pos_offset = 0.5 * (side_ - 1) * res_;
   const double pos_step = 2.0 * res_;
-  Search coarse = correlate(
-    pts, guess, pos_offset, pos_step, cfg_.coarse_search_angle_offset, cfg_.coarse_angle_resolution, penalize, false);
+  double angle_offset = cfg_.coarse_search_angle_offset;
+  Search coarse =
+    correlate(pts, guess, pos_offset, pos_step, angle_offset, cfg_.coarse_angle_resolution, penalize, false, pc);
 
   if (cfg_.use_response_expansion && nearlyEqual(coarse.best, 0.0)) {
-    double angle_offset = cfg_.coarse_search_angle_offset;
     for (int i = 0; i < 3; ++i) {
       angle_offset += 20.0 * M_PI / 180.0;
-      coarse = correlate(pts, guess, pos_offset, pos_step, angle_offset, cfg_.coarse_angle_resolution, penalize, false);
+      coarse =
+        correlate(pts, guess, pos_offset, pos_step, angle_offset, cfg_.coarse_angle_resolution, penalize, false, pc);
       if (!nearlyEqual(coarse.best, 0.0)) break;
     }
   }
 
+  // An optimum on the outermost lattice row / column / heading may only be the window's edge.
+  // (Only for windows wider than one lattice node.)
+  const double pos_edge = pos_offset - 0.5 * pos_step;
+  const double angle_edge = angle_offset - 0.5 * cfg_.coarse_angle_resolution;
+  out.at_border_xy = pos_edge > 0.0 && (std::abs(coarse.mean.x() - guess.x()) > pos_edge ||
+                                        std::abs(coarse.mean.y() - guess.y()) > pos_edge);
+  out.at_border_theta = angle_edge > 0.0 && std::abs(normalizeAngle(coarse.mean.theta() - guess.theta())) > angle_edge;
   out.sensor_pose = coarse.mean;
   out.covariance = coarse.cov;
   double best = coarse.best;
   if (refine) {
     const Search f = correlate(
-      pts, coarse.mean, res_, res_, 0.5 * cfg_.coarse_angle_resolution, cfg_.fine_search_angle_offset, penalize, true);
+      pts,
+      coarse.mean,
+      res_,
+      res_,
+      0.5 * cfg_.coarse_angle_resolution,
+      cfg_.fine_search_angle_offset,
+      penalize,
+      true,
+      coarse.mean);
     out.sensor_pose = f.mean;
     out.covariance(2, 2) = f.cov(2, 2);
     best = f.best;
+    if (cfg_.max_pool_grid) {
+      // The coarse headings can lie half a step off the true one; far points then miss, which changes the
+      // positional variance. Take it from a coarse pass whose headings run through the refined one.
+      const Search c = correlate(
+        pts,
+        gtsam::Pose2(guess.x(), guess.y(), f.mean.theta()),
+        pos_offset,
+        pos_step,
+        cfg_.coarse_search_angle_offset,
+        cfg_.coarse_angle_resolution,
+        penalize,
+        false,
+        pc);
+      out.covariance.topLeftCorner<2, 2>() = c.cov.topLeftCorner<2, 2>();
+    }
   }
   out.response = std::min(best, 1.0);
   return out;
