@@ -90,6 +90,8 @@ if(BUILD_TESTING)
   ament_add_gtest(test_scan2d test/test_scan2d.cpp src/scan_matcher_2d.cpp src/scan_graph_2d.cpp)
   target_include_directories(test_scan2d PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
   target_link_libraries(test_scan2d gtsam OpenMP::OpenMP_CXX)
+  ament_add_gtest(test_scan2d_plugin test/test_scan2d_plugin.cpp)
+  target_link_libraries(test_scan2d_plugin eidos_scan2d)
 endif()
 
 ament_package()

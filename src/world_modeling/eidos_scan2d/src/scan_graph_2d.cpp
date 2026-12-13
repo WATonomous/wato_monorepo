@@ -35,7 +35,14 @@ namespace eidos::scan2d
 namespace
 {
 constexpr double kTolerance = 1e-6;
+
+MatcherConfig loopMatcherConfig(const GraphConfig & config)
+{
+  MatcherConfig m = config.loop;
+  m.max_pool_grid = m.max_pool_grid || config.loop_match_anti_aliasing;
+  return m;
 }
+}  // namespace
 
 gtsam::Pose2 weightedMean(const std::vector<gtsam::Pose2> & means, const std::vector<Eigen::Matrix3d> & covs)
 {
@@ -53,22 +60,40 @@ gtsam::Pose2 weightedMean(const std::vector<gtsam::Pose2> & means, const std::ve
   return gtsam::Pose2(acc.x(), acc.y(), std::atan2(ty, tx));
 }
 
+void setSlamToolboxVariances(
+  GraphConfig & cfg,
+  double distance_variance_penalty,
+  double angle_variance_penalty,
+  double loop_match_maximum_variance_coarse)
+{
+  const double distance_var = distance_variance_penalty * distance_variance_penalty;
+  const double angle_var = angle_variance_penalty * angle_variance_penalty;
+  cfg.sequential.distance_variance_penalty = distance_var;
+  cfg.sequential.angle_variance_penalty = angle_var;
+  cfg.loop.distance_variance_penalty = distance_var;
+  cfg.loop.angle_variance_penalty = angle_var;
+  cfg.loop_match_maximum_variance_coarse = loop_match_maximum_variance_coarse * loop_match_maximum_variance_coarse;
+}
+
+Eigen::Matrix3d loopEdgeCovariance(const Eigen::Matrix3d & fine, const Eigen::Matrix3d & coarse)
+{
+  Eigen::Matrix3d out = fine;
+  const Eigen::Matrix2d f = fine.topLeftCorner<2, 2>();
+  const Eigen::SelfAdjointEigenSolver<Eigen::Matrix2d> es(coarse.topLeftCorner<2, 2>());
+  for (int i = 0; i < 2; ++i) {
+    const Eigen::Vector2d v = es.eigenvectors().col(i);
+    const double extra = es.eigenvalues()(i) - v.dot(f * v);
+    if (extra > 0.0) out.topLeftCorner<2, 2>() += extra * v * v.transpose();
+  }
+  return out;
+}
+
 ScanGraph2D::ScanGraph2D(const GraphConfig & config, const gtsam::Pose2 & base_to_sensor)
 : cfg_(config)
 , base_to_sensor_(base_to_sensor)
 , sequential_(config.sequential)
-, loop_(config.loop)
+, loop_(loopMatcherConfig(config))
 {}
-
-void ScanGraph2D::reset()
-{
-  scans_.clear();
-  running_.clear();
-  adjacency_.clear();
-  edge_set_.clear();
-  gate_last_odom_.reset();
-  gate_last_time_ = -1.0;
-}
 
 Eigen::Vector2d ScanGraph2D::referencePosition(const Scan & s) const
 {
@@ -102,7 +127,13 @@ bool ScanGraph2D::shouldProcess(const Scan & scan)
 
 bool ScanGraph2D::hasMovedEnough(const Scan & scan) const
 {
+  // Karto's Mapper::HasMovedEnough(). Its time test (kSlamToolbox) accepts every scan that passes shouldProcess(),
+  // which already required minimum_time_interval. Without it (kTwoStage) the travel or heading since the last
+  // keyframe decides.
   const Scan & last = *scans_.back();
+  if (cfg_.keyframe_gate == KeyframeGate::kSlamToolbox && scan.time - last.time >= cfg_.minimum_time_interval) {
+    return true;
+  }
   const gtsam::Pose2 a = last.odom_pose.compose(base_to_sensor_);
   const gtsam::Pose2 b = scan.odom_pose.compose(base_to_sensor_);
   const double dh = std::atan2(std::sin(b.theta() - a.theta()), std::cos(b.theta() - a.theta()));
@@ -142,24 +173,60 @@ std::optional<ProcessResult> ScanGraph2D::process(const std::shared_ptr<Scan> & 
 
   ProcessResult out;
   Eigen::Matrix3d cov = Eigen::Matrix3d::Identity();
-  if (!scans_.empty()) {
-    std::vector<int> running(running_.begin(), running_.end());
-    const MatchResult m = sequential_.match(scan->points, sensorPose(*scan), asBase(running), true, true);
-    scan->pose = robotPoseFromSensor(m.sensor_pose);
-    cov = m.covariance;
-    out.response = m.response;
-  }
+  if (!scans_.empty()) cov = matchSequential(*scan, out);
 
+  // A handful of points matches somewhere in any search window: such a scan gets no near-chain or loop link,
+  // only its sequential and running links (with the window covariance, see matchSequential).
+  const bool enough_points = static_cast<int>(scan->points.size()) >= cfg_.sequential_match_minimum_points;
   scan->id = static_cast<int>(scans_.size());
   scans_.push_back(scan);
-  addEdges(*scan, cov, out);
+  addEdges(*scan, cov, out, enough_points);
   addRunningScan(scan->id);
-  if (cfg_.do_loop_closing) tryCloseLoop(*scan, out);
+  if (cfg_.do_loop_closing && enough_points) tryCloseLoop(*scan, out);
   out.id = scan->id;
   return out;
 }
 
-void ScanGraph2D::addEdges(Scan & scan, const Eigen::Matrix3d & cov, ProcessResult & out)
+Eigen::Matrix3d ScanGraph2D::matchSequential(Scan & scan, ProcessResult & out)
+{
+  const MatcherConfig & mc = sequential_.config();
+  const double window_var = mc.search_space_dimension * mc.search_space_dimension;
+  const double window_angle_var = std::max(
+    mc.coarse_search_angle_offset * mc.coarse_search_angle_offset,
+    4.0 * mc.coarse_angle_resolution * mc.coarse_angle_resolution);
+  const std::vector<int> running(running_.begin(), running_.end());
+  const auto base = asBase(running);
+  MatchResult m;
+  const bool enough_points = static_cast<int>(scan.points.size()) >= cfg_.sequential_match_minimum_points;
+  if (enough_points) {
+    const gtsam::Pose2 prediction = sensorPose(scan);
+    m = sequential_.match(scan.points, prediction, base, true, true);
+    if ((m.at_border_xy || m.at_border_theta) && m.response < cfg_.sequential_research_maximum_response) {
+      // The penalty stays centred on the prediction: re-centred on the optimum it would let the estimate walk
+      // along corridors. The better match under that penalty wins.
+      out.sequential_research = true;
+      const MatchResult again = sequential_.match(scan.points, m.sensor_pose, base, true, true, &prediction);
+      if (penalizedResponse(again, prediction, mc) > penalizedResponse(m, prediction, mc)) m = again;
+    }
+    // Still on the border: the window truncates the near-best set, so its covariance is too small.
+    if (m.at_border_xy) {
+      m.covariance(0, 0) = std::max(m.covariance(0, 0), window_var);
+      m.covariance(1, 1) = std::max(m.covariance(1, 1), window_var);
+    }
+    if (m.at_border_theta) m.covariance(2, 2) = std::max(m.covariance(2, 2), window_angle_var);
+  }
+  out.response = m.response;
+  if (!enough_points || m.response < cfg_.sequential_match_minimum_response) {
+    // Not trustworthy (few points, or nothing in the buffer matches): keep the odometry prediction, with
+    // the search window as its uncertainty, so the keyframe stays connected without a confident wrong edge.
+    out.sequential_fallback = true;
+    return Eigen::Vector3d(window_var, window_var, window_angle_var).asDiagonal();
+  }
+  scan.pose = robotPoseFromSensor(m.sensor_pose);
+  return m.covariance;
+}
+
+void ScanGraph2D::addEdges(Scan & scan, const Eigen::Matrix3d & cov, ProcessResult & out, bool link_near_chains)
 {
   std::vector<gtsam::Pose2> means;
   std::vector<Eigen::Matrix3d> covs;
@@ -172,7 +239,7 @@ void ScanGraph2D::addEdges(Scan & scan, const Eigen::Matrix3d & cov, ProcessResu
     linkChainToScan(running, scan, sp, cov, Edge::Type::kRunning, out.response, out);
   }
 
-  for (const auto & chain : findNearChains(scan)) {
+  for (const auto & chain : link_near_chains ? findNearChains(scan) : std::vector<std::vector<int>>{}) {
     if (static_cast<int>(chain.size()) < cfg_.loop_match_minimum_chain_size) continue;
     const MatchResult m = sequential_.match(scan.points, sensorPose(scan), asBase(chain), false, true);
     if (m.response > cfg_.link_match_minimum_response_fine - kTolerance) {
@@ -337,36 +404,42 @@ void ScanGraph2D::tryCloseLoop(Scan & scan, ProcessResult & out)
   std::vector<int> chain = findPossibleLoopClosure(scan, start);
   while (!chain.empty()) {
     const auto base = asBase(chain);
-    const MatchResult coarse = loop_.match(scan.points, sensorPose(scan), base, false, false);
+    LoopAttempt attempt;
+    attempt.chain_front = chain.front();
+    attempt.chain_back = chain.back();
+    const MatchResult coarse = loop_.match(scan.points, sensorPose(scan), base, false, cfg_.loop_match_anti_aliasing);
+    attempt.coarse_response = coarse.response;
+    attempt.coarse_covariance = coarse.covariance;
     if (
       coarse.response > cfg_.loop_match_minimum_response_coarse &&
       coarse.covariance(0, 0) < cfg_.loop_match_maximum_variance_coarse &&
       coarse.covariance(1, 1) < cfg_.loop_match_maximum_variance_coarse)
     {
       const MatchResult fine = sequential_.match(scan.points, coarse.sensor_pose, base, false, true);
+      attempt.fine_response = fine.response;
+      attempt.fine_covariance = fine.covariance;
+      attempt.outcome = LoopAttempt::Outcome::kFineRejected;
       if (fine.response >= cfg_.loop_match_minimum_response_fine) {
         const gtsam::Pose2 before_pose = scan.pose;
         scan.pose = robotPoseFromSensor(fine.sensor_pose);
         const std::size_t before = out.edges.size();
+        const Eigen::Matrix3d cov =
+          cfg_.loop_edge_coarse_covariance ? loopEdgeCovariance(fine.covariance, coarse.covariance) : fine.covariance;
         linkChainToScan(
-          chain,
-          scan,
-          fine.sensor_pose,
-          fine.covariance,
-          Edge::Type::kLoop,
-          fine.response,
-          out,
-          cfg_.loop_by_sensor_position);
+          chain, scan, fine.sensor_pose, cov, Edge::Type::kLoop, fine.response, out, cfg_.loop_by_sensor_position);
         if (out.edges.size() > before) {
           ++out.loop_closures;
+          attempt.outcome = LoopAttempt::Outcome::kLinked;
         } else {
-          // Not linked: the pose change has no constraint behind it. slam_toolbox's re-solve after the
-          // closure overwrites it with the graph's estimate; do the same instead of keeping an orphan jump.
+          // Not linked: no constraint is behind the pose change. (slam_toolbox's re-solve after a closure
+          // overwrites it as well.)
           scan.pose = before_pose;
           ++out.unlinked_loop_matches;
+          attempt.outcome = LoopAttempt::Outcome::kUnlinked;
         }
       }
     }
+    out.loop_attempts.push_back(attempt);
     chain = findPossibleLoopClosure(scan, start);
   }
 }
@@ -402,6 +475,67 @@ void ScanGraph2D::applyPoses(const std::unordered_map<int, gtsam::Pose2> & poses
   for (std::size_t i = newest + 1; i < scans_.size(); ++i) {
     scans_[i]->pose = new_newest.compose(old_newest.between(scans_[i]->pose));
   }
+}
+
+std::vector<std::pair<double, double>> keyframeSpacingSpeedRanges(const GraphConfig & cfg, double spacing)
+{
+  const double inf = std::numeric_limits<double>::infinity();
+  const double d = cfg.minimum_travel_distance;
+  const double t = cfg.minimum_time_interval;
+  const double step_min = std::sqrt(0.8) * d;  // node-level step at low speed (shouldProcess)
+  // Highest speed whose time-limited node-level step (speed x t) is <= s.
+  const auto top = [t, inf](double s) { return t > 0.0 ? s / t : inf; };
+  std::vector<std::pair<double, double>> out;
+  if (cfg.keyframe_gate == KeyframeGate::kSlamToolbox) {
+    if (spacing >= step_min) out.emplace_back(0.0, top(spacing));
+    return out;
+  }
+  // kTwoStage: below v_gate a node-level step (max(step_min, speed x t) < d) is rejected and the next one passes.
+  const double v_gate = top(d);
+  if (2.0 * step_min <= spacing) out.emplace_back(0.0, std::min(top(0.5 * spacing), v_gate));
+  // At and above v_gate every node-level step is a keyframe: speed x t.
+  if (t > 0.0 && spacing >= d) {
+    if (!out.empty() && out.back().second >= v_gate) {
+      out.back().second = top(spacing);
+    } else {
+      out.emplace_back(v_gate, top(spacing));
+    }
+  }
+  return out;
+}
+
+void KeyframeSpacingMeter::addScan(double time, const gtsam::Pose2 & odom)
+{
+  if (last_odom_ && time > last_time_) {
+    const double dt = time - last_time_;
+    if ((odom.translation() - last_odom_->translation()).norm() > kStandstillSpeed * dt) moving_ += dt;
+  }
+  last_odom_ = odom;
+  last_time_ = time;
+}
+
+bool KeyframeSpacingMeter::keyframe()
+{
+  if (!last_odom_) return false;
+  const bool known = keyframe_odom_.has_value();
+  if (known) {
+    const double d = (last_odom_->translation() - keyframe_odom_->translation()).norm();
+    spacing_ = spacing_ < 0.0 ? d : 0.9 * spacing_ + 0.1 * d;
+    interval_ = interval_ < 0.0 ? moving_ : 0.9 * interval_ + 0.1 * moving_;
+  }
+  keyframe_odom_ = last_odom_;
+  moving_ = 0.0;
+  return known;
+}
+
+void KeyframeSpacingMeter::reset()
+{
+  last_odom_.reset();
+  keyframe_odom_.reset();
+  last_time_ = 0.0;
+  moving_ = 0.0;
+  spacing_ = -1.0;
+  interval_ = -1.0;
 }
 
 }  // namespace eidos::scan2d
