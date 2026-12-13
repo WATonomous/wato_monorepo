@@ -15,6 +15,8 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <climits>
 #include <cmath>
 #include <cstddef>
@@ -105,8 +107,8 @@ public:
     if (target > capacity_) rehash(target);
   }
 
-  // grid[key] = max(grid[key], score).
-  void maxInsert(int64_t key, uint8_t score)
+  /// @brief grid[key] = max(grid[key], score). Returns true if `key` is new.
+  bool maxInsert(int64_t key, uint8_t score)
   {
     if (capacity_ == 0) rehash(kInitialCapacity);
     const std::size_t idx = slotFor(key);
@@ -117,9 +119,10 @@ public:
       if (static_cast<double>(size_) > kMaxLoadFactor * static_cast<double>(capacity_)) {
         rehash(capacity_ * 2);
       }
-    } else if (score > values_[idx]) {
-      values_[idx] = score;
+      return true;
     }
+    if (score > values_[idx]) values_[idx] = score;
+    return false;
   }
 
   // Absent == 0, indistinguishable from a stored zero.
@@ -356,6 +359,7 @@ public:
     out_of_range_points_ = 0;
     free_space_abandoned_ = false;
     distance_field_abandoned_ = false;
+    df_entries_built_ = 0;
   }
 
   // Drops points above max_height and out-of-range voxel indices (counted, not aliased).
@@ -565,6 +569,12 @@ public:
     return distance_field_abandoned_;
   }
 
+  /// @brief Level-0 entries created by the last distance-field build, also if it was stopped at max_score_voxels.
+  std::size_t distanceFieldEntriesBuilt() const
+  {
+    return df_entries_built_;
+  }
+
   // Actual mode this build ended up with -- differs from config().score_mode only after a
   // DistanceField overflow fallback. Callers should read this, not config().score_mode.
   ScoreMode effectiveScoreMode() const
@@ -587,6 +597,7 @@ public:
     out_of_range_points_ = 0;
     free_space_abandoned_ = false;
     distance_field_abandoned_ = false;
+    df_entries_built_ = 0;
   }
 
   // clear() plus malloc_trim(): glibc doesn't always hand freed arenas back to the OS on its
@@ -743,37 +754,78 @@ private:
     bool overflow = false;
     const int nthreads = std::max(1, cfg_.build_threads);
     if (nthreads > 1 && lvl0.voxels.size() > 4096) {
-      // Sort by packed key (= spatial order: iz high bits, iy mid, ix low) before splitting
-      // statically across threads, so each thread's slice is a spatially compact region and
-      // shards barely overlap. An earlier unsorted/dynamic split let spatially-adjacent voxels
-      // land in different threads' shards, so every shard ended up splatting nearly the whole
-      // grid and the merge below was slower than the serial loop it replaced.
-      std::vector<int64_t> occ(lvl0.voxels.begin(), lvl0.voxels.end());
-      std::sort(occ.begin(), occ.end());
-      std::vector<VoxelScoreGrid> shards(static_cast<std::size_t>(nthreads));
-
-#pragma omp parallel for schedule(static) num_threads(nthreads)
-      for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(occ.size()); ++i) {
+      // Each thread owns a strip of output rows and splats the occupied voxels within k rows of it. No key is in
+      // two strips, so the shard sizes add up to the size of the merged grid and the budget can be checked while
+      // they are built.
+      std::vector<std::array<int64_t, 3>> occ;  // (iy, ix, iz), sorted row-major by iy
+      occ.reserve(lvl0.voxels.size());
+      for (int64_t key : lvl0.voxels) {
         int64_t ix, iy, iz;
-        unpackVoxel(occ[static_cast<std::size_t>(i)], ix, iy, iz);
-        VoxelScoreGrid & shard = shards[static_cast<std::size_t>(omp_get_thread_num())];
-        for (int dx = -k; dx <= k; ++dx) {
+        unpackVoxel(key, ix, iy, iz);
+        occ.push_back({iy, ix, iz});
+      }
+      std::sort(occ.begin(), occ.end());
+      const std::size_t n_occ = occ.size();
+      // Strip boundaries at quantiles of the occupied voxels, for an even load.
+      std::vector<int64_t> y_lo(static_cast<std::size_t>(nthreads) + 1);
+      y_lo[0] = std::numeric_limits<int64_t>::min();
+      for (int t = 1; t < nthreads; ++t) {
+        y_lo[static_cast<std::size_t>(t)] =
+          occ[n_occ * static_cast<std::size_t>(t) / static_cast<std::size_t>(nthreads)][0];
+      }
+      y_lo[static_cast<std::size_t>(nthreads)] = std::numeric_limits<int64_t>::max();
+
+      std::vector<VoxelScoreGrid> shards(static_cast<std::size_t>(nthreads));
+      std::atomic<std::size_t> total{0};
+      std::atomic<bool> over_budget{false};
+      constexpr std::size_t kFlushEvery = 4096;  // new entries between budget checks
+
+#pragma omp parallel for schedule(static, 1) num_threads(nthreads)
+      for (int t = 0; t < nthreads; ++t) {
+        const int64_t lo = y_lo[static_cast<std::size_t>(t)];
+        const int64_t hi = y_lo[static_cast<std::size_t>(t) + 1];
+        if (lo >= hi) continue;  // empty strip
+        // Inputs within k rows of the strip.
+        const int64_t in_lo = (t == 0) ? lo : lo - k;
+        const int64_t in_hi = (t == nthreads - 1) ? hi : hi + k;
+        const auto row_less = [](const std::array<int64_t, 3> & a, int64_t row) { return a[0] < row; };
+        const auto first = std::lower_bound(occ.begin(), occ.end(), in_lo, row_less);
+        const auto last = std::lower_bound(occ.begin(), occ.end(), in_hi, row_less);
+        VoxelScoreGrid & shard = shards[static_cast<std::size_t>(t)];
+        std::size_t pending = 0;
+        for (auto it = first; it != last; ++it) {
+          const int64_t iy = (*it)[0];
+          const int64_t ix = (*it)[1];
+          const int64_t iz = (*it)[2];
           for (int dy = -k; dy <= k; ++dy) {
-            for (int dz = -k; dz <= k; ++dz) {
-              const int sq = dx * dx + dy * dy + dz * dz;
-              const uint8_t val = kernel[static_cast<std::size_t>(sq)];
-              if (val == 0) continue;
-              shard.maxInsert(packVoxel(ix + dx, iy + dy, iz + dz), val);
+            if (iy + dy < lo || iy + dy >= hi) continue;  // in another strip
+            for (int dx = -k; dx <= k; ++dx) {
+              for (int dz = -k; dz <= k; ++dz) {
+                const int sq = dx * dx + dy * dy + dz * dz;
+                const uint8_t val = kernel[static_cast<std::size_t>(sq)];
+                if (val == 0) continue;
+                if (shard.maxInsert(packVoxel(ix + dx, iy + dy, iz + dz), val)) ++pending;
+              }
             }
           }
+          if (pending >= kFlushEvery) {
+            if (total.fetch_add(pending) + pending > cfg_.max_score_voxels) over_budget = true;
+            pending = 0;
+          }
+          if (over_budget.load(std::memory_order_relaxed)) break;
         }
+        if (total.fetch_add(pending) + pending > cfg_.max_score_voxels) over_budget = true;
       }
 
-      // max is commutative/associative, so this reproduces the serial loop's result exactly.
-      for (auto & shard : shards) {
-        shard.forEach([&](int64_t k2, uint8_t v2) { lvl0.scores.maxInsert(k2, v2); });
+      overflow = over_budget.load();
+      df_entries_built_ = total.load();
+      if (!overflow) {
+        lvl0.scores.reserve(total.load());
+        for (auto & shard : shards) {
+          shard.forEach([&](int64_t k2, uint8_t v2) { lvl0.scores.maxInsert(k2, v2); });
+          shard.clear();
+        }
       }
-      overflow = lvl0.scores.size() > cfg_.max_score_voxels;
     } else {
       for (int64_t key : lvl0.voxels) {
         int64_t ix, iy, iz;
@@ -793,6 +845,7 @@ private:
           break;
         }
       }
+      df_entries_built_ = lvl0.scores.size();
     }
 
     if (!overflow) {
@@ -838,6 +891,7 @@ private:
   std::size_t out_of_range_points_ = 0;
   bool free_space_abandoned_ = false;
   bool distance_field_abandoned_ = false;
+  std::size_t df_entries_built_ = 0;  // see distanceFieldEntriesBuilt()
 };
 
 }  // namespace eidos::reloc
