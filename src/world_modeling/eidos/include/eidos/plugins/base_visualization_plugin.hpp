@@ -23,6 +23,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
 
+#include "eidos/core/parameters.hpp"
 #include "eidos/utils/atomic_slot.hpp"
 #include "eidos/utils/lock_free_pose.hpp"
 
@@ -96,6 +97,7 @@ public:
    * @brief Called once after initialize() stores shared resources and creates the timer.
    *
    * Implementations MUST declare ROS parameters and create publishers here.
+   * Declare parameters with declareParameterOnce() (see FactorPlugin::onInitialize()).
    */
   virtual void onInitialize() = 0;
 
@@ -123,6 +125,15 @@ public:
     onDeactivate();
   }
 
+  /// @brief Release the render timer, then call onCleanup(), before the plugin is destroyed. No new render
+  ///        starts afterwards.
+  void cleanup()
+  {
+    if (timer_) timer_->cancel();
+    timer_.reset();
+    onCleanup();
+  }
+
 protected:
   /// @brief Optional hook called after the render timer is enabled.
   virtual void onActivate()
@@ -130,6 +141,10 @@ protected:
 
   /// @brief Optional hook called after the render timer is cancelled.
   virtual void onDeactivate()
+  {}
+
+  /// @brief Optional hook: release what can still call into the subclass (see FactorPlugin::onCleanup()).
+  virtual void onCleanup()
   {}
 
   /**
