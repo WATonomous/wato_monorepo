@@ -412,7 +412,7 @@ TEST(LoopClosureCandidates, DriveHelperSpacing)
 
 TEST(LoopClosureCandidates, SlowDriveDoesNotCloseOnOwnTrail)
 {
-  // Blackfin-like: 2 m keyframes at 0.2 m/s, search_radius 10 m, search_time_diff 30 s.
+  // A slow platform: 2 m keyframes at 0.2 m/s, search_radius 10 m, search_time_diff 30 s.
   auto kf = drive({{0, 0}, {200, 0}}, 2.0, 0.2);
   lc::CandidateGates gates;
   gates.search_radius = 10.0;

@@ -3,13 +3,19 @@
     # TF frame names
     frames:
       base_link: "base_footprint"    # Robot body frame
-      odometry: "odom"               # Odometry frame
       map: "map"                     # Global map frame
 
     # Main SLAM loop frequency (Hz)
     slam_rate: 10.0
-    # Seconds to wait for relocalization before falling back to identity pose
+    # Clock of the SLAM step: ros_time (/clock under use_sim_time), wall, or on_data (also steps when a plugin has
+    # new data; see README, SLAM tick)
+    tick_mode: "ros_time"
+    # Seconds of relocalizing before relocalization_timeout_action applies
     relocalization_timeout: 180.0
+    # wait: keep relocalizing; identity: start tracking at the prior map's origin
+    relocalization_timeout_action: wait
+    # Seconds tracking may stay lost before the node relocalizes in the prior map again; 0 = never
+    tracking_lost_relocalize_after: 5.0
 
     isam2:
       relinearize_threshold: 0.01
@@ -23,11 +29,16 @@
     # Map persistence paths
     map:
       load_path: "/opt/watonomous/maps/wrestrc.map"   # Prior map for localization
-      save_path: ""                                    # No saving in localization mode
+      save_path: ""                                    # No saving (and no autosave) in localization mode
+      # Soft limit (MB) for keyframe clouds in memory; clouds of the prior map are read from the .map file when needed,
+      # so do not modify that file meanwhile. 0 = load the whole map at activation (README, Memory budget)
+      memory_budget_mb: 512
+      # Directory of the spill file; "" = system temp directory. Must be on disk: tmpfs saves no memory
+      spill_directory: ""
 
     # Published topics, services, and odometry covariance
     topics:
-      pose: "slam/pose"                    # PoseStamped in map frame (consumed by eidos_transform)
+      pose: "slam/pose"                    # PoseStamped in map frame (LISO's matched pose, stamped with the scan)
       status: "slam/status"                # SlamStatus message (state, keyframe count, etc.)
       odom: "slam/odometry"                # Odometry in map frame with covariance
       odom_pose_cov: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-4, 1.0e-4, 1.0e-4]  # Diagonal pose covariance on odom topic [x,y,z,roll,pitch,yaw]
@@ -47,7 +58,7 @@
     visualization_plugins:
       - "keyframe_map_visualization"
 
-    # IMU Factor (publishes odom for eidos_transform, no factors injected)
+    # IMU Factor (adds no factors: publishes imu_factor/odometry and waits for a still IMU at start-up)
     imu_factor:
       plugin: "eidos::ImuFactor"
       add_factors: false                        # No graph factors — odom output only
@@ -66,11 +77,12 @@
       add_factors: false                        # No graph factors — UTM offset only
       gps_topic: "/novatel/oem7/fix"
       imu_topic: "/novatel/oem7/imu/data"
+      imu_frame: "base_footprint"              # NovAtel's orientation already is the vehicle frame's, not imu_link's
+      gps_frame: "gps_imu_antenna"             # reference point of the fix (its frame_id 'gps' is not in TF)
       max_cov: 5.0                              # Reject fixes with covariance above this
       use_elevation: true                       # Include GPS altitude
-      min_radius: 200.0                         # Min distance from origin before adding factors (m)
-      pose_cov_threshold: 1.0                   # Graph pose covariance threshold
-      gps_cov: [2.0, 2.0, 4.0]                 # GPS factor noise [x, y, z] (m)
+      min_radius: 200.0                         # Path driven between two GPS factors (m)
+      gps_cov: [2.0, 2.0, 4.0]                 # GPS factor variances [x, y, z] (m^2)
 
     # LISO Factor (scan-to-submap matching against prior map)
     liso_factor:
@@ -83,9 +95,6 @@
       imu_topic: "/novatel/oem7/imu/data"
       lidar_frame: "lidar_cc"
       imu_frame: "imu_link"
-      initialization:
-        warmup_samples: 200                                # IMU samples before LISO starts
-        stationary_gyr_threshold: 0.005                    # Gyro threshold for stationary detection (rad/s)
       scan_ds_resolution: 0.5                              # Voxel downsample for scans (m)
       submap_ds_resolution: 0.5                            # Voxel downsample for submap (m)
       num_neighbors: 10
@@ -95,10 +104,22 @@
       max_iterations: 20
       num_threads: 16
       min_inliers: 50
-      min_noise: 0.01
+      # Reject matches with a larger GICP error per inlier (0 = off). The scale depends on the cloud: on EVE good
+      # matches stay below 3.5 and false ones start at 5.5
+      max_error_per_inlier: 4.5
       min_scan_distance: 5.0
       odom_pose_cov: [0.01, 0.01, 0.005, 1.0e-6, 1.0e-6, 1.0e-3]
       odom_twist_cov: [1.0e-4, 1.0e-4, 1.0e-8, 1.0e-10, 1.0e-10, 1.0e-6]
+      # The INS acceleration already has gravity removed; it keeps the match guess usable through short lidar gaps
+      guess:
+        imu_acceleration: "gravity_free"
+      # Seconds without a match before tracking is reported lost (slam/pose and slam/odometry withheld); 0 = never
+      tracking_lost:
+        timeout: 2.0
+      # Per-point time field for deskewing: "auto" = first of t, time, timestamp, offset_time; "" = off. EVE's field
+      # is all zero, so its scans are used as they are
+      deskew:
+        time_field: "auto"
 
     # GPS + ICP Relocalization
     gps_icp_relocalization:
@@ -107,7 +128,7 @@
       lidar_topic: "/lidar_cc/velodyne_points"
       imu_topic: "/novatel/oem7/imu/data"
       lidar_frame: "lidar_cc"
-      imu_frame: "imu_link"
+      imu_frame: "base_footprint"              # Frame of the IMU orientation (as gps_factor)
       gps_candidate_radius: 30.0
       pointcloud_from: "liso_factor/cloud"
       gps_from: "gps_factor"
@@ -117,7 +138,7 @@
       max_icp_iterations: 100
       num_threads: 16
       num_neighbors: 10
-      fitness_threshold: 0.3
+      fitness_threshold: 1.0                    # Max GICP error per inlier to accept relocalization
 
     # Branch-and-Bound Voxel Relocalization (GPS-free global search)
     bnb_voxel_relocalization:
@@ -125,7 +146,8 @@
       lidar_topic: "/lidar_cc/velodyne_points"
       imu_topic: "/novatel/oem7/imu/data"
       lidar_frame: "lidar_cc"
-      imu_frame: "imu_link"
+      imu_frame: "imu_link"                    # roll and pitch that level the scan; the frame the map's attitude was built with
+      imu_heading_frame: "base_footprint"      # frame of the INS heading; must be the gps_factor.imu_frame the map was anchored with
       pointcloud_from: "liso_factor/cloud"     # Prior-map cloud source
       min_voxel_size: 1.0                      # Finest pyramid level (m)
       num_levels: 4                            # Coarsest level = 1.0 * 2^3 = 8 m (coarser saturates the BnB bound
@@ -138,6 +160,8 @@
       max_voxels_per_level: 8000000            # Above this, probe neighbourhood on the fly instead of dilating
       max_query_range: 40.0                    # Drop query points beyond this range (m); caps coarse yaw bins
       target_query_points: 400                 # Live scan downsample target (search cost is linear in this)
+      min_range: 0.0                           # drop scan points closer than this (m, 0 = off); same as liso_factor's
+      max_range: 0.0                        # drop scan points farther than this (m, 0 = off)
       rp_search_range: 0.02                    # Roll/pitch half-range (rad)
       rp_search_steps: 1                       # 1 = trust IMU gravity; N steps costs N^2 searches
       prefer_downsampled_source: false          # true = rasterize from the pre-downsampled gicp_cloud (~2x faster build, lower match scores)
@@ -153,9 +177,14 @@
       prune_slack: 0.8                         # Relax BnB pruning so runners-up survive the uniqueness gate
       nms_radius: 5.0                          # Distinct-solution separation (m)
       min_match_score: 0.45                    # Minimum normalized BnB score required to accept a hypothesis
-      min_score_ratio: 1.20                    # Winner's normalized score must beat the best distinct runner-up's by this factor
+      min_score_ratio: 1.20                    # best score over the runner-up's, both above the score of random poses
+      min_score_margin: 0.06                   # least normalized score ahead of the runner-up
       num_gicp_candidates: 5                   # Hypotheses handed to GICP
-      min_inlier_ratio: 0.30                    # GICP acceptance threshold
+      gicp_seed_step: 1.0                      # GICP also starts this far in front, behind and beside each solution (m, 0 = off)
+      min_inlier_ratio: 0.30                    # smallest share of paired points to accept
+      acceptance_inlier_distance: 1.0          # a point this close to the map is paired (m)
+      max_polish_shift: 2.0                    # reject when GICP moves the solution more than this (m)
+      max_polish_yaw_deg: 5.0                  # reject when GICP turns the solution more than this (deg)
       scan_ds_resolution: 0.5                  # Voxel downsample for GICP scan (m)
       submap_radius: 40.0                      # Radius for GICP submap assembly (m)
       submap_leaf_size: 0.4                    # Voxel downsample for GICP submap (m)
@@ -164,6 +193,8 @@
       num_threads: 16
       num_neighbors: 10
       search_task_multiplier: 4
+      search_chunks: 64                        # parallel search tasks; a fixed number gives the same result on any computer
+      abandon_timeout: 5.0                     # stop the search after this long without a request from the node (s, <= 0 = never)
       # Re-anchor the lock onto the newest scan before handing it over. The branch-and-bound result
       # describes the vehicle at the scan it searched; on a search of tens of seconds the vehicle
       # has driven on
@@ -173,7 +204,7 @@
       imu_heading_tolerance_deg: 10.0          # Yaw window half-width when use_imu_heading (deg)
       use_heading_prior: true                  # Map-heading fallback when use_imu_heading is false
       heading_tolerance_deg: 30.0              # Half-width of that yaw window (deg)
-      allow_reverse_heading: false             # true also admits heading+180 deg
+      allow_reverse_heading: true              # with use_heading_prior: also the opposite direction
       prefilter_yaw_step_deg: 10.0             # Yaw sampling step inside the root prefilter (deg)
       prefilter_xy_step: 2.0                   # Prefilter horizontal sampling step within a root cell (m)
       prefilter_z_step: 4.0                    # Prefilter vertical sampling step within a root cell (m)
@@ -229,11 +260,15 @@
       name: "holonomic_ekf"
     # [pose(6), velocity(6), accel_bias(3)]
     holonomic_ekf:
+      # Start sigma of the accelerometer bias (m/s^2). EVE's bias stays below 0.04; a larger start value lets the
+      # noise of the first twists into the bias
+      initial_bias_sigma: 0.05
       process_noise:
         [1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4,
          1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2,
          1.0e-6, 1.0e-6, 1.0e-6]
     holonomic_ekf_global:
+      initial_bias_sigma: 0.05
       process_noise:
         [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3,
          1.0e-1, 1.0e-1, 1.0e-1, 1.0e-1, 1.0e-1, 1.0e-1,
@@ -244,7 +279,11 @@
     liso_odom:
       type: "odom"
       topic: "liso/odometry_incremental"
+      # Robust update above this many sigmas: bounds single pose and twist spikes of LISO
+      outlier_threshold: 5.0
       pose_mask: [true, true, true, true, true, true]
+      # LISO's twist is the mean over the scan interval: compare it with the velocity at the interval's middle
+      twist_interval_mean: true
       twist_mask: [true, true, true, true, true, true]
       pose_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3]
       # [ang_x, ang_y, ang_z, lin_x, lin_y, lin_z]
@@ -253,19 +292,24 @@
       type: "imu"
       topic: "/novatel/oem7/imu/data"
       imu_frame: "imu_link"
+      # Roll and pitch only: yaw stays the EKF's own (use_absolute_yaw defaults to false)
       use_orientation: true
       use_angular_velocity: true
       use_linear_acceleration: true
       gravity: 9.80511
-      gravity_compensated: false
+      gravity_compensated: true  # the NovAtel imu/data acceleration already has gravity removed
       orientation_noise: [1.0e-2, 1.0e-2, 1.0e-2, 1.0, 1.0, 1.0]
       angular_velocity_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0, 1.0, 1.0]
-      linear_velocity_noise: [1.0, 1.0, 1.0, 1.0e-1, 1.0e-1, 1.0e-1]
+      linear_acceleration_noise: [1.0e-1, 1.0e-1, 1.0e-1]
     map_sources:
       - "liso_map"
     liso_map:
       type: "odom"
       topic: "liso/odometry"
+      # Robust update above this many sigmas; after outlier_accept_after outliers in a row the new pose is taken
+      # at once (graph correction, relocalization)
+      outlier_threshold: 5.0
+      outlier_accept_after: 3
       pose_mask: [true, true, true, true, true, true]
       twist_mask: [false, false, false, false, false, false]
       pose_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3]
