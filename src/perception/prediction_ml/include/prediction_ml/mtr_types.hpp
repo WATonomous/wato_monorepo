@@ -67,7 +67,8 @@ struct MtrConfig
   // frame (lidar_cc) without ego-motion compensation.
   bool velocity_from_history{false};
   // Zero every height and box-size input (agent z and box dims, map z and dir_z). Set for a model
-  // trained on data that has neither, e.g. Argoverse 2; leave off for the Waymo-trained model.
+  // trained on data that has neither, e.g. Argoverse 2; leave off only for the Waymo parity
+  // checkpoint (offline tests, never the car).
   bool planar_inputs{false};
   // Static ego (SDC) bounding-box dimensions (metres). Used to give the ego row a real
   // footprint in obj_trajs instead of a zero-size box, matching MTR training. Defaults are

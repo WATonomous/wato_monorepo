@@ -16,6 +16,7 @@ into the map frame by the scene builder before target-relative packing.
 The static ONNX graph and a TensorRT 10.13.2.6 engine were built on a development RTX 3060 Ti.
 The engine is strict FP32 with TensorFloat-32 disabled: it matched PyTorch on all 9 fixture
 targets (below 1e-3 m minFDE delta), while TF32 and FP16 builds did not.
+That sign-off used the Waymo parity checkpoint (offline only); the car runs the Argoverse 2 models.
 Engines are machine-local: the node builds one natively from the ONNX on first start (below).
 
 ## Runtime Smoke Check

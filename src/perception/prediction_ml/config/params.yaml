@@ -70,5 +70,5 @@
     mtr.velocity_from_history: true
     # true: zero agent z / box size and map z before inference. Required for a model trained on
     # Argoverse 2 (no heights or box sizes there; pair it with contract_8_target_av2.yaml, 6 s output).
-    # false for the Waymo-trained model.
+    # false only for the Waymo parity checkpoint (offline tests, never the car).
     mtr.planar_inputs: true

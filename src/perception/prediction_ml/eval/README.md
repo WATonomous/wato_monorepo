@@ -6,6 +6,9 @@ and TensorRT engine the node loads. Its Python environments are intentionally
 split: ROS conversion modules and PyTorch/MTR modules must not be installed
 together.
 
+The Waymo-trained checkpoint below is for these offline parity tests only. The car runs the Argoverse 2
+models (see "Model and data licences" in `../README.md`).
+
 ## WSL model test environment
 
 The real-model tests run in the existing Ubuntu 22.04 WSL2 MTR environment:

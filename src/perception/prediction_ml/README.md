@@ -10,6 +10,19 @@ synchronous fallback every tick and can asynchronously replace fallback trajecto
 valid MTR results. If MTR is disabled or unavailable, the node continues publishing fallback
 predictions.
 
+## Model and data licences
+
+The car runs only models trained on Argoverse 2: `mtr_av2_nomap_r2` (default) and `mtr_av2_r2` (map engine).
+No Waymo Open Dataset data or Waymo-trained weights go on the car: the Waymo Open Dataset licence bans using a model
+trained on it to operate a vehicle. The Waymo-trained checkpoint and fixtures under `eval/` are for the offline
+SceneBuilder parity tests only.
+
+- MTR code: [sshaoshuai/MTR](https://github.com/sshaoshuai/MTR), Apache 2.0.
+- Training data: [Argoverse 2 Motion Forecasting](https://www.argoverse.org/av2.html), CC BY-NC-SA 4.0
+  (non-commercial). Credit: Wilson et al., "Argoverse 2: Next Generation Datasets for Self-Driving Perception and
+  Forecasting", NeurIPS Datasets and Benchmarks 2021.
+- Weights are not in this repository; put the ONNX files in `models/prediction/` (see Configuration).
+
 ## ROS Interface
 
 ### Subscribed Topics
