@@ -5,9 +5,11 @@
 #
 # Each source has a `type` field: "odom" (nav_msgs/Odometry) or "imu" (sensor_msgs/Imu).
 # A source can appear in odom_sources, map_sources, or both.
+# Sources and noises match the eidos_transform_node section of world_modeling_bringup/config/eidos_slam.yaml (EVE).
 /**/eidos_transform_node:
   ros__parameters:
     tick_rate: 200.0
+    tick_mode: "ros_time"  # tick timer clock: ros_time (/clock under use_sim_time) or wall (steady clock)
     history_window: 5.0  # seconds of global EKF history for replaying delayed measurements
 
     frames:
@@ -25,17 +27,22 @@
       plugin: "eidos_transform::HolonomicEKF"
       name: "holonomic_ekf"
 
-    # Process noise: [pose(6), velocity(6), accel_bias(3)]
+    # Local EKF process noise: [pose(6), velocity(6), accel_bias(3)]
     holonomic_ekf:
+      # Start sigma of the accelerometer bias (m/s^2). EVE's settles below 0.04; with the code default of 1.0 the noise
+      # of the first LISO twists would end up in it
+      initial_bias_sigma: 0.05
       process_noise:
         [1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4,
          1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2,
          1.0e-6, 1.0e-6, 1.0e-6]
 
+    # Global EKF process noise: [pose(6), velocity(6), accel_bias(3)]
     holonomic_ekf_global:
+      initial_bias_sigma: 0.05
       process_noise:
-        [1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4,
-         1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2,
+        [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3,
+         1.0e-1, 1.0e-1, 1.0e-1, 1.0e-1, 1.0e-1, 1.0e-1,
          1.0e-6, 1.0e-6, 1.0e-6]
 
     # Odom sources (both EKFs; global EKF skips odom-frame pose and yaw)
@@ -46,10 +53,16 @@
     liso_odom:
       type: "odom"
       topic: "liso/odometry_incremental"
+      # Robust (Huber) update above 5 sigma: bounds LISO's twist and pose spikes
+      outlier_threshold: 5.0
       pose_mask: [true, true, true, true, true, true]
-      twist_mask: [false, false, false, false, false, false]
+      # LISO's twist is the pose difference since its previous scan: compare it with the EKF's velocity at the
+      # middle of that interval, not the current one
+      twist_interval_mean: true
+      twist_mask: [true, true, true, true, true, true]
       pose_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3]
-      twist_noise: [1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2]
+      # [ang_x, ang_y, ang_z, lin_x, lin_y, lin_z]
+      twist_noise: [5.0e-2, 5.0e-2, 5.0e-2, 1.0e-1, 3.0e-2, 3.0e-2]
 
     imu_raw:
       type: "imu"
@@ -57,30 +70,28 @@
       imu_frame: "imu_link"
       use_orientation: true
       use_angular_velocity: true
-      use_linear_acceleration: false
+      use_linear_acceleration: true
+      use_absolute_yaw: false  # fuse roll/pitch only; LISO's odom frame does not share the INS heading
       gravity: 9.80511
-      gravity_compensated: false
+      gravity_compensated: true  # the NovAtel imu/data acceleration already has gravity removed
       orientation_noise: [1.0e-2, 1.0e-2, 1.0e-2, 1.0, 1.0, 1.0]
-      angular_velocity_noise: [1.0e-4, 1.0e-4, 1.0e-4, 1.0, 1.0, 1.0]
-      linear_velocity_noise: [1.0, 1.0, 1.0, 1.0e-1, 1.0e-1, 1.0e-1]
+      angular_velocity_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0, 1.0, 1.0]
+      linear_acceleration_noise: [1.0e-1, 1.0e-1, 1.0e-1]  # accelerometer sigma (m/s^2)
 
     # Map sources (global EKF only, map frame)
+    # slam/odometry is not listed: with two pose sources map->odom jumps back and forth after every graph
+    # correction. Corrections arrive when the front end re-anchors.
     map_sources:
       - "liso_map"
-      - "slam"
 
     liso_map:
       type: "odom"
       topic: "liso/odometry"
-      pose_mask: [true, true, true, true, true, true]
-      twist_mask: [true, true, true, true, true, true]
-      pose_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3]
-      twist_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3]
-
-    slam:
-      type: "odom"
-      topic: "slam/odometry"
+      # One wrong map pose moves map->odom by at most about 5 sigma; after 3 consecutive outliers the source's
+      # jump (graph correction, relocalisation) is taken at once
+      outlier_threshold: 5.0
+      outlier_accept_after: 3
       pose_mask: [true, true, true, true, true, true]
       twist_mask: [false, false, false, false, false, false]
-      pose_noise: [1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2]
-      twist_noise: [1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2]
+      pose_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3]
+      twist_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3]
