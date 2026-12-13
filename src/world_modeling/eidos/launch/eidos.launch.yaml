@@ -1,8 +1,10 @@
-# Standalone eidos launch file.
+# Standalone launch file: eidos_node and its lifecycle manager. It does not start eidos_transform, so nothing
+# broadcasts map->odom->base_link; world_modeling_bringup's world_modeling.launch.yaml starts both.
 #
 # Usage:
 #   Mapping:      ros2 launch eidos eidos.launch.yaml
 #   Localization: ros2 launch eidos eidos.launch.yaml eidos_config_file:=$(ros2 pkg prefix eidos)/share/eidos/config/example_localization.yaml eidos_map_path:=/path/to/map.map
+#   From a bag:   add use_sim_time:=true and play the bag with --clock
 ---
 launch:
   - arg:
@@ -17,13 +19,27 @@ launch:
 
   - arg:
       name: use_sim_time
-      default: "true"
-      description: Use simulation time from /clock topic
+      default: "false"
+      description: Use simulation time from /clock topic (only with a bag played with --clock)
 
   - arg:
       name: autostart
       default: "true"
       description: Automatically configure and activate managed nodes
+
+  # After Ctrl-C ros2 launch waits sigterm_timeout s, sends SIGTERM, waits sigkill_timeout s more, then kills the
+  # process (its own defaults: 5 s each). eidos_node saves the session in that time, about 2 s per GB of map and
+  # possibly twice with map.autosave_period: 30 s + 30 s do for about 16 GB. Use larger values for larger maps.
+  - arg:
+      name: sigterm_timeout
+      default: "30"
+      description: "Seconds after Ctrl-C before ros2 launch sends SIGTERM (ros2 launch's default: 5); long enough
+        for eidos_node's exit autosave"
+
+  - arg:
+      name: sigkill_timeout
+      default: "30"
+      description: "Seconds after SIGTERM before ros2 launch sends SIGKILL (ros2 launch's default: 5)"
 
   # Eidos Node
   - node:
@@ -52,8 +68,10 @@ launch:
             - /world_modeling/eidos_node
         - name: autostart
           value: $(var autostart)
+        # Deactivating eidos saves the map (about 2 s per GB, 5 GB per hour of mapping). Past this time the manager
+        # reports a failure although eidos still finishes
         - name: transition_timeout_s
-          value: 10.0
+          value: 60.0
         - name: bond_timeout_s
           value: 4.0
         - name: bond_enabled

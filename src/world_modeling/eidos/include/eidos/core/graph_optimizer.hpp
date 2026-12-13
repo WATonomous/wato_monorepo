@@ -66,27 +66,37 @@ public:
     const std::vector<double> & prior_pose_cov);
 
   /**
-   * @brief Reset the optimizer to its initial state.
+   * @brief Reset for a new tracking session: clears the graph and the optimized pose and values.
    *
-   * Clears the ISAM2 graph, resets the state timeline, and invalidates
-   * the optimized pose.
+   * The state index goes on: keys are never reused within a process, so a factor that still names a key
+   * of an earlier session cannot alias a state of the new one.
    */
   void reset();
+
+  /**
+   * @brief Make the next createState() index at least first_free_index (e.g. above the keys of a
+   *        loaded prior map). Never lowers the index.
+   */
+  void reserveStateIndices(uint64_t first_free_index);
 
   /**
    * @brief Add factors and values, run ISAM2 optimization.
    *
    * Updates the internal LockFreePose and AtomicSlot<Values> with the
    * latest optimized results so downstream readers can access them.
+   *
+   * If GTSAM throws (e.g. IndeterminantLinearSystemException), ISAM2 has already absorbed part of the
+   * update and cannot be reused. It is then rebuilt from the factors and estimate it held before this
+   * call; this call's factors and values are discarded.
    * @param factors          New factors to add to the graph.
    * @param values           Initial value estimates for any new variables.
    * @param latest_key       The key of the most recent state (used to extract
    *                         the optimized pose for the LockFreePose slot).
    * @param num_iterations   Number of ISAM2 update iterations.
    * @param extra_iterations Additional convergence iterations (default 0).
-   * @return All optimized values after the update.
+   * @return All optimized values, or std::nullopt if the update failed (see lastError()).
    */
-  gtsam::Values optimize(
+  std::optional<gtsam::Values> optimize(
     const gtsam::NonlinearFactorGraph & factors,
     const gtsam::Values & values,
     gtsam::Key latest_key,
@@ -124,6 +134,26 @@ public:
   /// @brief Get the total number of factors in the ISAM2 graph.
   int numFactors() const;
 
+  /// @brief Whether the ISAM2 graph holds a variable for key.
+  bool hasKey(gtsam::Key key) const;
+
+  /// @brief Message of the latest failed optimize().
+  const std::string & lastError() const
+  {
+    return last_error_;
+  }
+
+  /**
+   * @brief Whether the latest optimize() failed and the previous graph could not be rebuilt either, so
+   *        that the graph is now empty.
+   *
+   * The caller must then anchor the next state and drop links to old keys.
+   */
+  bool lastRollbackClearedGraph() const
+  {
+    return last_rollback_cleared_;
+  }
+
   // ---- State timeline ----
 
   /// @brief Get the GTSAM key of the most recently created state.
@@ -157,6 +187,12 @@ public:
   }
 
 private:
+  /// @brief Replace ISAM2 by one rebuilt from its first num_factors factors and current_estimate_.
+  void rollback(size_t num_factors);
+
+  /// @brief ISAM2 parameters from the configured relinearization settings.
+  gtsam::ISAM2Params makeParams() const;
+
   // ---- ISAM2 ----
   std::unique_ptr<gtsam::ISAM2> isam_;
   gtsam::Values current_estimate_;
@@ -169,6 +205,8 @@ private:
 
   // ---- Config ----
   rclcpp::Logger logger_{rclcpp::get_logger("graph_optimizer")};
+  std::string last_error_;
+  bool last_rollback_cleared_ = false;
   std::vector<double> prior_pose_cov_;
 
   // ---- State timeline ----

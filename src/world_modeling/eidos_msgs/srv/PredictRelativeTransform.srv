@@ -1,5 +1,13 @@
+# Sensor times (s) between which the motion is asked for
 float64 timestamp_from
 float64 timestamp_to
 ---
+# Pose at timestamp_to expressed in the frame of the pose at timestamp_from (valid if success)
 geometry_msgs/Pose relative_pose
 bool success
+# Row-major 6x6 covariance of relative_pose, in the geometry_msgs/PoseWithCovariance order
+# [x, y, z, rot_x, rot_y, rot_z] (m^2, rad^2), expressed in the frame at timestamp_from.
+# All zeros if the server does not estimate it: use your own noise model then.
+float64[36] covariance
+# Why success is false, or a note; may be empty
+string message

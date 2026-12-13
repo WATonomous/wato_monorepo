@@ -16,6 +16,7 @@
 
 #include <pcl/kdtree/kdtree_flann.h>
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -72,6 +73,39 @@ enum class SlamState
   TRACKING = 3  ///< SLAM/localization active, graph optimizer running
 };
 
+/// @brief How the current tracking session was started. Values match SlamStatus INIT_*.
+enum class InitSource : uint8_t
+{
+  NONE = 0,  ///< Tracking has not started since the last activation
+  NO_PRIOR_MAP = 1,  ///< No prior map: tracking started at the origin (normal SLAM start)
+  RELOCALIZED = 2,  ///< A relocalization plugin located the vehicle in the prior map
+  TIMEOUT_IDENTITY = 3  ///< Relocalization timed out; tracking started at the prior map's origin
+};
+
+/// @brief Start of a tracking session, handed from InitSequencer to EidosNode and the factor plugins.
+struct TrackingStart
+{
+  gtsam::Pose3 pose;  ///< Initial pose in the map frame.
+  InitSource source = InitSource::NONE;  ///< How the pose was obtained.
+  std::string relocalization_plugin;  ///< Name of the plugin that relocalized (RELOCALIZED only).
+  double relocalization_fitness = 0.0;  ///< Fitness reported by that plugin (RELOCALIZED only).
+  int relocalization_keyframe = -1;  ///< Matched prior-map keyframe index (RELOCALIZED only).
+  /// Sensor time (s) at which `pose` was valid, if known. A moving vehicle has moved on since, so the
+  /// first scan after the hand-off is not at `pose`.
+  std::optional<double> pose_stamp;
+};
+
+/// @brief The new state a FactorPlugin::latchFactor() call is about.
+struct LatchContext
+{
+  gtsam::Key key;  ///< Key of the new state.
+  double timestamp;  ///< Sensor time of the new state.
+  /// Initial estimate of the new state. estimator_pose_ still holds the previous state's pose at latch time.
+  gtsam::Pose3 initial_pose;
+  std::string owner;  ///< Name of the plugin that created the state.
+  double loose_link_variance = 0.0;  ///< The creator's StampedFactorResult::loose_link_variance.
+};
+
 /**
  * @brief Return type for FactorPlugin::produceFactor().
  *
@@ -91,12 +125,18 @@ struct StampedFactorResult
   gtsam::Values values;
 
   /// Whether this result contains a loop closure factor. When true, the
-  /// optimizer runs extra iterations for convergence.
+  /// optimizer runs isam2.loop_closure_iterations extra iterations, and plugins get
+  /// graph_corrected = true. Honoured on every result, also a latched one.
   bool loop_closure = false;
 
   /// Whether this result contains a correction factor (e.g. GPS unary).
-  /// When true (and loop_closure is false), extra correction iterations run.
+  /// Like loop_closure, with isam2.correction_iterations extra iterations.
   bool correction = false;
+
+  /// Set by a state creator that placed its state at a guess instead of a measurement: translation variance
+  /// per axis (m^2) of the loose factor to the state before. 0 otherwise. Latching plugins read it from
+  /// LatchContext.
+  double loose_link_variance = 0.0;
 };
 
 }  // namespace eidos
