@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -65,8 +66,8 @@ public:
   /**
    * @brief Deserialize bytes into a small_gicp point cloud.
    * @param bytes Buffer previously produced by serialize().
-   * @return std::any containing small_gicp::PointCloud::Ptr, or empty
-   *         std::any if the buffer is too small or malformed.
+   * @return std::any containing small_gicp::PointCloud::Ptr with only `points` filled, or empty
+   *         std::any if the buffer is malformed.
    */
   std::any deserialize(const std::vector<uint8_t> & bytes) override
   {
@@ -76,13 +77,23 @@ public:
     if (bytes.size() < sizeof(uint64_t) + num * 4 * sizeof(double)) return std::any{};
 
     auto cloud = std::make_shared<small_gicp::PointCloud>();
-    cloud->resize(num);
+    // Not PointCloud::resize(), which would also allocate normals and covariances (160 B per point).
+    cloud->points.resize(num);
     for (uint64_t i = 0; i < num; i++) {
       double vals[4];
       std::memcpy(vals, bytes.data() + sizeof(uint64_t) + i * 4 * sizeof(double), 4 * sizeof(double));
       cloud->point(i) = Eigen::Vector4d(vals[0], vals[1], vals[2], vals[3]);
     }
     return cloud;
+  }
+
+  std::size_t memoryBytes(const std::any & data) const override
+  {
+    const auto * cloud = std::any_cast<small_gicp::PointCloud::Ptr>(&data);
+    if (!cloud || !*cloud) return 0;
+    const auto & c = **cloud;
+    return sizeof(c) + c.points.capacity() * sizeof(Eigen::Vector4d) + c.normals.capacity() * sizeof(Eigen::Vector4d) +
+           c.covs.capacity() * sizeof(Eigen::Matrix4d);
   }
 };
 
