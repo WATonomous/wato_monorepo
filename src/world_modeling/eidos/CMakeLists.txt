@@ -99,9 +99,6 @@ add_library(eidos_plugins SHARED
   src/plugins/factors/euclidean_distance_loop_closure_factor.cpp
   src/plugins/factors/imu_factor.cpp
   src/plugins/factors/motion_model_factor.cpp
-  src/plugins/factors/scan2d_factor.cpp
-  src/utils/scan2d/scan_matcher_2d.cpp
-  src/utils/scan2d/scan_graph_2d.cpp
   src/plugins/relocalization/gps_icp_relocalization.cpp
   src/plugins/relocalization/bnb_voxel_relocalization.cpp
   src/plugins/visualization/keyframe_map_visualization.cpp
@@ -148,13 +145,6 @@ install(DIRECTORY include/
 install(DIRECTORY config launch
   DESTINATION share/${PROJECT_NAME}
 )
-
-if(BUILD_TESTING)
-  find_package(ament_cmake_gtest REQUIRED)
-  ament_add_gtest(test_scan2d test/test_scan2d.cpp src/utils/scan2d/scan_matcher_2d.cpp src/utils/scan2d/scan_graph_2d.cpp)
-  target_include_directories(test_scan2d PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
-  target_link_libraries(test_scan2d gtsam OpenMP::OpenMP_CXX)
-endif()
 
 install(FILES
   factor_plugins.xml
