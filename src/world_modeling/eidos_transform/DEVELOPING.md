@@ -21,18 +21,23 @@ public:
   virtual void predict(double dt) = 0;
 
   // Fuse a 6-DOF pose measurement. Only DOFs where mask[i]==true are used.
+  // options.outlier_threshold > 0 enables a Huber-type robust update (see UpdateOptions); options.pose_only
+  // corrects the pose only; options.reinitialize resets the fused pose DOFs' covariance first.
+  // Must leave the state unchanged if the update would make it non-finite.
   virtual void updatePose(
     const gtsam::Pose3 & meas,
     const std::array<bool, 6> & mask,
-    const gtsam::Vector6 & noise) = 0;
+    const gtsam::Vector6 & noise,
+    const UpdateOptions & options) = 0;
 
-  // Fuse a 6-DOF twist measurement (body-frame velocity). Same masking.
+  // Fuse a 6-DOF twist measurement (body-frame velocity). Same masking and options.
   virtual void updateTwist(
     const gtsam::Vector6 & meas,
     const std::array<bool, 6> & mask,
-    const gtsam::Vector6 & noise) = 0;
+    const gtsam::Vector6 & noise,
+    const UpdateOptions & options) = 0;
 
-  // Fuse a body-frame linear acceleration measurement (gravity-compensated).
+  // Integrate a gravity-compensated body-frame acceleration (control input) over dt.
   // Default implementation is a no-op. Override to support IMU acceleration.
   virtual void updateAcceleration(
     const Eigen::Vector3d & accel,
@@ -47,6 +52,14 @@ public:
 
   // Current accelerometer bias estimate. Default: zero.
   virtual Eigen::Vector3d accelBias() const;
+
+  // Pose covariance, right (body-frame) perturbation [rx, ry, rz, tx, ty, tz]. Default: zero (not
+  // estimated). The node sums its growth in predict for PredictRelativeTransform's covariance.
+  virtual gtsam::Matrix6 poseCovariance() const;
+
+  // Stop dead-reckoning on the masked velocity DOFs (their sources timed out):
+  // zero them and reset their covariance, uncorrelated with the rest of the state.
+  virtual void resetVelocity(const std::array<bool, 6> & mask) = 0;
 
   // Hard-reset to a known pose, zero velocity, default covariance.
   virtual void reset(const gtsam::Pose3 & initial) = 0;
@@ -107,7 +120,7 @@ The covariance matrix `P_` is a full 15x15 dense matrix (`Eigen::Matrix<double, 
 
 - A pose correction propagates to velocity and bias via cross-covariance.
 - A twist correction propagates to pose and bias via cross-covariance.
-- An acceleration correction propagates to pose, velocity, and bias.
+- An acceleration step couples velocity with bias (and angular velocity) uncertainty.
 
 ### Predict step
 
@@ -119,7 +132,7 @@ velocity = velocity                     // unchanged by prediction
 bias = bias                             // random walk (grows via process noise)
 ```
 
-A safety check rejects the integration if the velocity delta is non-finite or the translation magnitude exceeds 5.0 m per step.
+Above 100 m/s (a velocity spike) the pose is not integrated and the covariance only grows by `Q * dt`.
 
 **State transition Jacobian F (15x15):**
 
@@ -162,6 +175,14 @@ P = (P + P^T) / 2                                // enforce symmetry
 
 After each DOF update, the innovation is **recomputed** from the corrected pose (`re-innovation`). This handles nonlinear coupling between rotation and translation -- correcting one DOF changes the innovation for subsequent DOFs.
 
+The `UpdateOptions` change this as follows (the first also applies to `updateTwist`):
+
+- `outlier_threshold = c`: if `d = |innovation(i)| / sqrt(S_i)` exceeds `c`, `S_i` is scaled by `d / c` (Huber weight), which caps the correction.
+- `pose_only`: the velocity and bias rows of `K` are zeroed. `K` is then not the optimal gain, so `P` is updated in Joseph form.
+- `reinitialize`: the covariance of the fused pose DOFs is first reset to 1, uncorrelated, so that the state takes the measured pose.
+
+If any update (or `predict`) leaves a non-finite pose, velocity, bias or covariance, the pre-update state is restored and a throttled warning is logged.
+
 ### updateTwist: full Kalman gain with sequential DOF updates
 
 Same structure as updatePose, but the observation maps to velocity states (indices 6..11):
@@ -184,34 +205,22 @@ P = (P + P^T) / 2
 
 Re-innovation is recomputed after each DOF update (`innovation = measurement - velocity`).
 
-### updateAcceleration: proper H matrix with velocity and bias
+### updateAcceleration: control input with the rotating-frame transport term
 
-The acceleration update uses an explicit observation matrix `H` that maps the 15-state to the acceleration measurement. For each axis `i` (0, 1, 2):
-
-The measurement model is: `z = true_accel + bias + noise`. Under the constant-velocity prediction, predicted acceleration is zero, so:
+The accelerometer drives the velocity; it is not a measurement of the state. Over the IMU sample interval `dt`, with `omega` the EKF's angular velocity and `v` its linear body velocity:
 
 ```
-innovation = accel(i) - accel_bias(i)
+v += ((a - b) - omega x v) * dt        // body frame: dv/dt = a - b - omega x v
 
-H (1x15):
-  H[vel_idx]  = 1/dt      where vel_idx = 9 + i  (linear velocity states)
-  H[bias_idx] = 1.0       where bias_idx = 12 + i (bias states)
-  all other entries = 0
-
-S = H * P * H^T + R_i
-K = P * H^T / S           // full 15x1 Kalman gain
-
-// State correction (all states):
-pose_delta    = K[0..5]  * innovation
-velocity     += K[6..11] * innovation
-accel_bias   += K[12..14] * innovation
-
-// Joseph form covariance update:
-P = (I - K * H) * P
-P = (P + P^T) / 2
+F (15x15) = I except the linear-velocity rows (9..11):
+  F[v, v]     = I - [omega]x * dt
+  F[v, omega] = [v]x * dt              // -omega x v = v x omega
+  F[v, b]     = -I * dt
+P = F * P * F^T
+P[v, v] += diag(noise^2) * dt^2        // accelerometer noise
 ```
 
-This couples acceleration measurements to velocity and bias states through the cross-covariance. The `1/dt` term in H means acceleration is treated as the rate of change of velocity.
+The transport term keeps the centripetal acceleration of a turn out of the lateral velocity and the bias. The bias becomes observable through the `-I*dt` block when pose and twist updates correct the velocity. The node removes gravity and the lever-arm term `omega x (omega x r)` before the call.
 
 ### Process noise
 
@@ -225,11 +234,21 @@ Read from `<ekf_name>.process_noise` as a 15-element vector. Stored as the diago
 
 ### Reset
 
-Sets pose to the given value, velocity to zero, accel bias to zero, and covariance `P` to 15x15 identity.
+Sets pose to the given value, velocity to zero, accel bias to zero, and covariance `P` to 15x15 identity, except the bias variances, which become `<ekf_name>.initial_bias_sigma` squared (default 1.0).
 
 ### snapshot / restore
 
 `snapshot(time)` captures `pose_`, `velocity_`, `accel_bias_`, and the full `P_` matrix into a `StateSnapshot`. `restore(snap)` writes them back, with a dimension check on P.
+
+## Node source files
+
+| File | Content |
+|---|---|
+| `src/eidos_transform_node.cpp` | Parameters, lifecycle, tick, replay, fusion of a record, TF and topic output, services |
+| `src/record_decisions.cpp` | What a new record means: new segment, confirmed jump, re-initialisation, who drives the global velocity |
+| `src/source_liveness.cpp` | Stale motion, velocity holds, map outages, resets |
+| `source_checks.hpp` | Limits and predicates on sources that these files share |
+| `measurement_utils.hpp`, `pose_history.hpp` | Helpers without node state, unit tested on their own |
 
 ## MeasurementSource
 
@@ -256,16 +275,19 @@ struct MeasurementSource {
   bool use_orientation = true;
   bool use_angular_velocity = true;
   bool use_linear_acceleration = false;
+  bool use_absolute_yaw = false;            // fuse IMU yaw too (else roll/pitch only)
   double gravity = 9.80511;
   bool gravity_compensated = false;
   gtsam::Vector6 orientation_noise;
   gtsam::Vector6 angular_velocity_noise;
-  gtsam::Vector6 linear_velocity_noise;
+  gtsam::Vector6 linear_velocity_noise;     // deprecated fallback for linear_acceleration_noise
+  Eigen::Vector3d linear_acceleration_noise;
 
   // IMU-type state
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub;
   sensor_msgs::msg::Imu::SharedPtr latest_imu;
   Eigen::Matrix3d R_base_imu;      // cached imu_frame->base_link rotation
+  Eigen::Vector3d t_base_imu;      // IMU position in base_link (lever arm)
   bool has_imu_tf = false;
   double last_imu_time = 0.0;
 
@@ -275,7 +297,9 @@ struct MeasurementSource {
 };
 ```
 
-Sources are configured from the `odom_sources` and `map_sources` parameter lists. The `parseSources` function reads parameters, creates subscriptions, and populates the source vector. Subscriber callbacks store the latest message and set `has_new_data = true` under the sources mutex.
+The header documents the remaining fields, which track outliers, new segments and unset twists.
+
+Sources are configured from the `odom_sources` and `map_sources` parameter lists. The `parseSources` function reads parameters, creates subscriptions, and populates the source vector. Subscriber callbacks store the latest message and set `has_new_data = true` under the sources mutex. The odometry callback also drops messages faster than `kMaxLinearSpeed` and notes new segments, because a message may be replaced before a tick reads it.
 
 ## MeasurementRecord and measurement history
 
@@ -284,21 +308,37 @@ Every fused message (from both `odom_sources` and `map_sources`) is recorded as 
 ```cpp
 struct MeasurementRecord {
   double time;                              // measurement timestamp (from msg header)
-  const MeasurementSource * src;            // source config (masks, noise, IMU params)
+  const MeasurementSource * src;            // source config (masks, noise, IMU params); nullptr: a velocity hold
   bool odom_frame;                          // from odom_sources: global EKF skips odom-frame pose/yaw
+  bool pose_drives_motion;                  // map source: pose fused with full gain (no twist/gyro live)
+  bool ungated;                             // re-initialises the state: fuse without outlier_threshold
+  bool rereference;                         // the pose starts a new segment: fit the source's odom_ref first
+  // ... and other decisions taken at arrival
   nav_msgs::msg::Odometry::SharedPtr odom;  // exactly one of odom/imu is set
   sensor_msgs::msg::Imu::SharedPtr imu;
   double imu_dt;                            // time since previous IMU message (acceleration integration)
 };
 ```
 
-`makeRecord` builds a record from a source's latest message; `applyMeasurement(ekf, rec, global)` applies it. The local EKF applies odom-source records directly. The global EKF applies all records, but for odom-source records it skips absolute pose and replaces IMU yaw with its own, since those are odom-frame quantities.
+`makeRecord` builds a record from a source's latest message and drops unusable or repeated ones; `applyMeasurement(ekf, rec, global, latency, odom_ref)` applies it. Every decision that depends on the arrival is stored in the record, so that a replay repeats it.
 
-Records and state snapshots are kept in `global_measurement_history_` / `global_state_history_`, bounded to the last `history_window` seconds. A snapshot at time `t` includes every measurement stamped at or before `t`.
+| | Local EKF | Global EKF |
+|---|---|---|
+| Odom source, pose | yes, through the source's `odom_ref` | no: an odom-frame quantity |
+| Odom source, twist | yes | yes |
+| IMU gyro, acceleration | yes | yes |
+| IMU roll and pitch | yes | only if it removes gravity with its own attitude |
+| Map source, pose | -- | `pose_only`, or full gain if `pose_drives_motion` |
+
+- **Re-initialising records** (`ungated`) are fused twist first, so that the pose is carried over its latency by the measured velocity, and with `reinitialize`.
+- **Re-referenced poses** (`rereference`) fit `odom_ref` with `yawTranslationOffset`, so the innovation in position and yaw is zero. That is no evidence for the velocity, so they do not count as an observation of the motion.
+- **Connected poses without a twist** (`connected_pose`) keep the pose-velocity covariance even when ungated, because their innovation has to correct the velocity.
+
+Records and state snapshots are kept in `global_measurement_history_` / `global_state_history_`, bounded to the last `history_window` seconds. A snapshot at time `t` includes every measurement stamped at or before `t`. The first snapshot is dated `history_window` back, because the first messages are stamped before the first tick.
 
 ## Rewind-replay algorithm
 
-Each tick, new records stamped at or before the latest snapshot trigger a rewind; records older than the oldest snapshot are dropped with a throttled warning and counted. Otherwise records are applied immediately and a snapshot is taken.
+Each tick, new records stamped at or before the latest snapshot trigger a rewind; records older than `history_window` are dropped with a throttled warning and counted. Otherwise records are applied immediately and a snapshot is taken.
 
 1. **Find restore point:** Pop snapshots from the back of `global_state_history_` until the latest one is strictly before `delayed_time`.
 2. **Restore:** Call `global_ekf_->restore(restore_point)` to reset to that state.
@@ -307,12 +347,33 @@ Each tick, new records stamped at or before the latest snapshot trigger a rewind
 5. **Replay:** For each measurement, predict the EKF forward by `(rec.time - last_time)`, call `applyMeasurement`, and push a new snapshot after each distinct timestamp.
 6. **Final predict:** Predict from the last replayed measurement to `global_ekf_time_` and snapshot.
 
+A velocity hold is recorded too (a record with `src == nullptr`), or a replay would bring the stale velocity back. A late record that observes the motion clears the holds after its stamp (`releaseRecordedHolds`).
+
+## Liveness and map output
+
+`MotionLiveness` stores when an EKF last fused something that observes its linear and its angular motion, both by arrival and by stamp. Holds go by arrival; whether the velocity is known when `map -> odom` (re)starts goes by stamp, because a twist delivered late does not tell the velocity now.
+
+There are three: `local_liveness_`, `global_liveness_`, and `global_rate_liveness_`, which counts only twists and gyros and decides whether map poses have to drive the global velocity.
+
+While `map -> odom` is withheld, `noteMapPoses` counts the fresh map poses. If no twist is available, `velocityFromMapPoses` gives the second pose the mean velocity since the first.
+
+## Motion covariance
+
+Each tick, the growth of the local pose covariance in `predict` is moved into the odom frame and added to `motion_cov_`:
+
+```text
+motion_cov += Ad(pose) * psdPart(P_after - P_before) * Ad(pose)^T
+```
+
+`PoseHistory` stores the sum with each pose. The predict service returns its difference between the two timestamps, in the frame at `timestamp_from`.
+
 ## Threading model
 
 - **Tick timer:** Runs in its own `MutuallyExclusive` callback group (`tick_callback_group_`). This guarantees the tick loop never runs concurrently with itself.
 - **Subscriber callbacks** (odom, IMU, UTM): Run in the default callback group. They acquire `sources_mutex_` to write `latest_odom`/`latest_imu` and set `has_new_data`.
 - **Tick loop:** Acquires `sources_mutex_` while predicting/updating the local EKF and iterating over sources; global EKF work runs outside the lock. All EKF predict/update, TF broadcasting, and odometry publishing happen inside the tick callback, so they are serialized.
-- **PredictRelativeTransform service:** Acquires `sources_mutex_` to read the local EKF velocity. May run concurrently with subscriber callbacks but not with the tick (if using a multi-threaded executor, the tick's mutual exclusion prevents overlap only within its callback group -- the service runs in the default group and protects shared state via the mutex).
+- **PredictRelativeTransform service:** Runs in its own `MutuallyExclusive` callback group (`predict_callback_group_`), so its answer does not queue behind the subscriber callbacks. Acquires `sources_mutex_` to read the local pose history, so it may run concurrently with the tick and the subscribers.
+- **Lifecycle transitions:** `on_deactivate`, `on_cleanup` and `on_shutdown` take `tick_mutex_`, which the tick holds throughout, so that they do not destroy what a tick in flight still uses. Lock it before `sources_mutex_`.
 
 Key synchronization:
 
@@ -321,9 +382,9 @@ Key synchronization:
 | `odom_sources_[*].latest_odom/imu` | `sources_mutex_` | Subscriber callbacks | Tick loop |
 | `odom_sources_[*].has_new_data` | `sources_mutex_` | Subscriber callbacks | Tick loop |
 | `map_sources_[*].latest_odom/imu` | `sources_mutex_` | Subscriber callbacks | Tick loop |
-| `local_ekf_` state | `sources_mutex_` (predict + updates) | Tick loop | PredictRelativeTransform |
-| `global_ekf_` state | Tick callback group serialization | Tick loop | -- |
-| `cached_utm_to_map_` | Single writer (callback) | UTM callback | Tick broadcasts it once |
+| `local_ekf_` state, `local_liveness_`, `pose_history_`, `motion_cov_` | `sources_mutex_` (predict + updates) | Tick loop | PredictRelativeTransform |
+| `global_ekf_` state, `global_liveness_`, `global_rate_liveness_` | Tick callback group serialization | Tick loop | -- |
+| `active_` | atomic | on_activate / on_deactivate | PredictRelativeTransform |
 
 ## Writing a new EKF model plugin
 
@@ -348,10 +409,12 @@ public:
   void predict(double dt) override;
   void updatePose(const gtsam::Pose3 & meas,
                   const std::array<bool, 6> & mask,
-                  const gtsam::Vector6 & noise) override;
+                  const gtsam::Vector6 & noise,
+                  const UpdateOptions & options) override;
   void updateTwist(const gtsam::Vector6 & meas,
                    const std::array<bool, 6> & mask,
-                   const gtsam::Vector6 & noise) override;
+                   const gtsam::Vector6 & noise,
+                   const UpdateOptions & options) override;
   void updateAcceleration(const Eigen::Vector3d & accel,
                           const Eigen::Vector3d & noise,
                           double dt) override;
@@ -359,6 +422,7 @@ public:
   gtsam::Pose3 pose() const override;
   gtsam::Vector6 velocity() const override;
   Eigen::Vector3d accelBias() const override;
+  void resetVelocity(const std::array<bool, 6> & mask) override;
   void reset(const gtsam::Pose3 & initial) override;
 
   StateSnapshot snapshot(double time) const override;
@@ -414,10 +478,12 @@ Set `ekf.plugin` and `ekf.name` in the config YAML. Both the local and global EK
 ### Important notes for plugin authors
 
 - The node calls `initialize(name, node)` once during `on_configure`, then `activate()`/`deactivate()` on lifecycle transitions.
-- The tick loop calls `predict(dt)` once per tick, then `updatePose`/`updateTwist`/`updateAcceleration` for each source with new data.
+- The tick loop calls `predict(dt)` once per tick, then `updatePose`/`updateTwist`/`updateAcceleration` for each source with new data. A replay calls `predict()` additionally, so it must accept any `dt` from 0 to 1 s and must not count ticks.
 - `snapshot()` and `restore()` must capture and restore the complete internal state (pose, velocity, bias, covariance, any other state). The rewind-replay system depends on this for correctness.
 - `updateAcceleration` has a default no-op implementation. Override it only if your model supports acceleration/bias estimation.
 - `accelBias()` has a default that returns zero. Override if your model tracks bias.
+- No update or `predict` may leave a non-finite state behind. As a backstop the node resets such an EKF.
+- `resetVelocity(mask)` is called every tick while the masked velocity DOFs are stale: the filter must stop extrapolating them.
 
 ## Process noise tuning guide
 

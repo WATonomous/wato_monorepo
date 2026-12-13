@@ -12,8 +12,8 @@ launch:
 
   - arg:
       name: use_sim_time
-      default: "true"
-      description: Use simulation time from /clock topic
+      default: "false"
+      description: Use simulation time from /clock topic (set true for bag replay or simulation)
 
   - arg:
       name: autostart
