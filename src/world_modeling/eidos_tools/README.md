@@ -55,3 +55,25 @@ eidos graph /opt/watonomous/maps/wrestrc.map
 ```
 
 Output columns: `key_a, key_b, owner`
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success |
+| `1` | Usage error, or the file cannot be opened or is not an Eidos v4 map |
+| `2` | Map read error (corrupt or truncated file); `eidos map` then writes no PCD |
+
+## Bag converters
+
+`scripts/` holds Python scripts that turn recordings of other platforms into bags that Eidos can read. They are not installed: run them from the source directory in a container with ROS 2 sourced. `--help` lists all options. Input bags are only read.
+
+| Script | Purpose |
+|---|---|
+| `laserscan_bag_to_eidos.py` | 2D laser and IMU (F1TENTH): laser cloud, and an IMU orientation for rest periods |
+| `depth_bag_to_eidos.py` | Adds a coloured cloud from a depth camera to the result (needs OpenCV) |
+| `fuse_laser_depth_bag.py` | Adds one cloud made of the laser and the depth camera |
+| `boat_bag_to_eidos.py` | Boat with a Hesai lidar and a Pixhawk |
+| `odom_test_bag.py` | Adds odometry derived from the car's own localization, to compare odometry sources |
+| `trim_bag.py` | Cuts the start of a bag and keeps the static transforms |
+| `read_eidos_map.py` | Reads a `.map` file without ROS |

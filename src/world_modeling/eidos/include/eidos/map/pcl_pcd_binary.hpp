@@ -16,6 +16,7 @@
 
 #include <pcl/point_cloud.h>
 
+#include <cstddef>
 #include <cstring>
 #include <vector>
 
@@ -67,6 +68,13 @@ public:
     cloud->height = 1;
     cloud->is_dense = true;
     return cloud;
+  }
+
+  std::size_t memoryBytes(const std::any & data) const override
+  {
+    const auto * cloud = std::any_cast<pcl::PointCloud<PointType>::Ptr>(&data);
+    if (!cloud || !*cloud) return 0;
+    return sizeof(pcl::PointCloud<PointType>) + (*cloud)->points.capacity() * sizeof(PointType);
   }
 };
 

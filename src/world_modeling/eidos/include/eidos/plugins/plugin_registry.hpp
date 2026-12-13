@@ -17,6 +17,7 @@
 #include <tf2_ros/buffer.h>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -46,23 +47,34 @@ class MapManager;
 class PluginRegistry
 {
 public:
+  PluginRegistry() = default;
+  PluginRegistry(const PluginRegistry &) = delete;
+  PluginRegistry & operator=(const PluginRegistry &) = delete;
+
+  /// @brief Destroys the plugin instances before their ClassLoaders (see clear()).
+  ~PluginRegistry()
+  {
+    clear();
+  }
+
   /**
    * @brief Load and initialize all configured plugins (factor, relocalization,
    *        visualization) via pluginlib.
    *
-   * Reads plugin lists from the node's parameters and instantiates each
-   * plugin through the corresponding ClassLoader. Each plugin is configured
-   * with shared dependencies (TF buffer, MapManager, etc.).
+   * Validates the three plugin lists before creating anything: every name must be unique across them and
+   * have a '<name>.plugin' that names an available class.
    * @param node             Shared pointer to the parent lifecycle node.
    * @param tf               Pointer to the TF2 buffer for extrinsic lookups.
    * @param map_manager      Pointer to the shared MapManager.
    * @param estimator_pose   Pointer to the lock-free optimized pose slot.
    * @param state            Pointer to the atomic SLAM state.
    * @param estimator_values Pointer to the lock-free optimized values slot.
-   * @note Called once during EidosNode::on_configure(). After this, the
+   * @return False if the configuration is invalid or a plugin failed to load or initialize (the reasons are
+   *         logged); the registry is then empty.
+   * @note Called during EidosNode::on_configure(). After this, the
    *       registry is effectively read-only.
    */
-  void loadAll(
+  bool loadAll(
     rclcpp_lifecycle::LifecycleNode::SharedPtr node,
     tf2_ros::Buffer * tf,
     MapManager * map_manager,
@@ -73,8 +85,51 @@ public:
   /// @brief Activate all loaded plugins (called during on_activate).
   void activateAll();
 
-  /// @brief Deactivate all loaded plugins (called during on_deactivate).
+  /**
+   * @brief Deactivate all plugins, then wait up to callback_wait until no plugin callback is running.
+   *
+   * rclcpp can neither stop a running callback nor pause a callback group, so a callback that passed its
+   * plugin's active check before deactivate() keeps running. If one is still running after the wait this
+   * warns and goes on; clear() waits for it again.
+   */
   void deactivateAll();
+
+  /**
+   * @brief Release and destroy all plugins, then their ClassLoaders. Deactivate the plugins first.
+   *
+   * 1. Wait up to callback_wait until no callback runs in the node's MutuallyExclusive groups (except the
+   *    default group, which runs the lifecycle transition calling this), so that no cleanup hook releases
+   *    what a callback still uses.
+   * 2. Call every plugin's cleanup hook, so that no new callback of a plugin starts.
+   * 3. Wait again for callbacks that started meanwhile: they are bound to the raw plugin pointer.
+   * 4. Destroy the instances, then the loaders, which must outlive them.
+   *
+   * If a callback is still running after the wait in step 3, instances and loaders are leaked instead of
+   * being freed under it.
+   */
+  void clear();
+
+  /// @brief How long deactivateAll() and each wait of clear() wait for running plugin callbacks.
+  void setCallbackWait(std::chrono::milliseconds wait)
+  {
+    callback_wait_ = wait;
+  }
+
+  /// @brief Step scheduler for the factor plugins of later loadAll() calls. Must outlive the plugins.
+  void setStepScheduler(StepScheduler * scheduler)
+  {
+    step_scheduler_ = scheduler;
+  }
+
+  /// @brief Names of the factor plugins that declare createsStates().
+  std::vector<std::string> stateCreators() const
+  {
+    std::vector<std::string> names;
+    for (const auto & p : factor_plugins) {
+      if (p->createsStates()) names.push_back(p->getName());
+    }
+    return names;
+  }
 
   /**
    * @brief Find a factor plugin by name.
@@ -95,42 +150,18 @@ public:
   std::vector<std::shared_ptr<VisualizationPlugin>> vis_plugins;
 
 private:
-  /**
-   * @brief Load and configure all factor plugins listed in parameters.
-   * @param node           Shared pointer to the parent lifecycle node.
-   * @param tf             Pointer to the TF2 buffer.
-   * @param map_manager    Pointer to the shared MapManager.
-   * @param estimator_pose Pointer to the lock-free optimized pose slot.
-   * @param state          Pointer to the atomic SLAM state.
-   */
-  void loadFactorPlugins(
-    rclcpp_lifecycle::LifecycleNode::SharedPtr node,
-    tf2_ros::Buffer * tf,
-    MapManager * map_manager,
-    const LockFreePose * estimator_pose,
-    const std::atomic<SlamState> * state);
+  /// @brief Wait until no callback runs in the node's MutuallyExclusive groups (default group excepted).
+  /// @return False on timeout.
+  bool waitForIdleCallbacks(std::chrono::milliseconds timeout) const;
 
-  /**
-   * @brief Load and configure all relocalization plugins listed in parameters.
-   * @param node        Shared pointer to the parent lifecycle node.
-   * @param tf          Pointer to the TF2 buffer.
-   * @param map_manager Pointer to the shared MapManager.
-   */
-  void loadRelocalizationPlugins(
-    rclcpp_lifecycle::LifecycleNode::SharedPtr node, tf2_ros::Buffer * tf, MapManager * map_manager);
+  /// @brief waitForIdleCallbacks(callback_wait_), logging how long it took.
+  /// @param when Completes the log line "Waited N ms for running plugin callbacks ...".
+  bool awaitIdleCallbacks(const char * when) const;
 
-  /**
-   * @brief Load and configure all visualization plugins listed in parameters.
-   * @param node             Shared pointer to the parent lifecycle node.
-   * @param tf               Pointer to the TF2 buffer.
-   * @param map_manager      Pointer to the shared MapManager.
-   * @param estimator_values Pointer to the lock-free optimized values slot.
-   */
-  void loadVisualizationPlugins(
-    rclcpp_lifecycle::LifecycleNode::SharedPtr node,
-    tf2_ros::Buffer * tf,
-    MapManager * map_manager,
-    const AtomicSlot<gtsam::Values> * estimator_values);
+  rclcpp::node_interfaces::NodeBaseInterface::WeakPtr node_base_;  ///< Set by loadAll().
+  rclcpp::Logger logger_{rclcpp::get_logger("plugin_registry")};
+  std::chrono::milliseconds callback_wait_{3000};
+  StepScheduler * step_scheduler_ = nullptr;
 
   // ---- ClassLoaders (owned, kept alive for plugin lifetime) ----
   std::unique_ptr<pluginlib::ClassLoader<FactorPlugin>> factor_loader_;

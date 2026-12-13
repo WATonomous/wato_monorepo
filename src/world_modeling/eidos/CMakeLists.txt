@@ -60,10 +60,14 @@ find_package(small_gicp REQUIRED)
 # ---- Core library ----
 add_library(eidos_core SHARED
   src/eidos_node.cpp
+  src/eidos_node_autosave.cpp
+  src/eidos_node_steps.cpp
   src/graph_optimizer.cpp
   src/map_manager.cpp
+  src/map_manager_memory.cpp
   src/plugin_registry.cpp
   src/init_sequencer.cpp
+  src/tick_commit.cpp
   src/format_registry.cpp
 )
 target_include_directories(eidos_core PUBLIC
@@ -95,13 +99,16 @@ target_link_libraries(eidos_core PUBLIC
 # ---- Plugin library ----
 add_library(eidos_plugins SHARED
   src/plugins/factors/liso_factor.cpp
+  src/plugins/factors/liso_factor_guess.cpp
+  src/plugins/factors/liso_factor_scan.cpp
   src/plugins/factors/gps_factor.cpp
+  src/plugins/factors/gps_factor_anchor.cpp
+  src/plugins/factors/gps_factor_consistency.cpp
+  src/plugins/factors/gps_factor_gate.cpp
   src/plugins/factors/euclidean_distance_loop_closure_factor.cpp
   src/plugins/factors/imu_factor.cpp
   src/plugins/factors/motion_model_factor.cpp
-  src/plugins/factors/scan2d_factor.cpp
-  src/utils/scan2d/scan_matcher_2d.cpp
-  src/utils/scan2d/scan_graph_2d.cpp
+  src/plugins/factors/odometry_factor.cpp
   src/plugins/relocalization/gps_icp_relocalization.cpp
   src/plugins/relocalization/bnb_voxel_relocalization.cpp
   src/plugins/visualization/keyframe_map_visualization.cpp
@@ -151,9 +158,62 @@ install(DIRECTORY config launch
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  ament_add_gtest(test_scan2d test/test_scan2d.cpp src/utils/scan2d/scan_matcher_2d.cpp src/utils/scan2d/scan_graph_2d.cpp)
-  target_include_directories(test_scan2d PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
-  target_link_libraries(test_scan2d gtsam OpenMP::OpenMP_CXX)
+  ament_add_gtest(test_odometry_buffer test/test_odometry_buffer.cpp)
+  target_include_directories(test_odometry_buffer PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
+  target_link_libraries(test_odometry_buffer gtsam)
+  ament_add_gtest(test_motion_factor_utils test/test_motion_factor_utils.cpp)
+  target_include_directories(test_motion_factor_utils PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
+  target_link_libraries(test_motion_factor_utils gtsam)
+  ament_add_gtest(test_init_sequencer test/test_init_sequencer.cpp)
+  target_link_libraries(test_init_sequencer eidos_core)
+  ament_add_gtest(test_eidos_node test/test_eidos_node.cpp)
+  target_link_libraries(test_eidos_node eidos_core)
+  ament_add_gtest(test_lock_free_pose test/test_lock_free_pose.cpp)
+  target_include_directories(test_lock_free_pose PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
+  target_link_libraries(test_lock_free_pose gtsam)
+  ament_add_gtest(test_plugin_registry test/test_plugin_registry.cpp)
+  target_link_libraries(test_plugin_registry eidos_core)
+  ament_add_gtest(test_graph_optimizer test/test_graph_optimizer.cpp)
+  target_link_libraries(test_graph_optimizer eidos_core)
+  ament_add_gtest(test_tick_commit test/test_tick_commit.cpp)
+  target_link_libraries(test_tick_commit eidos_core)
+  ament_add_gtest(test_imu_chain test/test_imu_chain.cpp)
+  target_link_libraries(test_imu_chain eidos_core)
+  ament_add_gtest(test_step_scheduler test/test_step_scheduler.cpp)
+  target_link_libraries(test_step_scheduler eidos_core)
+  ament_add_gtest(test_process_memory test/test_process_memory.cpp)
+  target_include_directories(test_process_memory PRIVATE include)
+  ament_add_gtest(test_autosave_files test/test_autosave_files.cpp)
+  target_include_directories(test_autosave_files PRIVATE include)
+  ament_add_gtest(test_map_manager test/test_map_manager.cpp)
+  target_link_libraries(test_map_manager eidos_core)
+  ament_add_gtest(test_visualization test/test_visualization.cpp)
+  target_link_libraries(test_visualization eidos_plugins)
+  ament_add_gtest(test_liso_utils test/test_liso_utils.cpp)
+  target_include_directories(test_liso_utils PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
+  target_link_libraries(test_liso_utils gtsam small_gicp::small_gicp OpenMP::OpenMP_CXX ${sensor_msgs_TARGETS})
+  ament_add_gtest(test_small_gicp_ros test/test_small_gicp_ros.cpp)
+  target_include_directories(test_small_gicp_ros PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
+  target_link_libraries(test_small_gicp_ros gtsam small_gicp::small_gicp OpenMP::OpenMP_CXX ${sensor_msgs_TARGETS})
+  ament_add_gtest(test_liso_plugin test/test_liso_plugin.cpp)
+  target_link_libraries(test_liso_plugin eidos_plugins)
+  ament_add_gtest(test_loop_closure test/test_loop_closure.cpp)
+  target_include_directories(test_loop_closure PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
+  target_link_libraries(test_loop_closure gtsam small_gicp::small_gicp OpenMP::OpenMP_CXX ${sensor_msgs_TARGETS})
+  ament_add_gtest(test_loop_closure_plugin test/test_loop_closure_plugin.cpp)
+  target_link_libraries(test_loop_closure_plugin eidos_plugins)
+  ament_add_gtest(test_gps test/test_gps.cpp)
+  target_include_directories(test_gps PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
+  target_link_libraries(test_gps gtsam)
+  ament_add_gtest(test_gps_factor test/test_gps_factor.cpp)
+  target_link_libraries(test_gps_factor eidos_plugins)
+  ament_add_gtest(test_gps_factor_gate test/test_gps_factor_gate.cpp)
+  target_link_libraries(test_gps_factor_gate eidos_plugins)
+  ament_add_gtest(test_gps_icp_relocalization test/test_gps_icp_relocalization.cpp)
+  target_link_libraries(test_gps_icp_relocalization eidos_plugins)
+  ament_add_gtest(test_bnb_search test/test_bnb_search.cpp)
+  target_include_directories(test_bnb_search PRIVATE include ${EIGEN3_INCLUDE_DIR})
+  target_link_libraries(test_bnb_search OpenMP::OpenMP_CXX)
 endif()
 
 install(FILES

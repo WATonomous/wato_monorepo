@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -42,7 +43,21 @@ class InitSequencer
 {
 public:
   /// Callback invoked when the sequencer transitions to TRACKING.
-  using TrackingCallback = std::function<void(const gtsam::Pose3 & initial_pose)>;
+  using TrackingCallback = std::function<void(const TrackingStart & start)>;
+
+  /// What to do when relocalization_timeout passes without a relocalization lock.
+  enum class TimeoutAction
+  {
+    WAIT,  ///< Stay in RELOCALIZING and keep polling the relocalization plugins (default).
+    IDENTITY  ///< Start tracking at the origin of the prior map (INIT_TIMEOUT_IDENTITY).
+  };
+
+  /**
+   * @brief Parse a relocalization_timeout_action parameter value.
+   * @param text "wait" or "identity".
+   * @return The action, or std::nullopt for an unknown value.
+   */
+  static std::optional<TimeoutAction> parseTimeoutAction(const std::string & text);
 
   /**
    * @brief Configure the sequencer with external dependencies.
@@ -53,9 +68,10 @@ public:
    * @param registry               Pointer to the plugin registry (read-only).
    * @param map_manager            Pointer to the map manager (read-only, for
    *                               checking prior map availability).
-   * @param relocalization_timeout Maximum seconds to attempt relocalization
-   *                               before falling back to starting from origin.
+   * @param relocalization_timeout Seconds without a lock after which timeout_action applies.
+   * @param timeout_action         See TimeoutAction.
    * @param on_tracking            Callback invoked when transitioning to TRACKING.
+   * @param clock                  Used to log the age of the relocalized pose; nullptr: not logged.
    */
   void configure(
     rclcpp::Logger logger,
@@ -63,7 +79,9 @@ public:
     const PluginRegistry * registry,
     const MapManager * map_manager,
     double relocalization_timeout,
-    TrackingCallback on_tracking);
+    TimeoutAction timeout_action,
+    TrackingCallback on_tracking,
+    rclcpp::Clock::SharedPtr clock = nullptr);
 
   /**
    * @brief Advance the state machine by one tick.
@@ -79,11 +97,27 @@ public:
   bool step(double timestamp);
 
   /**
+   * @brief Go back from TRACKING to RELOCALIZING, with a new timeout window.
+   *
+   * The next lock (or the timeout action) starts a new tracking session.
+   * @param timestamp Current ROS time (s).
+   * @param last_pose Last trusted pose, a hint for the relocalization plugins.
+   */
+  void relocalize(double timestamp, const std::optional<gtsam::Pose3> & last_pose);
+
+  /**
    * @brief Reset the state machine back to WARMING_UP.
    *
    * Typically called from on_activate() to restart the init sequence.
    */
   void reset();
+
+  /// @brief Whether relocalization_timeout has passed in the current RELOCALIZING phase without a
+  ///        lock (cleared again by a late lock).
+  bool relocalizationTimedOut() const
+  {
+    return relocalization_timed_out_;
+  }
 
 private:
   /**
@@ -100,13 +134,19 @@ private:
    */
   void handleRelocalizing(double timestamp);
 
+  /// @brief Enter RELOCALIZING at timestamp and notify the relocalization plugins.
+  void enterRelocalizing(double timestamp, const std::optional<gtsam::Pose3> & last_pose);
+
   rclcpp::Logger logger_{rclcpp::get_logger("init_sequencer")};
   std::atomic<SlamState> * state_ = nullptr;
   const PluginRegistry * registry_ = nullptr;
   const MapManager * map_manager_ = nullptr;
   double relocalization_timeout_ = 30.0;
+  TimeoutAction timeout_action_ = TimeoutAction::WAIT;
   double relocalization_start_time_ = 0.0;
+  bool relocalization_timed_out_ = false;
   TrackingCallback on_tracking_;
+  rclcpp::Clock::SharedPtr clock_;
 };
 
 }  // namespace eidos

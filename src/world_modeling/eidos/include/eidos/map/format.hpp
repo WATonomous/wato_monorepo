@@ -15,6 +15,7 @@
 #pragma once
 
 #include <any>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -55,6 +56,16 @@ public:
    *         if bytes is empty or too small.
    */
   virtual std::any deserialize(const std::vector<uint8_t> & bytes) = 0;
+
+  /**
+   * @brief Approximate heap memory of a stored object, for MapManager's memory budget.
+   * @return Bytes; 0 for small objects, a null pointer or another type. Must not throw.
+   */
+  virtual std::size_t memoryBytes(const std::any & data) const
+  {
+    (void)data;
+    return 0;
+  }
 };
 
 }  // namespace eidos::formats

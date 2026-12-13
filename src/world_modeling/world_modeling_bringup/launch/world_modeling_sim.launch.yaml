@@ -1,9 +1,13 @@
 # Copyright (c) 2025-present WATonomous. All rights reserved.
 #
+# World modeling stack for the CARLA simulation. CARLA broadcasts map->odom->base_footprint and publishes /ego/odom
+# from ground truth, and behaviour uses that. Eidos is off by default: CARLA publishes no IMU, which LISO needs.
+# eidos_transform is never started here because it would broadcast the same TF frames.
+#
 # Usage:
-#   Localization on Test track (live):   ros2 launch world_modeling_bringup world_model.launch.yaml
-#   Localization (bag):  ros2 launch world_modeling_bringup world_model.launch.yaml eidos_map_path:=/opt/watonomous/maps/test_track_map/eidos_map/wrestrc.map use_sim_time:=true
-#   Mapping (bag):       ros2 launch world_modeling_bringup world_model.launch.yaml mapping:=true use_sim_time:=true
+#   ros2 launch world_modeling_bringup world_modeling_sim.launch.yaml
+#   With eidos_node: add use_eidos:=true eidos_config_file:=<config whose topics exist> [eidos_map_path:=<map>]
+#   For the vehicle or a bag use world_modeling.launch.yaml, which starts eidos together with eidos_transform.
 ---
 launch:
   - arg:
@@ -18,13 +22,22 @@ launch:
 
   - arg:
       name: eidos_map_path
-      default: "/opt/watonomous/maps/test_track_map/eidos_map/wrestrc.map"
-      description: Path to the .map file for localization. Empty string skips loading.
+      default: ""
+      description: "use_eidos:=true only: .map file for localization (with a localization eidos_config_file).
+        Empty string skips loading."
+
+  - arg:
+      name: eidos_save_path
+      default: ""
+      description: "use_eidos:=true only: map.save_path, the file slam/save_map writes for an empty filepath
+        and the base of the session autosave (<stem>.autosave.map). Empty: save_map needs a filepath and
+        nothing is autosaved, so a CARLA session never touches the vehicle map that eidos_slam.yaml names."
 
   - arg:
       name: use_sim_time
       default: "false"
-      description: Use simulation time from /clock topic
+      description: "Use simulation time from /clock (only eidos_node reads it, so it matters only with
+        use_eidos:=true; the other nodes run on wall time)"
 
   - arg:
       name: autostart
@@ -42,9 +55,38 @@ launch:
       description: Log level for behaviour_node
 
   - arg:
-      name: use_sim_time
-      default: "true"
-      description: Use simulation time from /clock topic
+      name: use_eidos
+      default: "false"
+      description: "Start eidos_node (and add it to the lifecycle manager). Behaviour keeps CARLA's /ego/odom
+        unless ego_odom_topic is set."
+
+  - arg:
+      name: ego_odom_topic
+      default: "/ego/odom"
+      description: "Pose behaviour uses as ego/odom. Default: CARLA's ground-truth odometry, consistent with
+        the map->base_footprint TF CARLA broadcasts. An eidos topic (e.g. /world_modeling/liso/odometry,
+        LISO's raw scan-to-submap pose) is only meaningful with use_eidos:=true and a localization map in
+        CARLA's map frame; it pauses while GICP fails and nothing smooths it here (no eidos_transform)."
+
+  - arg:
+      name: ego_odom_incremental_topic
+      default: "/ego/odom"
+      description: "Odometry behaviour uses as ego/odom_incremental (the vehicle launch uses
+        eidos_transform's transform/odometry). Default: CARLA's /ego/odom."
+
+  # After Ctrl-C ros2 launch waits sigterm_timeout s, sends SIGTERM, waits sigkill_timeout s more, then kills the
+  # process (its own defaults: 5 s each). eidos_node saves the session in that time, about 2 s per GB of map and
+  # possibly twice with map.autosave_period: 30 s + 30 s do for about 16 GB. Use larger values for larger maps.
+  - arg:
+      name: sigterm_timeout
+      default: "30"
+      description: "Seconds after Ctrl-C before ros2 launch sends SIGTERM (ros2 launch's default: 5); long enough
+        for eidos_node's exit autosave"
+
+  - arg:
+      name: sigkill_timeout
+      default: "30"
+      description: "Seconds after SIGTERM before ros2 launch sends SIGKILL (ros2 launch's default: 5)"
 
   # Prediction - generates trajectory hypotheses for tracked objects
   - node:
@@ -259,9 +301,9 @@ launch:
         - from: goal_point
           to: /goal_point
         - from: ego/odom
-          to: /world_modeling/slam/odometry
+          to: $(var ego_odom_topic)
         - from: ego/odom_incremental
-          to: /world_modeling/liso/odometry_incremental
+          to: $(var ego_odom_incremental_topic)
 
   # Behaviour Tree visualization markers
   - node:
@@ -288,6 +330,7 @@ launch:
 
   # Eidos SLAM Node
   - node:
+      if: $(var use_eidos)
       pkg: eidos
       exec: eidos_node
       name: eidos_node
@@ -295,9 +338,16 @@ launch:
       output: screen
       param:
         - from: $(var eidos_config_file)
+        - name: use_sim_time
+          value: $(var use_sim_time)
+        - name: map.load_path
+          value: $(var eidos_map_path)
+        - name: map.save_path
+          value: $(var eidos_save_path)
 
   # Lifecycle Manager
   - node:
+      if: $(var use_eidos)
       pkg: wato_lifecycle_manager
       exec: wato_lifecycle_manager_node
       name: world_modeling_lifecycle_manager
@@ -310,6 +360,29 @@ launch:
             - /world_modeling/world_model
             - /world_modeling/costmap_node
             - /world_modeling/eidos_node
+        - name: autostart
+          value: $(var autostart)
+        - name: transition_timeout_s
+          value: 10.0
+        - name: bond_timeout_s
+          value: 4.0
+        - name: bond_enabled
+          value: $(var bond_enabled)
+
+  # Lifecycle Manager without eidos (CARLA localization)
+  - node:
+      unless: $(var use_eidos)
+      pkg: wato_lifecycle_manager
+      exec: wato_lifecycle_manager_node
+      name: world_modeling_lifecycle_manager
+      namespace: "world_modeling"
+      output: screen
+      param:
+        - name: node_names
+          value:
+            - /world_modeling/prediction_node
+            - /world_modeling/world_model
+            - /world_modeling/costmap_node
         - name: autostart
           value: $(var autostart)
         - name: transition_timeout_s

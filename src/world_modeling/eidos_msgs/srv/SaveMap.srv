@@ -1,6 +1,9 @@
 # Output file path for the map (e.g. "/tmp/my_map.map")
 # If empty, uses the default save path from config.
 string filepath
+# Also write a map without keyframes. Refused by default, so that an empty session does not replace a
+# useful file.
+bool allow_empty false
 ---
 # Whether the save operation succeeded
 bool success
