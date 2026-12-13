@@ -2,6 +2,7 @@
 
 **Class:** `eidos::Scan2DFactor`
 **Type:** Factor (state-creating via `produceFactor`)
+**Package:** `eidos_scan2d` (LGPL-3.0-or-later, see its [README](../README.md#licence))
 **XML:** `factor_plugins.xml`
 
 A 2D lidar SLAM front end that takes `sensor_msgs/LaserScan` directly. It needs no point-cloud conversion and no IMU.
