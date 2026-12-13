@@ -1,0 +1,231 @@
+# Eidos SLAM on an F1TENTH car with LISO: 2D laser (as a flat point cloud), RealSense IMU, wheel odometry, no GPS.
+# For 2D lasers eidos_slam_f1tenth_scan2d.yaml (Scan2DFactor) is the more accurate front end.
+#
+# Parameters are explained in eidos_slam.yaml; "(EVE: ...)" gives its value where this file differs.
+#
+# Input bag: eidos_tools/scripts/laserscan_bag_to_eidos.py adds /hal/scan_points (the scan as a PointCloud2) and an
+# orientation to the IMU samples of rest periods (the RealSense publishes none).
+#
+# A flat scan cannot measure the travel along a corridor: there the pose follows the wheel odometry (guess.odom_topic,
+# held by guess.prior_sigma), across the corridor and in yaw it follows the walls.
+# See eidos/docs/plugins/factors/liso_factor.md, "2D scans".
+---
+/**/eidos_node:
+  ros__parameters:
+    frames:
+      base_link: "base_link"          # (EVE: base_footprint)
+      map: "map"
+
+    slam_rate: 10.0
+    relocalization_timeout: 30.0
+
+    isam2:
+      update_iterations: 2
+      correction_iterations: 5
+      loop_closure_iterations: 5
+      relinearize_threshold: 0.01
+      relinearize_skip: 1
+
+    prior:
+      pose_cov: [1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2]
+
+    map:
+      load_path: ""
+      save_path: "/ws/bags/recording_20261101_170608_eidos.map"  # save_map default
+      memory_budget_mb: 0  # MB of keyframe clouds in memory; 0 = no limit
+      spill_directory: ""  # for the budget; "" = system temp directory
+
+    topics:
+      pose: "slam/pose"
+      status: "slam/status"
+      odom: "slam/odometry"
+      odom_pose_cov: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-4, 1.0e-4, 1.0e-4]
+      save_map_service: "slam/save_map"
+      load_map_service: "slam/load_map"
+
+    # No GPS on this platform, and no prior map to relocalize in
+    factor_plugins:                   # (EVE: gps_factor, liso_factor, euclidean_distance_loop_closure_factor)
+      - "liso_factor"
+      - "euclidean_distance_loop_closure_factor"
+
+    visualization_plugins:
+      - "keyframe_map_visualization"
+      - "factor_graph_visualization"
+
+    liso_factor:
+      plugin: "eidos::LisoFactor"
+      add_factors: true
+      submap_source: "recent_keyframes"
+
+      lidar_topic: "/hal/scan_points"  # (EVE: /lidar_cc/velodyne_points)
+      odom_topic: "liso/odometry"
+      odometry_incremental_topic: "liso/odometry_incremental"
+      imu_topic: "/hal/imu"            # (EVE: /novatel/oem7/imu/data)
+
+      lidar_frame: "laser"                   # (EVE: lidar_cc)
+      imu_frame: "camera_imu_optical_frame"  # (EVE: imu_link)
+
+      initialization:
+        warmup_samples: 200             # 1 s at 200 Hz; the car must stand still that long
+        stationary_gyr_threshold: 0.02  # (EVE: 0.005) rad/s; the RealSense gyro has 0.0065 at rest
+
+      # Sized for a 2D laser on a small track (median range 1.6 m)
+      scan_ds_resolution: 0.1    # (EVE: 0.5)
+      submap_ds_resolution: 0.1  # (EVE: 0.5)
+      num_neighbors: 10
+      submap_radius: 10.0        # (EVE: 20.0)
+      max_submap_states: 10
+
+      # In-plane line covariances for a flat cloud; auto = only when the cloud is planar (liso_factor.md, 2D scans)
+      planar_scan: "auto"                   # (EVE: false)
+
+      # The guess is good to centimetres; a wider window pairs returns that move with the car, such as the scan plane
+      # meeting the floor, and shortens the corridors
+      max_correspondence_distance: 0.15  # (EVE: 2.0)
+      max_iterations: 50                 # (EVE: 20) 20 leaves many scans unconverged
+      num_threads: 8                     # (EVE: 16)
+
+      min_inliers: 50
+      min_scan_distance: 1.0                # (EVE: 5.0)
+
+      # Wheel odometry for the translation of the match guess: a 2D scan cannot measure the travel along a corridor.
+      # Do not also load a factor on this topic, that would use it twice
+      guess:
+        odom_topic: "/hal/odom"             # (EVE: unset)
+        # Motion prior of the match around the guess, 1 sigma [rotation, translation]: fixed part (rad, m) plus a share
+        # of the motion since the last scan
+        prior_sigma: [2.0e-4, 5.0e-3]       # (EVE: [0, 0] = off)
+        prior_sigma_per_motion: [0.02, 0.1]
+
+      odom_pose_cov: [0.01, 0.01, 0.005, 1.0e-6, 1.0e-6, 1.0e-3]  # (EVE: yaw 1.6e-5)
+      odom_twist_cov: [1.0e-4, 1.0e-4, 1.0e-8, 1.0e-10, 1.0e-10, 1.0e-6]
+
+    euclidean_distance_loop_closure_factor:
+      plugin: "eidos::EuclideanDistanceLoopClosureFactor"
+      # Larger radii accepted false closures between look-alike corridors
+      search_radius: 3.0      # (EVE: 20.0)
+      search_time_diff: 15.0  # (EVE: 80.0) s; laps are short
+      search_num: 15
+      min_inlier_ratio: 0.3
+      # Reject a closure that turns more than this from its initial guess (deg): false ones turned 60-70 deg, right
+      # ones at most 12 deg
+      max_correction_rotation: 30.0         # (EVE: 0.0 = off)
+      # Reject a closure that moves the source more than this (m): look-alike places were 8-9 m away, right closures
+      # moved at most 5.7 m
+      max_correction_translation: 7.0       # (EVE: 0.0 = off)
+      # -1 = one closure per search_radius of travel, so that a look-alike corridor cannot add a cluster of them;
+      # 0 = every keyframe
+      min_closure_spacing: -1.0             # (EVE: 0.0)
+      # Verify flat 2D scans scan against scan instead of against a submap (loop_closure_factor.md); layered clouds need
+      # "on"
+      scan_pair_verification: "auto"      # (EVE: auto, which is off for its 3D cloud)
+
+      submap_radius: 10.0               # (EVE: 25.0)
+      submap_leaf_size: 0.1             # (EVE: 0.4)
+      max_correspondence_distance: 0.5  # (EVE: 2.0)
+      max_iterations: 100
+      num_threads: 8                    # (EVE: 16)
+
+      num_neighbors: 10
+      loop_closure_cov: [4.0e-2, 4.0e-2, 4.0e-2, 1.0e-3, 1.0e-3, 1.0e-3]  # (EVE: 1.0e-2 x6) variances [x,y,z,roll,pitch,yaw]: sigma 0.2 m, 1.8 deg
+
+      gicp_pointcloud_from: "liso_factor/gicp_cloud"
+
+    keyframe_map_visualization:
+      plugin: "eidos::KeyframeMapVisualization"
+      topic: "slam/visualization/map"
+      pointcloud_from: "liso_factor/cloud"
+      voxel_leaf_size: 0.05                 # (EVE: 0.4)
+      publish_rate: 1.0
+      mode: "accumulate"
+
+      accumulate:
+        skip_factor: 2                      # (EVE: 20)
+
+      windowed:
+        radius: 20.0                        # (EVE: 50.0)
+
+    factor_graph_visualization:
+      plugin: "eidos::FactorGraphVisualization"
+      topic: "slam/visualization/factor_graph"
+      state_scale: 0.2     # (EVE: 1.0)
+      line_width: 0.05     # (EVE: 0.5)
+      publish_rate: 1.0
+      mode: "full"
+      window_radius: 20.0  # (EVE: 50.0)
+
+/**/eidos_transform_node:
+  ros__parameters:
+    tick_rate: 200.0
+    history_window: 5.0
+
+    frames:
+      odom: "odom"
+      base_link: "base_link"                # (EVE: base_footprint)
+      map: "map"
+      utm: "utm"
+
+    topics:
+      odom: "transform/odometry"
+      utm_to_map: ""                        # (EVE: gps_factor/utm_to_map_tf) no GPS
+      predict_service: "transform/predict_relative"
+
+    ekf:
+      plugin: "eidos_transform::HolonomicEKF"
+      name: "holonomic_ekf"
+
+    holonomic_ekf:
+      process_noise:
+        [1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4,
+         1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2,
+         1.0e-6, 1.0e-6, 1.0e-6]
+
+    holonomic_ekf_global:
+      process_noise:
+        [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3,
+         1.0e-1, 1.0e-1, 1.0e-1, 1.0e-1, 1.0e-1, 1.0e-1,
+         1.0e-6, 1.0e-6, 1.0e-6]
+
+    odom_sources:
+      - "liso_odom"
+      - "imu_raw"
+
+    liso_odom:
+      type: "odom"
+      topic: "liso/odometry_incremental"
+      # Robust update above this many sigmas: bounds single pose and twist spikes of LISO
+      outlier_threshold: 5.0
+      pose_mask: [true, true, true, true, true, true]
+      twist_mask: [true, true, true, true, true, true]
+      pose_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3]
+      twist_noise: [5.0e-2, 5.0e-2, 5.0e-2, 1.0e-1, 3.0e-2, 3.0e-2]
+
+    # RealSense IMU: no orientation while moving and a noisy accelerometer, so gyro only
+    imu_raw:
+      type: "imu"
+      topic: "/hal/imu"                      # (EVE: /novatel/oem7/imu/data)
+      imu_frame: "camera_imu_optical_frame"  # (EVE: imu_link)
+      use_orientation: false                 # (EVE: true)
+      use_angular_velocity: true
+      use_linear_acceleration: false         # (EVE: true)
+      gravity: 9.80511
+      gravity_compensated: false  # (EVE: true) raw accelerometer, gravity included
+      orientation_noise: [1.0e-2, 1.0e-2, 1.0e-2, 1.0, 1.0, 1.0]
+      angular_velocity_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0, 1.0, 1.0]
+      linear_acceleration_noise: [1.0e-1, 1.0e-1, 1.0e-1]
+
+    # Use one map-frame pose source only: with slam/odometry as well, map->odom jumps after each graph correction
+    map_sources:
+      - "liso_map"
+
+    liso_map:
+      type: "odom"
+      topic: "liso/odometry"
+      # Robust update above this many sigmas; after outlier_accept_after outliers in a row the new pose is taken
+      # at once (graph correction, relocalization)
+      outlier_threshold: 5.0
+      outlier_accept_after: 3
+      pose_mask: [true, true, true, true, true, true]
+      twist_mask: [false, false, false, false, false, false]
+      pose_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3]
+      twist_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3]

@@ -1,0 +1,262 @@
+{
+  "configById": {
+    "3D!eidosmap": {
+      "cameraState": {
+        "perspective": false,
+        "distance": 30,
+        "phi": 0.01,
+        "thetaOffset": 90,
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.05,
+        "far": 1000
+      },
+      "followMode": "follow-position",
+      "followTf": "map",
+      "scene": {
+        "transforms": {
+          "labelSize": 0.1,
+          "axisScale": 0.4
+        }
+      },
+      "transforms": {},
+      "topics": {
+        "/world_modeling/slam/visualization/map": {
+          "visible": true,
+          "pointSize": 2,
+          "colorMode": "flat",
+          "flatColor": "#9aa4b1ff"
+        },
+        "/world_modeling/liso/submap": {
+          "visible": true,
+          "pointSize": 2.5,
+          "colorMode": "flat",
+          "flatColor": "#4e98e2b3"
+        },
+        "/hal/scan_points": {
+          "visible": true,
+          "pointSize": 3,
+          "colorMode": "flat",
+          "flatColor": "#f5774dff"
+        },
+        "/world_modeling/slam/visualization/factor_graph": {
+          "visible": true
+        },
+        "/world_modeling/slam/pose": {
+          "visible": true,
+          "type": "arrow",
+          "arrowScale": [
+            0.4,
+            0.08,
+            0.08
+          ],
+          "color": "#5cd6a9ff"
+        },
+        "/world_modeling/liso/odometry": {
+          "visible": false,
+          "type": "arrow",
+          "arrowScale": [
+            0.3,
+            0.06,
+            0.06
+          ],
+          "color": "#f7df71ff"
+        }
+      },
+      "layers": {
+        "grid": {
+          "visible": true,
+          "drawBehind": false,
+          "frameLocked": true,
+          "label": "Grid (1 m)",
+          "instanceId": "eidos-f1tenth-grid",
+          "layerId": "foxglove.Grid",
+          "frameId": "map",
+          "size": 40,
+          "divisions": 40,
+          "lineWidth": 0.5,
+          "color": "#248eff55",
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "publish": {
+        "type": "point",
+        "poseTopic": "/move_base_simple/goal",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      },
+      "imageMode": {}
+    },
+    "RawMessages!eidosstatus": {
+      "diffEnabled": false,
+      "diffMethod": "custom",
+      "diffTopicPath": "",
+      "showFullMessageForDiff": false,
+      "topicPath": "/world_modeling/slam/status",
+      "fontSize": 12
+    },
+    "Plot!speed": {
+      "title": "Forward speed: LISO vs wheel odom (m/s)",
+      "paths": [
+        {
+          "timestampMethod": "headerStamp",
+          "value": "/world_modeling/liso/odometry_incremental.twist.twist.linear.x",
+          "enabled": true,
+          "color": "#4e98e2",
+          "label": "LISO"
+        },
+        {
+          "timestampMethod": "headerStamp",
+          "value": "/hal/odom.twist.twist.linear.x",
+          "enabled": true,
+          "color": "#f5774d",
+          "label": "wheel odom (/hal/odom)"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": false,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 240
+    },
+    "Plot!yawrate": {
+      "title": "Yaw rate: LISO vs wheel odom (rad/s)",
+      "paths": [
+        {
+          "timestampMethod": "headerStamp",
+          "value": "/world_modeling/liso/odometry_incremental.twist.twist.angular.z",
+          "enabled": true,
+          "color": "#4e98e2",
+          "label": "LISO"
+        },
+        {
+          "timestampMethod": "headerStamp",
+          "value": "/hal/odom.twist.twist.angular.z",
+          "enabled": true,
+          "color": "#f5774d",
+          "label": "wheel odom (/hal/odom)"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": false,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 240
+    },
+    "Plot!degenerate": {
+      "title": "Weak axes for a 2D scan: z (m), quaternion x/y (~roll/2, ~pitch/2)",
+      "paths": [
+        {
+          "timestampMethod": "headerStamp",
+          "value": "/world_modeling/slam/odometry.pose.pose.position.z",
+          "enabled": true,
+          "color": "#5cd6a9",
+          "label": "SLAM z"
+        },
+        {
+          "timestampMethod": "headerStamp",
+          "value": "/world_modeling/slam/odometry.pose.pose.orientation.x",
+          "enabled": true,
+          "color": "#f7df71",
+          "label": "SLAM qx"
+        },
+        {
+          "timestampMethod": "headerStamp",
+          "value": "/world_modeling/slam/odometry.pose.pose.orientation.y",
+          "enabled": true,
+          "color": "#e2564e",
+          "label": "SLAM qy"
+        }
+      ],
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": false,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "sidebarDimension": 240
+    },
+    "RosOut!eidoslog": {
+      "searchTerms": [],
+      "minLogLevel": 2,
+      "nameFilter": {}
+    },
+    "CallService!savemap": {
+      "requestPayload": "{\n  \"filepath\": \"\"\n}",
+      "layout": "vertical",
+      "timeoutSeconds": 30,
+      "serviceName": "/world_modeling/slam/save_map",
+      "foxglovePanelTitle": "Save map (empty path = map.save_path)"
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "row",
+    "first": "3D!eidosmap",
+    "second": {
+      "direction": "column",
+      "first": {
+        "direction": "row",
+        "first": "RawMessages!eidosstatus",
+        "second": "CallService!savemap",
+        "splitPercentage": 60
+      },
+      "second": {
+        "direction": "column",
+        "first": {
+          "direction": "column",
+          "first": "Plot!speed",
+          "second": "Plot!yawrate",
+          "splitPercentage": 50
+        },
+        "second": {
+          "direction": "column",
+          "first": "Plot!degenerate",
+          "second": "RosOut!eidoslog",
+          "splitPercentage": 50
+        },
+        "splitPercentage": 55
+      },
+      "splitPercentage": 22
+    },
+    "splitPercentage": 60
+  }
+}

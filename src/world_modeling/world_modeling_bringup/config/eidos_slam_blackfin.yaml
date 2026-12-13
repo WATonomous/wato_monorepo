@@ -1,0 +1,198 @@
+# Eidos SLAM on the blackfin boat rig: Hesai JT128 3D LiDAR and Pixhawk IMU, without GPS.
+#
+# Parameters are explained in eidos_slam.yaml; "(EVE: ...)" gives its value where this file differs.
+#
+# Input bag: eidos_tools/scripts/boat_bag_to_eidos.py drops LiDAR returns from the boat itself (< 3 m), marks the
+# Pixhawk orientation (absolute, ENU) as valid and writes the rig extrinsics to /tf_static.
+---
+/**/eidos_node:
+  ros__parameters:
+    frames:
+      base_link: "base_link"          # (EVE: base_footprint)
+      map: "map"
+
+    slam_rate: 10.0
+    relocalization_timeout: 30.0
+
+    isam2:
+      update_iterations: 2
+      correction_iterations: 5
+      loop_closure_iterations: 20     # (EVE: 5) more iterations to settle after a loop closure
+      relinearize_threshold: 0.01
+      relinearize_skip: 1
+
+    prior:
+      pose_cov: [1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2]
+
+    map:
+      load_path: ""
+      save_path: "/ws/bags/envgo_session_20261019_132745_eidos.map"  # save_map default
+      memory_budget_mb: 0  # MB of keyframe clouds in memory; 0 = no limit
+      spill_directory: ""  # for the budget; "" = system temp directory
+
+    topics:
+      pose: "slam/pose"
+      status: "slam/status"
+      odom: "slam/odometry"
+      odom_pose_cov: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-4, 1.0e-4, 1.0e-4]
+      save_map_service: "slam/save_map"
+      load_map_service: "slam/load_map"
+
+    # GPS off: LiDAR + IMU only. No prior map, so no relocalization plugins.
+    factor_plugins:                   # (EVE: gps_factor, liso_factor, euclidean_distance_loop_closure_factor)
+      - "liso_factor"
+      - "euclidean_distance_loop_closure_factor"
+
+    visualization_plugins:
+      - "keyframe_map_visualization"
+      - "factor_graph_visualization"
+
+    liso_factor:
+      plugin: "eidos::LisoFactor"
+      add_factors: true
+      submap_source: "recent_keyframes"
+
+      lidar_topic: "/sensors/lidar/points_filtered"  # (EVE: /lidar_cc/velodyne_points)
+      odom_topic: "liso/odometry"
+      odometry_incremental_topic: "liso/odometry_incremental"
+      imu_topic: "/boat/imu"                         # (EVE: /novatel/oem7/imu/data)
+
+      lidar_frame: "lidar_link"  # (EVE: lidar_cc)
+      imu_frame: "base_link"     # (EVE: imu_link) the Pixhawk IMU is published in base_link
+
+      initialization:
+        warmup_samples: 200             # about 1 s at 191 Hz
+        stationary_gyr_threshold: 0.02  # (EVE: 0.005) rad/s; a floating boat is never fully still
+
+      # Water returns nothing: a scan holds only the shoreline at 10-60 m (about 5500 points)
+      scan_ds_resolution: 0.3    # (EVE: 0.5) keeps more of the sparse shoreline
+      submap_ds_resolution: 0.3  # (EVE: 0.5)
+      num_neighbors: 10
+      submap_radius: 20.0
+      max_submap_states: 10
+
+      max_correspondence_distance: 1.0  # (EVE: 2.0) wider windows slide along walls
+      max_iterations: 50                # (EVE: 20) 20 leaves many scans unconverged
+      num_threads: 8                    # (EVE: 16)
+
+      min_inliers: 50
+      min_scan_distance: 2.0          # (EVE: 5.0) boat moves at 0.2-1.4 m/s
+
+      odom_pose_cov: [0.01, 0.01, 0.005, 1.0e-6, 1.0e-6, 1.0e-3]  # (EVE: yaw 1.6e-5)
+      odom_twist_cov: [1.0e-4, 1.0e-4, 1.0e-8, 1.0e-10, 1.0e-10, 1.0e-6]
+
+    euclidean_distance_loop_closure_factor:
+      plugin: "eidos::EuclideanDistanceLoopClosureFactor"
+      search_radius: 10.0     # (EVE: 20.0)
+      search_time_diff: 30.0  # (EVE: 80.0)
+      search_num: 15
+      min_inlier_ratio: 0.3
+
+      submap_radius: 25.0
+      submap_leaf_size: 0.3             # (EVE: 0.4)
+      max_correspondence_distance: 1.0  # (EVE: 2.0) wider windows accept false matches
+      max_iterations: 100
+      num_threads: 8                    # (EVE: 16)
+
+      num_neighbors: 10
+      loop_closure_cov: [1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2]  # variances [x,y,z,roll,pitch,yaw]: sigma 0.1 m, 5.7 deg
+
+      gicp_pointcloud_from: "liso_factor/gicp_cloud"
+
+    keyframe_map_visualization:
+      plugin: "eidos::KeyframeMapVisualization"
+      topic: "slam/visualization/map"
+      pointcloud_from: "liso_factor/cloud"
+      voxel_leaf_size: 0.3            # (EVE: 0.4)
+      publish_rate: 1.0
+      mode: "accumulate"
+
+      accumulate:
+        skip_factor: 2                # (EVE: 20) sparse scans: show every second keyframe
+
+      windowed:
+        radius: 50.0
+
+    factor_graph_visualization:
+      plugin: "eidos::FactorGraphVisualization"
+      topic: "slam/visualization/factor_graph"
+      state_scale: 0.5  # (EVE: 1.0)
+      line_width: 0.2   # (EVE: 0.5)
+      publish_rate: 1.0
+      mode: "full"
+      window_radius: 50.0
+
+/**/eidos_transform_node:
+  ros__parameters:
+    tick_rate: 200.0
+    history_window: 5.0
+
+    frames:
+      odom: "odom"
+      base_link: "base_link"          # (EVE: base_footprint)
+      map: "map"
+      utm: "utm"
+
+    topics:
+      odom: "transform/odometry"
+      utm_to_map: ""                  # (EVE: gps_factor/utm_to_map_tf) GPS off
+      predict_service: "transform/predict_relative"
+
+    ekf:
+      plugin: "eidos_transform::HolonomicEKF"
+      name: "holonomic_ekf"
+
+    holonomic_ekf:
+      process_noise:
+        [1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4,
+         1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2,
+         1.0e-6, 1.0e-6, 1.0e-6]
+
+    holonomic_ekf_global:
+      process_noise:
+        [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3,
+         1.0e-1, 1.0e-1, 1.0e-1, 1.0e-1, 1.0e-1, 1.0e-1,
+         1.0e-6, 1.0e-6, 1.0e-6]
+
+    odom_sources:
+      - "liso_odom"
+      - "imu_raw"
+
+    liso_odom:
+      type: "odom"
+      topic: "liso/odometry_incremental"
+      # Robust update above this many sigmas: bounds single pose and twist spikes of LISO
+      outlier_threshold: 5.0
+      pose_mask: [true, true, true, true, true, true]
+      twist_mask: [true, true, true, true, true, true]
+      pose_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3]
+      twist_noise: [5.0e-2, 5.0e-2, 5.0e-2, 1.0e-1, 3.0e-2, 3.0e-2]
+
+    imu_raw:
+      type: "imu"
+      topic: "/boat/imu"      # (EVE: /novatel/oem7/imu/data)
+      imu_frame: "base_link"  # (EVE: imu_link)
+      use_orientation: true   # roll and pitch only: yaw stays the EKF's own (use_absolute_yaw defaults to false)
+      use_angular_velocity: true
+      use_linear_acceleration: true
+      gravity: 9.80511
+      gravity_compensated: false  # (EVE: true) raw accelerometer, gravity included
+      orientation_noise: [1.0e-2, 1.0e-2, 1.0e-2, 1.0, 1.0, 1.0]
+      angular_velocity_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0, 1.0, 1.0]
+      linear_acceleration_noise: [1.0e-1, 1.0e-1, 1.0e-1]
+
+    # Use one map-frame pose source only: with slam/odometry as well, map->odom jumps after each graph correction
+    map_sources:
+      - "liso_map"
+
+    liso_map:
+      type: "odom"
+      topic: "liso/odometry"
+      # Robust update above this many sigmas; after outlier_accept_after outliers in a row the new pose is taken
+      # at once (graph correction, relocalization)
+      outlier_threshold: 5.0
+      outlier_accept_after: 3
+      pose_mask: [true, true, true, true, true, true]
+      twist_mask: [false, false, false, false, false, false]
+      pose_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3]
+      twist_noise: [1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3, 1.0e-3]

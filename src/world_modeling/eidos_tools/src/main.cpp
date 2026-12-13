@@ -34,7 +34,9 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <small_gicp/points/point_cloud.hpp>
@@ -58,20 +60,6 @@ struct sqlite3_deleter
 
 using SqlitePtr = std::unique_ptr<sqlite3, sqlite3_deleter>;
 
-static SqlitePtr openMap(const std::string & path)
-{
-  if (!std::filesystem::exists(path)) {
-    std::cerr << "Error: file not found: " << path << "\n";
-    return nullptr;
-  }
-  sqlite3 * raw = nullptr;
-  if (sqlite3_open_v2(path.c_str(), &raw, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
-    std::cerr << "Error: failed to open SQLite database: " << path << "\n";
-    return nullptr;
-  }
-  return SqlitePtr(raw);
-}
-
 struct stmt_deleter
 {
   void operator()(sqlite3_stmt * s) const
@@ -82,11 +70,128 @@ struct stmt_deleter
 
 using StmtPtr = std::unique_ptr<sqlite3_stmt, stmt_deleter>;
 
+/// Exit code for a map that could be opened but not read completely (corrupt, I/O error, ...).
+static constexpr int kExitReadError = 2;
+
+/// Prepare a statement. On failure print the SQLite error and return null.
 static StmtPtr prepare(sqlite3 * db, const char * sql)
 {
   sqlite3_stmt * raw = nullptr;
-  sqlite3_prepare_v2(db, sql, -1, &raw, nullptr);
+  if (sqlite3_prepare_v2(db, sql, -1, &raw, nullptr) != SQLITE_OK) {
+    std::cerr << "Error: SQLite: " << sqlite3_errmsg(db) << " (in: " << sql << ")\n";
+    sqlite3_finalize(raw);
+    return nullptr;
+  }
   return StmtPtr(raw);
+}
+
+/// Check the code of the last sqlite3_step of a read loop. Anything but SQLITE_DONE means the
+/// rows read so far are incomplete: print the SQLite error and return false.
+static bool stepDone(sqlite3 * db, int rc, const char * what)
+{
+  if (rc == SQLITE_DONE) return true;
+  std::cerr << "Error: reading " << what << " failed: " << sqlite3_errmsg(db) << " (code " << rc << ")\n";
+  return false;
+}
+
+/// Text column as std::string; NULL becomes "".
+static std::string columnText(sqlite3_stmt * stmt, int col)
+{
+  auto text = sqlite3_column_text(stmt, col);
+  return text ? reinterpret_cast<const char *>(text) : "";
+}
+
+static SqlitePtr openReadOnly(const std::string & name, int extra_flags)
+{
+  sqlite3 * raw = nullptr;
+  int rc = sqlite3_open_v2(name.c_str(), &raw, SQLITE_OPEN_READONLY | extra_flags, nullptr);
+  SqlitePtr db(raw);  // sqlite3_close is required even when the open failed
+  if (rc != SQLITE_OK) {
+    std::cerr << "Error: failed to open SQLite database " << name << ": "
+              << (raw ? sqlite3_errmsg(raw) : sqlite3_errstr(rc)) << "\n";
+    return nullptr;
+  }
+  return db;
+}
+
+/// Read metadata.version. Returns false (without printing) if the query fails.
+static bool readVersion(sqlite3 * db, std::string & version, std::string & error)
+{
+  sqlite3_stmt * raw = nullptr;
+  if (sqlite3_prepare_v2(db, "SELECT value FROM metadata WHERE key='version'", -1, &raw, nullptr) != SQLITE_OK) {
+    error = sqlite3_errmsg(db);
+    sqlite3_finalize(raw);
+    return false;
+  }
+  StmtPtr stmt(raw);
+  int rc = sqlite3_step(stmt.get());
+  if (rc == SQLITE_ROW) {
+    version = columnText(stmt.get(), 0);
+    return true;
+  }
+  if (rc == SQLITE_DONE) {
+    version.clear();
+    return true;
+  }
+  error = sqlite3_errmsg(db);
+  return false;
+}
+
+/// Percent-encode the characters that have a meaning in an SQLite file: URI.
+static std::string uriPath(const std::string & path)
+{
+  std::string out;
+  for (char c : path) {
+    if (c == '%' || c == '?' || c == '#') {
+      static const char hex[] = "0123456789ABCDEF";
+      out += '%';
+      out += hex[(static_cast<unsigned char>(c) >> 4) & 0xF];
+      out += hex[static_cast<unsigned char>(c) & 0xF];
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
+/// Open a map read-only and check that it is an Eidos v4 map. Prints the reason and returns
+/// null when the file is missing, is not SQLite, is corrupt or has another schema version.
+static SqlitePtr openMap(const std::string & path)
+{
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec)) {
+    std::cerr << "Error: file not found: " << path << (ec ? " (" + ec.message() + ")" : "") << "\n";
+    return nullptr;
+  }
+
+  auto db = openReadOnly(path, 0);
+  if (!db) return nullptr;
+
+  std::string version, error;
+  if (!readVersion(db.get(), version, error)) {
+    // Maps written in WAL mode (older writers) cannot be read from a read-only directory,
+    // because SQLite cannot create the -shm file. Without a -wal file beside the map all its
+    // content is in the main file, so it is safe to read it as immutable.
+    std::string first_error = error;
+    bool has_wal = std::filesystem::exists(path + "-wal", ec);
+    if (!has_wal) {
+      auto immutable = openReadOnly("file:" + uriPath(path) + "?immutable=1", SQLITE_OPEN_URI);
+      if (immutable && readVersion(immutable.get(), version, error)) {
+        db = std::move(immutable);
+        first_error.clear();
+      }
+    }
+    if (!first_error.empty()) {
+      std::cerr << "Error: " << path << " is not a readable Eidos map: " << first_error << "\n";
+      return nullptr;
+    }
+  }
+
+  if (version != "4") {
+    std::cerr << "Error: " << path << " has map version '" << version << "', expected '4'\n";
+    return nullptr;
+  }
+  return db;
 }
 
 static void printUsage()
@@ -98,7 +203,9 @@ static void printUsage()
             << "  map   <map_file> --key <data_key> -o <output.pcd>  Build combined PCD\n"
             << "  graph <map_file>                                   Print factor graph edges\n"
             << "  convert --input <in.osm> --output <out.osm>         Convert local to WGS84\n"
-            << "          --origin-lat <lat> --origin-lon <lon>\n";
+            << "          --origin-lat <lat> --origin-lon <lon>\n\n"
+            << "Exit codes: 0 success, 1 usage error or map not openable/not an Eidos v4 map,\n"
+            << "            2 map read error (corrupt or truncated file; no output written by 'map')\n";
 }
 
 // ============================================================================
@@ -115,7 +222,9 @@ static int cmdInfo(const std::string & path)
   // Metadata
   {
     auto stmt = prepare(db.get(), "SELECT key, value FROM metadata");
-    while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+    if (!stmt) return kExitReadError;
+    int rc;
+    while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
       auto key = reinterpret_cast<const char *>(sqlite3_column_text(stmt.get(), 0));
       auto val = reinterpret_cast<const char *>(sqlite3_column_text(stmt.get(), 1));
       if (key && val) {
@@ -123,12 +232,15 @@ static int cmdInfo(const std::string & path)
         if (k == "version") std::cout << "Version: " << val << "\n";
       }
     }
+    if (!stepDone(db.get(), rc, "metadata")) return kExitReadError;
   }
 
   // Keyframe count + bounds
   {
     auto stmt = prepare(db.get(), "SELECT COUNT(*), MIN(x), MAX(x), MIN(y), MAX(y), MIN(z), MAX(z) FROM keyframes");
-    if (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+    if (!stmt) return kExitReadError;
+    int rc = sqlite3_step(stmt.get());
+    if (rc == SQLITE_ROW) {
       int count = sqlite3_column_int(stmt.get(), 0);
       std::cout << "Keyframes: " << count << "\n";
       if (count > 0) {
@@ -137,22 +249,32 @@ static int cmdInfo(const std::string & path)
                   << sqlite3_column_double(stmt.get(), 4) << "]  z=[" << sqlite3_column_double(stmt.get(), 5) << ", "
                   << sqlite3_column_double(stmt.get(), 6) << "]\n";
       }
+    } else {
+      stepDone(db.get(), rc, "keyframes");
+      return kExitReadError;
     }
   }
 
   // Edge count
   {
     auto stmt = prepare(db.get(), "SELECT COUNT(*) FROM edges");
-    if (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+    if (!stmt) return kExitReadError;
+    int rc = sqlite3_step(stmt.get());
+    if (rc == SQLITE_ROW) {
       std::cout << "Edges: " << sqlite3_column_int(stmt.get(), 0) << "\n";
+    } else {
+      stepDone(db.get(), rc, "edges");
+      return kExitReadError;
     }
   }
 
   // Data formats
   {
     auto stmt = prepare(db.get(), "SELECT data_key, format, scope FROM data_formats ORDER BY scope, data_key");
+    if (!stmt) return kExitReadError;
     std::cout << "\nData formats:\n";
-    while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+    int rc;
+    while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
       auto dk = reinterpret_cast<const char *>(sqlite3_column_text(stmt.get(), 0));
       auto fmt = reinterpret_cast<const char *>(sqlite3_column_text(stmt.get(), 1));
       auto scope = reinterpret_cast<const char *>(sqlite3_column_text(stmt.get(), 2));
@@ -160,6 +282,7 @@ static int cmdInfo(const std::string & path)
         std::cout << "  " << std::left << std::setw(28) << dk << std::setw(20) << fmt << scope << "\n";
       }
     }
+    if (!stepDone(db.get(), rc, "data_formats")) return kExitReadError;
   }
 
   // Global data (decoded)
@@ -169,16 +292,21 @@ static int cmdInfo(const std::string & path)
     std::unordered_map<std::string, std::string> global_fmts;
     {
       auto stmt = prepare(db.get(), "SELECT data_key, format FROM data_formats WHERE scope='global'");
-      while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+      if (!stmt) return kExitReadError;
+      int rc;
+      while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
         auto dk = reinterpret_cast<const char *>(sqlite3_column_text(stmt.get(), 0));
         auto fmt = reinterpret_cast<const char *>(sqlite3_column_text(stmt.get(), 1));
         if (dk && fmt) global_fmts[dk] = fmt;
       }
+      if (!stepDone(db.get(), rc, "data_formats")) return kExitReadError;
     }
 
     auto stmt = prepare(db.get(), "SELECT data_key, data FROM global_data");
+    if (!stmt) return kExitReadError;
     bool header_printed = false;
-    while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+    int rc;
+    while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
       auto dk = reinterpret_cast<const char *>(sqlite3_column_text(stmt.get(), 0));
       if (!dk) continue;
       std::string data_key(dk);
@@ -231,6 +359,7 @@ static int cmdInfo(const std::string & path)
         std::cout << "  " << data_key << ": (decode error: " << e.what() << ")\n";
       }
     }
+    if (!stepDone(db.get(), rc, "global_data")) return kExitReadError;
   }
 
   return 0;
@@ -245,14 +374,16 @@ static int cmdPoses(const std::string & path)
   auto db = openMap(path);
   if (!db) return 1;
 
-  std::cout << "id,gtsam_key,x,y,z,roll,pitch,yaw,time,owner\n";
-
   auto stmt = prepare(
     db.get(),
     "SELECT id, gtsam_key, x, y, z, roll, pitch, yaw, time, owner "
     "FROM keyframes ORDER BY id");
+  if (!stmt) return kExitReadError;
 
-  while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+  std::cout << "id,gtsam_key,x,y,z,roll,pitch,yaw,time,owner\n";
+
+  int rc;
+  while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
     int id = sqlite3_column_int(stmt.get(), 0);
     int64_t gk = sqlite3_column_int64(stmt.get(), 1);
     double x = sqlite3_column_double(stmt.get(), 2);
@@ -268,6 +399,7 @@ static int cmdPoses(const std::string & path)
     std::cout << std::fixed << std::setprecision(6) << id << "," << gk << "," << x << "," << y << "," << z << ","
               << roll << "," << pitch << "," << yaw << "," << std::setprecision(3) << time << "," << owner << "\n";
   }
+  if (!stepDone(db.get(), rc, "keyframes")) return kExitReadError;
 
   return 0;
 }
@@ -341,9 +473,13 @@ static int cmdMap(int argc, char ** argv)
   std::string format_name;
   {
     auto stmt = prepare(db.get(), "SELECT format FROM data_formats WHERE data_key=? AND scope='keyframe'");
+    if (!stmt) return kExitReadError;
     sqlite3_bind_text(stmt.get(), 1, args.data_key.c_str(), -1, SQLITE_STATIC);
-    if (sqlite3_step(stmt.get()) == SQLITE_ROW) {
-      format_name = reinterpret_cast<const char *>(sqlite3_column_text(stmt.get(), 0));
+    int rc = sqlite3_step(stmt.get());
+    if (rc == SQLITE_ROW) {
+      format_name = columnText(stmt.get(), 0);
+    } else if (!stepDone(db.get(), rc, "data_formats")) {
+      return kExitReadError;
     }
   }
 
@@ -351,11 +487,14 @@ static int cmdMap(int argc, char ** argv)
     std::cerr << "Error: data_key '" << args.data_key << "' not found in data_formats (keyframe scope)\n";
     std::cerr << "Available keyframe data keys:\n";
     auto stmt = prepare(db.get(), "SELECT data_key, format FROM data_formats WHERE scope='keyframe'");
-    while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+    if (!stmt) return kExitReadError;
+    int rc;
+    while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
       auto dk = reinterpret_cast<const char *>(sqlite3_column_text(stmt.get(), 0));
       auto fmt = reinterpret_cast<const char *>(sqlite3_column_text(stmt.get(), 1));
       if (dk && fmt) std::cerr << "  " << dk << " (" << fmt << ")\n";
     }
+    if (!stepDone(db.get(), rc, "data_formats")) return kExitReadError;
     return 1;
   }
 
@@ -384,7 +523,9 @@ static int cmdMap(int argc, char ** argv)
   std::unordered_map<int64_t, KfPose> poses;
   {
     auto stmt = prepare(db.get(), "SELECT id, gtsam_key, x, y, z, roll, pitch, yaw FROM keyframes ORDER BY id");
-    while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+    if (!stmt) return kExitReadError;
+    int rc;
+    while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
       KfPose p;
       p.id = sqlite3_column_int(stmt.get(), 0);
       int64_t gk = sqlite3_column_int64(stmt.get(), 1);
@@ -396,6 +537,7 @@ static int cmdMap(int argc, char ** argv)
       p.yaw = static_cast<float>(sqlite3_column_double(stmt.get(), 7));
       poses[gk] = p;
     }
+    if (!stepDone(db.get(), rc, "keyframes")) return kExitReadError;
   }
 
   // Load and transform clouds
@@ -405,9 +547,11 @@ static int cmdMap(int argc, char ** argv)
 
   {
     auto stmt = prepare(db.get(), "SELECT gtsam_key, data FROM keyframe_data WHERE data_key=?");
+    if (!stmt) return kExitReadError;
     sqlite3_bind_text(stmt.get(), 1, args.data_key.c_str(), -1, SQLITE_STATIC);
 
-    while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+    int rc;
+    while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
       int64_t gk = sqlite3_column_int64(stmt.get(), 0);
 
       auto pose_it = poses.find(gk);
@@ -457,6 +601,11 @@ static int cmdMap(int argc, char ** argv)
         std::cerr << "Warning: failed to deserialize keyframe " << pose_it->second.id << ": " << e.what() << "\n";
       }
     }
+    // A scan that stops early (corrupt or truncated map) must not produce a partial PCD.
+    if (!stepDone(db.get(), rc, "keyframe_data")) {
+      std::cerr << "Error: no PCD written (read " << processed << " keyframes before the error)\n";
+      return kExitReadError;
+    }
   }
 
   std::cerr << "Processed " << processed << " keyframes";
@@ -483,10 +632,20 @@ static int cmdMap(int argc, char ** argv)
   }
 
   // Ensure output directory exists
+  std::error_code ec;
   auto parent = std::filesystem::path(args.output_path).parent_path();
-  if (!parent.empty()) std::filesystem::create_directories(parent);
+  if (!parent.empty()) std::filesystem::create_directories(parent, ec);
 
-  pcl::io::savePCDFileBinary(args.output_path, *merged);
+  int save_rc = -1;
+  try {
+    save_rc = pcl::io::savePCDFileBinary(args.output_path, *merged);
+  } catch (const std::exception & e) {
+    std::cerr << "Error: " << e.what() << "\n";
+  }
+  if (save_rc != 0) {
+    std::cerr << "Error: failed to write " << args.output_path << "\n";
+    return 1;
+  }
   std::cerr << "Saved: " << args.output_path << " (" << merged->size() << " points)\n";
   return 0;
 }
@@ -500,16 +659,20 @@ static int cmdGraph(const std::string & path)
   auto db = openMap(path);
   if (!db) return 1;
 
+  auto stmt = prepare(db.get(), "SELECT key_a, key_b, owner FROM edges");
+  if (!stmt) return kExitReadError;
+
   std::cout << "key_a,key_b,owner\n";
 
-  auto stmt = prepare(db.get(), "SELECT key_a, key_b, owner FROM edges");
-  while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+  int rc;
+  while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW) {
     int64_t ka = sqlite3_column_int64(stmt.get(), 0);
     int64_t kb = sqlite3_column_int64(stmt.get(), 1);
     auto owner_col = sqlite3_column_text(stmt.get(), 2);
     std::string owner = owner_col ? reinterpret_cast<const char *>(owner_col) : "";
     std::cout << ka << "," << kb << "," << owner << "\n";
   }
+  if (!stepDone(db.get(), rc, "edges")) return kExitReadError;
 
   return 0;
 }

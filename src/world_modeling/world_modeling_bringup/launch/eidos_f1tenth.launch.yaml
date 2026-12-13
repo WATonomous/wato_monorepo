@@ -1,0 +1,71 @@
+# Eidos mapping from an F1TENTH (or boat) bag on simulated time: eidos_node, eidos_transform and their lifecycle manager.
+#
+# Usage, in the world_modeling dev container:
+#   ros2 launch world_modeling_bringup eidos_f1tenth.launch.yaml [config_file:=<eidos config>]
+#   ros2 bag play <converted bag> --clock 1000
+# The bag has to come from one of the converters in eidos_tools/scripts. Start the launch file first: LISO needs the
+# IMU samples from the rest period at the start of the bag.
+---
+launch:
+  - arg:
+      name: config_file
+      default: /ws/src/world_modeling/world_modeling_bringup/config/eidos_slam_f1tenth.yaml
+
+  # After Ctrl-C ros2 launch waits sigterm_timeout s, sends SIGTERM, waits sigkill_timeout s more, then kills the
+  # process (its own defaults: 5 s each). eidos_node saves the session in that time, about 2 s per GB of map and
+  # possibly twice with map.autosave_period: 30 s + 30 s do for about 16 GB. Use larger values for larger maps.
+  - arg:
+      name: sigterm_timeout
+      default: "30"
+      description: "Seconds after Ctrl-C before ros2 launch sends SIGTERM (ros2 launch's default: 5); long enough
+        for eidos_node's exit autosave"
+
+  - arg:
+      name: sigkill_timeout
+      default: "30"
+      description: "Seconds after SIGTERM before ros2 launch sends SIGKILL (ros2 launch's default: 5)"
+
+  - node:
+      pkg: eidos_transform
+      exec: eidos_transform_node
+      name: eidos_transform_node
+      namespace: world_modeling
+      output: screen
+      param:
+        - from: $(var config_file)
+        - name: use_sim_time
+          value: true
+
+  - node:
+      pkg: eidos
+      exec: eidos_node
+      name: eidos_node
+      namespace: world_modeling
+      output: screen
+      param:
+        - from: $(var config_file)
+        - name: use_sim_time
+          value: true
+
+  # eidos_transform activates first, then eidos
+  - node:
+      pkg: wato_lifecycle_manager
+      exec: wato_lifecycle_manager_node
+      name: eidos_lifecycle_manager
+      namespace: world_modeling
+      output: screen
+      param:
+        - name: node_names
+          value:
+            - /world_modeling/eidos_transform_node
+            - /world_modeling/eidos_node
+        - name: autostart
+          value: true
+        # Deactivating eidos saves the map (about 2 s per GB, 5 GB per hour of mapping). Past this time the manager
+        # reports a failure although eidos still finishes
+        - name: transition_timeout_s
+          value: 60.0
+        - name: bond_timeout_s
+          value: 4.0
+        - name: bond_enabled
+          value: false

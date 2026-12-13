@@ -65,8 +65,6 @@ tracking
 traffic_light_detection
 trajectory_planner
 vision_msgs_markers
-wato_lifecycle_manager
-wato_test
 wato_trajectory_msgs
 world_model
 world_model_markers

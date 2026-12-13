@@ -1,9 +1,15 @@
 # Full world modeling stack with eidos SLAM/localization.
 #
 # Usage:
-#   Localization on Test track (live):   ros2 launch world_modeling_bringup world_model.launch.yaml
-#   Localization (bag):  ros2 launch world_modeling_bringup world_model.launch.yaml use_sim_time:=true
-#   Mapping (bag):       ros2 launch world_modeling_bringup world_model.launch.yaml mapping:=true use_sim_time:=true
+#   Localization:  ros2 launch world_modeling_bringup world_modeling.launch.yaml
+#   Mapping:       ros2 launch world_modeling_bringup world_modeling.launch.yaml mapping:=true
+#   From a bag:    add use_sim_time:=true and play the bag with --clock 200 or more: eidos_transform ticks at 200 Hz
+#                  on ROS time, at most once per /clock message
+#
+# Save the map before you stop a mapping run, so that the next localization launch loads it:
+#   ros2 service call /world_modeling/slam/save_map eidos_msgs/srv/SaveMap "{filepath: ''}"
+# Ctrl-C also saves the session, to <stem>.autosave.map, which localization does not load. Wait for "Autosave done"
+# and do not press Ctrl-C again.
 ---
 launch:
   - arg:
@@ -19,7 +25,16 @@ launch:
   - arg:
       name: eidos_map_path
       default: "/opt/watonomous/maps/test_track_map/eidos_map/wrestrc.map"
-      description: Path to the .map file for localization. Empty string skips loading.
+      description: "Path to the .map file for localization. Empty string skips loading, and then eidos has
+        no map to localize in. Must match where the mapping run saved (eidos_save_path)."
+
+  - arg:
+      name: eidos_save_path
+      default: $(var eidos_map_path)
+      description: "Mapping mode: file slam/save_map writes when called with an empty filepath. Defaults to
+        eidos_map_path, so the next localization launch loads the new map (the old file is kept as
+        <path>.bak). Deactivate, shutdown and Ctrl-C autosave the session to <stem>.autosave.map next to it
+        instead; localization does not load that file."
 
   - arg:
       name: use_sim_time
@@ -34,12 +49,34 @@ launch:
   - arg:
       name: bond_enabled
       default: "false"
-      description: Enable bond-based crash detection
+      description: "Enable bond-based crash detection (localization mode only: the mapping lifecycle manager
+        always runs without bonds)"
 
   - arg:
       name: log_bt
       default: "info"
       description: Log level for behaviour_node
+
+  - arg:
+      name: ego_odom_topic
+      default: "/world_modeling/transform/map_odometry"
+      description: "Map-frame pose that behaviour uses as ego/odom. Default: eidos_transform's filtered pose, which
+        bridges short LISO gaps and stops when localization is lost (behaviour does not check for stale messages).
+        /world_modeling/liso/odometry is LISO's raw match: it can jump and it pauses when matching fails."
+
+  # After Ctrl-C ros2 launch waits sigterm_timeout s, sends SIGTERM, waits sigkill_timeout s more, then kills the
+  # process (its own defaults: 5 s each). eidos_node saves the session in that time, about 2 s per GB of map and
+  # possibly twice with map.autosave_period: 30 s + 30 s do for about 16 GB. Use larger values for larger maps.
+  - arg:
+      name: sigterm_timeout
+      default: "30"
+      description: "Seconds after Ctrl-C before ros2 launch sends SIGTERM (ros2 launch's default: 5); long enough
+        for eidos_node's exit autosave"
+
+  - arg:
+      name: sigkill_timeout
+      default: "30"
+      description: "Seconds after SIGTERM before ros2 launch sends SIGKILL (ros2 launch's default: 5)"
 
   # ---- Autonomy stack (localization mode only) ----
 
@@ -262,7 +299,7 @@ launch:
         - from: goal_point
           to: /goal_point
         - from: ego/odom
-          to: /world_modeling/liso/odometry
+          to: $(var ego_odom_topic)
         - from: ego/odom_incremental
           to: /world_modeling/transform/odometry
 
@@ -313,6 +350,8 @@ launch:
         - from: $(find-pkg-share world_modeling_bringup)/config/eidos_slam.yaml
         - name: use_sim_time
           value: $(var use_sim_time)
+        - name: map.save_path
+          value: $(var eidos_save_path)
 
   # ---- Eidos Transform + Eidos (localization mode) ----
 
@@ -345,7 +384,7 @@ launch:
   # ---- Lifecycle Manager ----
 
   # Full stack lifecycle (localization mode)
-  # eidos_transform activates first (broadcasts identity TF), then eidos
+  # eidos_transform activates first, then eidos
   - node:
       unless: "$(var mapping)"
       pkg: wato_lifecycle_manager
@@ -385,8 +424,10 @@ launch:
             - /world_modeling/eidos_node
         - name: autostart
           value: $(var autostart)
+        # Deactivating eidos saves the map (about 2 s per GB, 5 GB per hour of mapping). Past this time the manager
+        # reports a failure although eidos still finishes
         - name: transition_timeout_s
-          value: 10.0
+          value: 60.0
         - name: bond_timeout_s
           value: 4.0
         - name: bond_enabled

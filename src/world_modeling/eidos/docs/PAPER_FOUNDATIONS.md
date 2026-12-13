@@ -228,36 +228,39 @@ carrying rotation, position, velocity, and IMU bias, and the paper states that "
 jointly optimized alongside the lidar odometry factors in the graph." That joint estimation is
 the entire content of the word *tightly-coupled* in LIO-SAM's title.
 
-Eidos's graph carries pose only. Its IMU plugin preintegrates with GTSAM's
-`PreintegratedImuMeasurements` but then projects the result to a pose-only `BetweenFactor`, using
-the top-left $6 \times 6$ block of the preintegration covariance, because there are no velocity or
-bias variables to attach to. The consequences, stated exactly:
+Eidos's IMU plugin has the same state. When it adds factors (`add_factors: true`) it gives every
+pose state $x_k$ it covers a velocity $v_k \in \mathbb{R}^3$ and a bias $b_k \in \mathbb{R}^6$
+(`imuBias::ConstantBias`), and between consecutive states adds GTSAM's preintegrated
+`ImuFactor`$(x_i, v_i, x_j, v_j, b_i)$ plus a bias random-walk `BetweenFactor`$(b_i, b_j)$ with
+sigmas `acc_bias_rw`$\sqrt{\Delta t}$ and `gyr_bias_rw`$\sqrt{\Delta t}$, the LIO-SAM
+construction (a separate bias factor rather than `CombinedImuFactor`). Where a chain starts it
+adds priors on $v_i$ (`velocity_sigma`) and $b_i$ (the stationary warm-up gyro mean, zero
+accelerometer bias; `gyr_bias_sigma`, `acc_bias_sigma`). Biases are therefore estimated online and
+velocity is a graph variable, which is tight coupling in LIO-SAM's sense.
 
-- Accelerometer and gyroscope biases are not estimated online.
-- Velocity is not observable from the graph.
-- The coupling is loose in LIO-SAM's own sense of the term.
-
-Two further facts of deployment belong in the same paragraph. First, the IMU factor plugin is
-**not enabled in the shipped mapping configuration** at all; the mapping plugin list is GNSS,
-LiDAR odometry, and loop closure. Second, in the shipped localization configuration the IMU
-plugin is loaded but with constraint injection disabled, so it functions purely as an odometry
-publisher. Inertial data does reach the estimator, but through the front end rather than the
-graph: gyroscope integration seeds the GICP initial guess, and stationary IMU orientation
-establishes the gravity-aligned origin.
-
-Presenting this as a scoped staging decision with a named cost is far stronger than glossing it.
-The extension is unambiguous and should be stated as future work: introduce $v_i \in \mathbb{R}^3$
-and $b_i \in \mathbb{R}^6$ variables with `CombinedImuFactor` and bias random-walk factors, at
-which point Eidos's inertial coupling becomes LIO-SAM's.
+What the paper must still say plainly is the deployment. The IMU factor plugin is **not enabled
+in any shipped configuration**: the mapping plugin list is GNSS, LiDAR odometry and loop closure,
+and the example localization configuration loads it with constraint injection disabled, as an
+odometry publisher only. The tightly coupled graph is covered by unit tests (constant speed,
+braking, turning, online gyro-bias recovery), and on EVE replays it is no better than the
+loosely coupled graph (Section 9). Its noise defaults are not tuned.
+In the evaluated configurations inertial data reaches the estimator through the front end rather
+than the graph: gyroscope integration seeds the GICP initial guess, and the IMU orientation
+establishes the gravity-aligned origin. Claim LIO-SAM's coupling for Eidos only for a run with the
+factor enabled.
 
 **Loop-closure between factor.** Structurally identical to the odometry between factor but
 between temporally distant states, with its own covariance. Being non-sequential is what lets it
 redistribute accumulated drift.
 
-**Motion-model between factor.** A constant-velocity dead-reckoning constraint obtained by
-integrating the local EKF's velocity over the inter-keyframe interval with the exponential map,
-$\Delta x = \mathrm{Exp}(\xi \Delta t)$, with covariance scaled linearly in $\Delta t$. This has
-no counterpart in either source paper, and it is the best single piece of evidence that the plugin
+**Motion-model between factor.** A dead-reckoning constraint between consecutive states taken from
+the local EKF's pose history: `eidos_transform` answers with its pose at the first state's time
+inverted, times its pose at the second's (each interpolated), i.e. the motion it estimated over
+the interval, and refuses intervals it did not observe (outside its history, across a gap, or
+while its odometry sources were stale). The noise grows with the distance driven, like the
+odometry factor's (`rot_sigma` + `rot_sigma_per_m`$\,|t|$, `trans_sigma` + `trans_sigma_per_m`$\,|t|$),
+or, opt-in (`use_service_covariance`), is the covariance the EKF's motion model accumulated over
+the interval. This has no counterpart in either source paper, and it is the best single piece of evidence that the plugin
 interface is genuinely open: the constraint originates in a *different ROS node*, arrives over a
 service call, and enters the graph through exactly the same interface as a LiDAR constraint.
 Lead with this example when defending the contribution.
@@ -348,32 +351,42 @@ Two Eidos implementation choices here are genuinely interesting and belong in th
   frame rate.
 
 **State the risk honestly, and note that one source paper already solved it.** Eidos adds
-loop-closure constraints with a plain diagonal Gaussian noise model and no robust kernel, so a
-single false positive is unbounded in effect. RTAB-Map addresses precisely this with a mechanism
-Eidos could adopt almost verbatim: after optimization, if a link's transformation has changed by
+loop-closure constraints with a diagonal Gaussian noise model inside a Huber M-estimator by default
+(`robust_kernel`, `robust_k` 1.345 sigmas), which bounds how far a single false positive pulls but
+does not remove it. RTAB-Map goes further with a mechanism Eidos could adopt almost verbatim: after optimization, if a link's transformation has changed by
 more than a configured factor of its translational variance, all loop closure and proximity links
 added by that node are rejected and the graph is kept as if no closure had occurred. That is a
 cheap post-hoc consistency check requiring no change to the noise model. Cite it as the concrete
-near-term remedy, and cite the M-estimator literature, switchable constraints, dynamic covariance
-scaling, and graduated non-convexity as the principled alternatives.
+near-term remedy next to the kernel, and cite the M-estimator literature, switchable constraints,
+dynamic covariance scaling, and graduated non-convexity as the principled alternatives.
 
 ### 3.7 Global reference frames
 
 Geodetic fixes are converted to UTM, then into the map frame by a yaw-only rotation plus a
-translation offset established on the first accepted fix, then persisted with the map and refined
-at relocalization once GICP has produced a precise map-frame pose. The rotation is yaw-only
+translation offset established on the first accepted fix (anchored to the optimized pose of the
+state that fix belongs to, with the IMU's ENU heading at that state's time) and optionally replaced
+by a rigid fit of the GPS track to the optimized one (`anchor_refine_distance`), then persisted with
+the map. Relocalization reads the stored offset. The rotation is yaw-only
 because the map frame is gravity-aligned by construction from IMU warm-up, leaving only heading to
 reconcile. Note the standard caveat that UTM is a conformal projection with scale distortion away
 from the central meridian, negligible at campus or city scale.
 
 **Two gating policies worth comparing.** LIO-SAM states that it adds a GPS factor "only when the
 estimated position covariance is larger than the received GPS position covariance," reasoning that
-constant GPS injection is unnecessary because LiDAR-inertial drift grows slowly. Eidos declares a
-`pose_cov_threshold` parameter and sets it in both configuration files, but **the parameter is
-read and never used**; gating is instead by measured GNSS covariance against a maximum, and by a
-minimum travel distance between accepted fixes. Verify this before writing, then either implement
-the covariance gate or describe the distance gate as the deliberate policy. Do not describe a gate
-the code does not apply.
+constant GPS injection is unnecessary because LiDAR-inertial drift grows slowly. Eidos has no
+covariance gate of that kind (a plugin cannot read ISAM2 marginals); gating is by measured GNSS
+covariance against a maximum, by a minimum path driven between accepted fixes, and by an
+opt-in innovation gate: a 2-DOF chi-square test of the fix against the optimized position of its
+state, whose variance grows with the path driven since the last accepted fix (summed along the
+optimized trajectory, not the chord) so the gate widens during an outage (`innovation_gate`,
+`innovation_drift_ratio`; the EVE configuration enables it at 13.8). Because a wrong anchor heading
+or a lasting GPS bias can make every later fix fail the gate, the gate re-acquires: once the fixes
+rejected in a row span `innovation_reacquire_distance` of driving (default 300 m, at least 3 fixes)
+and agree with the odometry up to one rigid 2D motion, they are accepted (spaced by `min_radius`);
+a burst that fits no single motion is not. The price is that a GPS shift lasting longer than that
+distance is accepted too. An optional robust kernel (`robust_kernel`, off in every shipped
+configuration) bounds what one bad fix can pull. Describe the distance and innovation gates as the
+deliberate policy, not LIO-SAM's covariance gate.
 
 **Elevation handling is a direct response to a problem LIO-SAM documents.** LIO-SAM reports GPS
 altitude errors "approaching 100 m in our tests" and notes that loop closure is especially valuable
@@ -415,7 +428,7 @@ those four, has the fourth available as a plugin, and adds a fifth that LIO-SAM 
 
 | Dimension | LIO-SAM | Eidos | Assessment |
 |---|---|---|---|
-| Variable type | One state node, $[\mathbf{R}, \mathbf{p}, \mathbf{v}, \mathbf{b}]$ | One state node, pose only | Eidos is strictly weaker. No online bias or velocity estimation. |
+| Variable type | One state node, $[\mathbf{R}, \mathbf{p}, \mathbf{v}, \mathbf{b}]$ | Pose; velocity and bias variables added by the IMU factor plugin when it is enabled | Same state when the IMU factor is on; in every evaluated configuration it is off, so pose only there. |
 | Factor types | Four, fixed in source | Open set, loaded at runtime from configuration | The contribution. |
 | Deployed factor set | IMU preintegration, LiDAR odometry, GPS, loop closure | LiDAR odometry, GPS, loop closure, plus motion model available | IMU factor exists but is not enabled for mapping. |
 | Backend | iSAM2 | iSAM2 | Identical. |
@@ -425,9 +438,9 @@ those four, has the fourth available as a plugin, and adds a fifth that LIO-SAM 
 | Local map for odometry | 25 sub-keyframes, world frame, voxelized at 0.2 m and 0.4 m | Up to 10 keyframes within 20 m, voxelized at 0.5 m | Eidos's window is smaller and coarser. |
 | Loop closure detection | Euclidean, 15 m, m = 12 | Euclidean, 20 m, 80 s separation, up to 15 neighbors by graph BFS | Same family; Eidos adds an explicit temporal gate and graph-connectivity collection. |
 | Loop closure submap frame | World frame, chosen for reuse efficiency | Candidate body frame, chosen to avoid confirming the prior estimate | Eidos takes the option LIO-SAM names and rejects. |
-| GPS gating | Estimated covariance exceeds received covariance | Received covariance below a maximum, plus minimum travel distance | Divergent. Eidos's declared covariance threshold is unused. |
+| GPS gating | Estimated covariance exceeds received covariance | Received covariance below a maximum (`max_cov`), minimum travel distance, and an opt-in innovation gate against the optimized position | Divergent. Eidos never compares against its own estimated covariance (a plugin cannot read the marginals). |
 | GPS elevation | Discussed as unreliable, up to 100 m error | Optionally disabled by covariance inflation | Eidos operationalizes LIO-SAM's finding. |
-| Registration covariance | From scan matching | Fixed values from configuration; the GICP Hessian and a `min_noise` floor are computed or declared but unused | Eidos is weaker. Deriving noise from registration quality is a clear improvement. |
+| Registration covariance | From scan matching | Fixed values from configuration (`liso_factor.odom_pose_cov`; `loop_closure_cov` inside a Huber kernel). LISO loosens its factor only along translation directions the GICP Hessian shows to be poorly constrained (`degeneracy.*`); 3D loop closures use the Hessian only as an acceptance gate, scan-pair (flat 2D) closures to widen their noise along weak directions | Eidos is weaker. Deriving the noise itself from registration quality is a clear improvement. |
 | Map persistence | Not addressed | Self-describing SQLite database | Eidos addition. |
 | Relocalization against a prior map | Not addressed | Two interchangeable plugins: GNSS-seeded coarse prior plus GICP refinement, and a GNSS-free branch-and-bound voxel search | Eidos addition. The second is integrated but does not yet lock; see limitation 10. |
 
@@ -449,14 +462,14 @@ that sentence.
 | Extension mechanism | Configuration parameters over a fixed pipeline | Runtime class loading over a two-phase contract |
 | Backend | Selectable among TORO, g2o, GTSAM; GTSAM default | GTSAM iSAM2 |
 | Loop closure detection | Appearance-based, bag of visual words with a Bayes filter over hypotheses, plus geometric proximity detection | Geometric only, Euclidean radius with temporal gate |
-| False-positive handling | Post-optimization link rejection when a transform moves beyond a variance factor | None |
+| False-positive handling | Post-optimization link rejection when a transform moves beyond a variance factor | Acceptance gates before a closure enters the graph, plus a robust kernel; an accepted closure is never removed |
 | Bounded computation | Working Memory and Long-Term Memory with node transfer under a time or memory threshold | None; the graph grows without bound |
 | Mapping versus localization | Explicit mode switch, motivated by static environments | Configuration difference, no mode flag |
 | Multi-session | Supported, graphs merged on loop closure between sessions | Not supported |
 | Map storage | Database, with sensor data compressed per node | SQLite file, self-describing per-payload codecs |
-| Degeneracy handling | PCA-based structural complexity threshold on point cloud normals; when below it, only orientation is taken from ICP and position comes from external odometry | None |
+| Degeneracy handling | PCA-based structural complexity threshold on point cloud normals; when below it, only orientation is taken from ICP and position comes from external odometry | Translation directions the GICP Hessian barely constrains: LISO loosens its factor along them; loop closure rejects 3D registrations and widens scan-pair ones |
 
-Two rows in that table are the paper's most valuable gifts, because they are limitations of Eidos
+The row on bounded computation is the paper's most valuable gift, because it is a limitation of Eidos
 for which a paper the authors already have supplies the answer.
 
 **Memory management.** RTAB-Map's entire reason for existing is bounded-time operation, and its
@@ -469,9 +482,9 @@ Working Memory and Long-Term Memory mechanism directly, and report the measured 
 principal-component eigenvalue of its normals and, below a threshold, trusts ICP for orientation
 only while taking position from external odometry. The motivating example is a featureless
 corridor in which ICP can correct heading but cannot observe motion along the corridor axis. Eidos
-has no such check; a GICP result is accepted on convergence and inlier count alone. For a
-highway-speed vehicle in a tunnel or on an open road, this is the failure mode most likely to be
-encountered in practice, and RTAB-Map hands over both the diagnostic and the mitigation.
+measures the same condition on the GICP Hessian instead of the normals (`degeneracy.*` of LISO,
+`degeneracy_threshold` of loop closure; limits in Section 9), and weakens or rejects the measurement
+without substituting another odometry source. Cite RTAB-Map for the problem and compare the two tests.
 
 ### 4.3 The differentiation paragraph
 
@@ -495,9 +508,14 @@ Draft language for the end of related work:
    plugin may declare a new graph state at a specific sensor timestamp, and a *latch* phase, in
    which every plugin is offered each newly created state and may attach constraints. State
    creation and constraint attachment are decoupled, so a GNSS module needs no knowledge of what
-   created the state it constrains. Multiple state creators are supported and ordered by sensor
-   time before insertion. Contrast directly with LIO-SAM, where the correspondence between the
-   LiDAR keyframe and the state node is hard-coded.
+   created the state it constrains. Which plugin creates states is configuration, not code, but
+   **only one state creator is supported** at a time: a plugin declares itself with
+   `createsStates()`, and configuration fails when two do (an explicit
+   `allow_multiple_state_creators` override exists, under which two creators' keys follow plugin
+   order rather than time order and their chains are tied together only by latched factors and
+   weak fallback links; it is not validated). Do not claim concurrent state creators. Contrast
+   directly with LIO-SAM, where the correspondence between the LiDAR keyframe and the state node
+   is hard-coded.
 
 2. **A uniform plugin taxonomy across the whole system.** Three interfaces, factor,
    relocalization, and visualization, cover every sensor-specific behavior including map-file
@@ -528,7 +546,7 @@ Draft language for the end of related work:
    a database but does not make the serialization self-describing.
 
 6. **A concurrency design that keeps registration off the optimizer's critical path.** Sensor
-   callbacks publish poses through a seqlock; the full optimized value set reaches visualization
+   callbacks publish poses through a small mutex-guarded slot; the full optimized value set reaches visualization
    consumers by pointer swap; loop-closure verification and prior-map submap assembly run on
    workers with results delivered on later cycles. Corrections that must be applied to
    sensor-thread state are queued and consumed *by that thread*, avoiding a data race a direct
@@ -594,8 +612,8 @@ flowchart TB
 Two properties of the figure are the contribution, and the caption should say both out loud.
 
 **No edge carries raw sensor data between plugins.** Every instance owns its own subscriptions.
-What instances share is the `MapManager` store, reached by typed key, and lock-free pose handles
-read through a seqlock. The core never brokers measurements, so adding a sensor adds one node to
+What instances share is the `MapManager` store, reached by typed key, and pose handles read
+through a small mutex-guarded slot. The core never brokers measurements, so adding a sensor adds one node to
 the middle band and changes nothing else in the figure.
 
 **The only edges into the core are interface methods.** There is no path from a sensor to the
@@ -619,7 +637,7 @@ sequenceDiagram
 
     N->>P: produceFactor(key, t)
     P-->>N: new state at a sensor timestamp, or empty
-    Note over N,P: multiple state creators allowed,<br/>ordered by sensor time before insertion
+    Note over N,P: one state creator (configuration fails with two);<br/>a state nothing connects gets a weak bridge factor
     N->>P: latchFactor(key, t) — every plugin is offered every new state
     P-->>N: constraints on that state, plus a loop-closure flag
     Note over P: a GNSS plugin constrains a state<br/>without knowing what created it
@@ -631,8 +649,8 @@ sequenceDiagram
 ```
 
 Step 4 is the load-bearing one. Because every loaded plugin is offered every newly created state,
-a constraint source needs no knowledge of the state's origin, and state creation is not the
-privilege of a single sensor. Step 8 closes the loop in the other direction: corrections flow back
+a constraint source needs no knowledge of the state's origin, and which sensor creates states is a
+configuration choice rather than hard-coded (one creator per configuration). Step 8 closes the loop in the other direction: corrections flow back
 out through the same interface, so a plugin absorbs a graph correction into its own internal frame
 without the core knowing what that frame is.
 
@@ -653,7 +671,7 @@ flowchart LR
         M1["liso_factor — add_factors: <b>true</b><br/>submap_source: recent_keyframes"]
         M2["gps_factor — add_factors: <b>true</b>"]
         M3["euclidean_distance_loop_closure_factor"]
-        M4["reloc: gps_icp"]
+        M4["reloc: <i>none</i>"]
         M5["map.load_path: <i>empty</i> → build from scratch"]
         M6["<b>Graph optimized every cycle</b>"]
     end
@@ -717,9 +735,6 @@ stores sensor data in a database but does not make the serialization self-descri
 - **Quaternion averaging done correctly.** Hemisphere alignment before summation during IMU
   warm-up, the omission of which silently ruins initialization.
 - **Elevation locking by covariance inflation.** See section 3.7.
-- **UTM offset refinement at relocalization.** The saved offset is corrected using the
-  registration-derived pose, so successive sessions improve the geodetic anchor rather than
-  inheriting the first session's error.
 - **Write-ahead-log behavior of the map file.** Companion files exist while the database is open
   and merge on clean close. One line in a reproducibility section.
 
@@ -765,7 +780,7 @@ only, then odometry plus GPS, then the full system, is a good template.
 | GNSS factors on or off | Global drift correction versus local consistency |
 | Loop closure on or off | Drift redistribution on revisit |
 | Motion-model factor on or off | Value of cross-node dead-reckoning constraints |
-| IMU factor enabled versus disabled | Whether the current pose-only projection earns its cost |
+| IMU factor enabled versus disabled | Whether velocity/bias estimation (tight coupling) earns its cost |
 | Keyframe gate: distance only versus distance plus rotation | Whether LIO-SAM's rotation criterion matters at vehicle scale |
 | Submap size and downsample resolution sweep | Accuracy against latency; compare against LIO-SAM's 25 keyframes at 0.2 and 0.4 m |
 | Fixed versus event-conditioned ISAM2 iterations | Whether the extra loop-closure iterations pay |
@@ -792,22 +807,30 @@ without the system that produced them.
 
 Each is real, visible in the code, and paired with a remedy from a paper already in hand.
 
-1. **Inertial coupling is loose.** Preintegration is projected to a pose-only constraint; no
-   velocity or bias variables exist, so bias and gravity are not estimated online, and the IMU
-   factor is not enabled in the mapping configuration at all. *Remedy: LIO-SAM's state vector and
-   joint bias estimation.*
+1. **Inertial coupling does not pay yet.** The IMU factor plugin implements LIO-SAM's state vector
+   and joint bias estimation. On EVE replays it is at best as accurate as the loosely coupled graph
+   and up to 2.5 times worse, depending on the part of the drive, so no shipped
+   configuration enables it and every reported result is loosely coupled (IMU through the front end
+   only). *Remedy: find what the coupled graph still gets wrong,
+   then enable it in mapping and add the ablation in Section 8.*
 2. **The graph grows without bound.** No marginalization, node transfer, or sparsification, so
    update cost grows with session length. *Remedy: RTAB-Map's Working Memory and Long-Term Memory
    with a time or memory threshold.*
-3. **Loop closures are not robustified.** Plain Gaussian noise models, no M-estimator or switchable
-   constraint, so one false positive is unbounded in effect. *Remedy: RTAB-Map's post-optimization
-   link rejection, with the robust-kernel literature as the principled alternative.*
-4. **No degeneracy detection.** A GICP result is accepted on convergence and inlier count alone,
-   with no test for geometric observability. *Remedy: RTAB-Map's PCA structural-complexity
-   threshold, falling back to orientation-only updates.*
-5. **Registration covariance is fixed, not measured.** Noise models come from configuration; the
-   GICP Hessian is computed but unused, and the declared minimum-noise floor is never applied.
-   *Remedy: derive the noise model from registration quality, as both source papers do.*
+3. **Loop-closure robustness is a kernel only.** Loop-closure factors sit inside a Huber
+   M-estimator by default (`robust_kernel`, `robust_k` 1.345), which bounds the pull of one false
+   positive, but nothing removes a wrong closure after optimization and there is no switchable
+   constraint. (Motion-model factors get a kernel only when configured: their `robust_kernel`
+   defaults to none, `robust_k` 3.5.) *Remedy: RTAB-Map's post-optimization link rejection.*
+4. **Degeneracy detection rests on a non-metric Hessian.** LISO marginalizes rotation out of the
+   GICP Hessian and loosens its keyframe factor along translation directions with little
+   information per inlier (`degeneracy.*`); loop closure rejects 3D closures on the same measure
+   and widens scan-pair closures along weak directions. The thresholds are in units of small_gicp's
+   regularized point covariances, not a test of geometric observability. *Remedy: RTAB-Map's PCA
+   structural-complexity threshold, falling back to orientation-only updates.*
+5. **Registration covariance is mostly fixed, not measured.** Noise models come from
+   configuration; the GICP Hessian only picks the directions to loosen (item 4), and a
+   `loop_closure_cov` below the plugin's floor only draws a warning. *Remedy: derive the noise
+   model from registration quality, as both source papers do.*
 6. **Loop-closure recall is geometric only.** Euclidean search cannot close a loop that drift has
    pushed outside the radius, precisely the case where closure matters most. *Remedy: RTAB-Map's
    appearance-based detection, or a LiDAR descriptor as LIO-SAM itself suggests.*
