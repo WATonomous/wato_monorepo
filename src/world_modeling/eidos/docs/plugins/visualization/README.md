@@ -16,14 +16,16 @@ virtual void render(const gtsam::Values& optimized_values) = 0;
 ```cpp
 virtual void onActivate();    // default: no-op
 virtual void onDeactivate();  // default: no-op
+virtual void onCleanup();     // default: no-op (all three hooks are protected)
 ```
 
 ## Lifecycle
 
-1. `initialize()` sets up the plugin and calls `onInitialize()`.
+1. `initialize()` sets up the plugin and calls `onInitialize()`. Plugins are created anew by every configure, so declare parameters with `eidos::declareParameterOnce()`.
 2. On activation, a timer is started at the configured `publish_rate`. `onActivate()` is called.
 3. Each timer tick reads the latest optimized values from the `AtomicSlot` and calls `render()`.
 4. On deactivation, the timer is cancelled. `onDeactivate()` is called.
+5. On cleanup, the timer is released and `onCleanup()` is called. Override it only to release extra subscriptions, timers or threads.
 
 ## Registration
 

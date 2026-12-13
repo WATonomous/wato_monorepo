@@ -16,9 +16,16 @@
 
 #include <gtsam/inference/Symbol.h>
 
+#include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <functional>
+#include <map>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 #include <pluginlib/class_list_macros.hpp>
 
@@ -60,30 +67,48 @@ void FactorGraphVisualization::onInitialize()
 {
   std::string prefix = name_;
 
-  node_->declare_parameter(prefix + ".topic", "slam/visualization/factor_graph");
-  node_->declare_parameter(prefix + ".state_scale", 1.0);
-  node_->declare_parameter(prefix + ".line_width", 0.5);
-  node_->declare_parameter(prefix + ".publish_rate", 1.0);
-  node_->declare_parameter(prefix + ".mode", std::string("full"));
-  node_->declare_parameter(prefix + ".window_radius", 50.0);
+  const std::string topic = declareParameterOnce(node_, prefix + ".topic", "slam/visualization/factor_graph");
+  params_.state_scale = declareParameterOnce(node_, prefix + ".state_scale", 1.0);
+  params_.line_width = declareParameterOnce(node_, prefix + ".line_width", 0.5);
+  publish_rate_ = declareParameterOnce(node_, prefix + ".publish_rate", 1.0);
+  const std::string mode = declareParameterOnce(node_, prefix + ".mode", "full");
+  params_.window_radius = declareParameterOnce(node_, prefix + ".window_radius", 50.0);
+  params_.show_labels = declareParameterOnce(node_, prefix + ".show_labels", false);
+  full_refresh_period_ = declareParameterOnce(node_, prefix + ".full_refresh_period", 10.0);
+  node_->get_parameter("frames.map", params_.frame_id);
 
-  std::string topic;
-  node_->get_parameter(prefix + ".topic", topic);
-  node_->get_parameter(prefix + ".state_scale", state_scale_);
-  node_->get_parameter(prefix + ".line_width", line_width_);
-  node_->get_parameter(prefix + ".publish_rate", publish_rate_);
-  node_->get_parameter(prefix + ".mode", mode_);
-  node_->get_parameter(prefix + ".window_radius", window_radius_);
-  node_->get_parameter("frames.map", map_frame_);
+  params_.windowed = (mode == "windowed");
+  if (mode != "full" && mode != "windowed") {
+    RCLCPP_WARN(
+      node_->get_logger(),
+      "[%s] unknown mode '%s' (expected full or windowed), using full",
+      name_.c_str(),
+      mode.c_str());
+  }
+  if (params_.windowed && params_.window_radius <= 0.0) {
+    RCLCPP_WARN(
+      node_->get_logger(),
+      "[%s] window_radius %.2f must be > 0 in windowed mode, using full",
+      name_.c_str(),
+      params_.window_radius);
+    params_.windowed = false;
+  }
 
   pub_ = node_->create_publisher<visualization_msgs::msg::MarkerArray>(topic, 1);
 
-  RCLCPP_INFO(node_->get_logger(), "[%s] initialized", name_.c_str());
+  RCLCPP_INFO(
+    node_->get_logger(),
+    "[%s] initialized (mode=%s, labels=%s, full refresh every %.1f s)",
+    name_.c_str(),
+    params_.windowed ? "windowed" : "full",
+    params_.show_labels ? "on" : "off",
+    full_refresh_period_);
 }
 
 void FactorGraphVisualization::onActivate()
 {
   pub_->on_activate();
+  reset_requested_ = true;  // the render timer already runs; render() resets its own state
 }
 
 void FactorGraphVisualization::onDeactivate()
@@ -91,184 +116,299 @@ void FactorGraphVisualization::onDeactivate()
   pub_->on_deactivate();
 }
 
+visualization_msgs::msg::MarkerArray FactorGraphVisualization::buildMarkers(
+  const gtsam::Values & values,
+  const std::map<gtsam::Key, std::string> & key_owners,
+  const std::vector<MapManager::Edge> & edges,
+  const std::vector<gtsam::Key> & gps_keys,
+  const MarkerParams & params,
+  const rclcpp::Time & stamp)
+{
+  std::unordered_map<gtsam::Key, gtsam::Point3> positions;
+  gtsam::Key newest = 0;
+  bool have_newest = false;
+  for (const auto & kv : values) {
+    gtsam::Symbol sym(kv.key);
+    if (sym.chr() != 'x') continue;
+    try {
+      positions[kv.key] = values.at<gtsam::Pose3>(kv.key).translation();
+    } catch (...) {
+      continue;
+    }
+    if (!have_newest || sym.index() > gtsam::Symbol(newest).index()) {
+      newest = kv.key;
+      have_newest = true;
+    }
+  }
+
+  // States drawn this render: all of them, or those within the window around the newest state.
+  std::unordered_set<gtsam::Key> drawn;
+  if (params.windowed && have_newest) {
+    const gtsam::Point3 center = positions.at(newest);
+    for (const auto & [key, pos] : positions) {
+      if ((pos - center).norm() <= params.window_radius) drawn.insert(key);
+    }
+  } else {
+    for (const auto & kv : positions) drawn.insert(kv.first);
+  }
+
+  auto makeMarker = [&](const std::string & ns, int id, int32_t type) {
+    visualization_msgs::msg::Marker m;
+    m.header.stamp = stamp;
+    m.header.frame_id = params.frame_id;
+    m.ns = ns;
+    m.id = id;
+    m.type = type;
+    m.action = visualization_msgs::msg::Marker::ADD;
+    m.pose.orientation.w = 1.0;
+    m.lifetime = rclcpp::Duration(0, 0);
+    return m;
+  };
+  auto toPoint = [](const gtsam::Point3 & p) {
+    geometry_msgs::msg::Point pt;
+    pt.x = p.x();
+    pt.y = p.y();
+    pt.z = p.z();
+    return pt;
+  };
+  auto ownerOf = [&](gtsam::Key key) {
+    auto it = key_owners.find(key);
+    return it != key_owners.end() ? it->second : std::string();
+  };
+
+  const std::size_t chunk = std::max<std::size_t>(params.chunk_size, 1);
+  // Chunk of a state, and of an edge by its newer end. It depends only on the key index, so a state or
+  // edge never changes chunk.
+  auto chunkOf = [&](gtsam::Key key) { return static_cast<int>(gtsam::Symbol(key).index() / chunk); };
+  auto labelId = [](gtsam::Key key) { return static_cast<int>(gtsam::Symbol(key).index()); };
+  visualization_msgs::msg::MarkerArray markers;
+  std::vector<visualization_msgs::msg::Marker> labels;
+
+  // State spheres, colored by owner plugin.
+  std::vector<gtsam::Key> drawn_sorted(drawn.begin(), drawn.end());
+  std::sort(drawn_sorted.begin(), drawn_sorted.end());
+  for (std::size_t first = 0; first < drawn_sorted.size();) {
+    const int id = chunkOf(drawn_sorted[first]);
+    auto states = makeMarker("states", id, visualization_msgs::msg::Marker::SPHERE_LIST);
+    states.scale.x = params.state_scale;
+    states.scale.y = params.state_scale;
+    states.scale.z = params.state_scale;
+    for (; first < drawn_sorted.size() && chunkOf(drawn_sorted[first]) == id; first++) {
+      const gtsam::Key key = drawn_sorted[first];
+      const auto & pos = positions.at(key);
+      const std::string owner = ownerOf(key);
+      states.points.push_back(toPoint(pos));
+      states.colors.push_back(pluginColor(owner, 0.8f));
+
+      if (params.show_labels) {
+        // Owner initial + state index, e.g. "L0"
+        auto label = makeMarker("state_labels", labelId(key), visualization_msgs::msg::Marker::TEXT_VIEW_FACING);
+        label.pose.position = toPoint(pos);
+        label.pose.position.z += params.state_scale * 1.2;
+        label.scale.z = params.state_scale * 0.6;
+        label.color.r = 1.0f;
+        label.color.g = 1.0f;
+        label.color.b = 1.0f;
+        label.color.a = 1.0f;
+        label.text =
+          (owner.empty() ? "?" : std::string(1, std::toupper(owner[0]))) + std::to_string(gtsam::Symbol(key).index());
+        labels.push_back(std::move(label));
+      }
+    }
+    markers.markers.push_back(std::move(states));
+  }
+
+  // GPS-constrained states: larger magenta spheres, in lists of chunk_size.
+  std::vector<gtsam::Key> gps_drawn;
+  for (gtsam::Key key : gps_keys) {
+    if (drawn.count(key)) gps_drawn.push_back(key);
+  }
+  std::sort(gps_drawn.begin(), gps_drawn.end());
+  gps_drawn.erase(std::unique(gps_drawn.begin(), gps_drawn.end()), gps_drawn.end());
+  for (std::size_t first = 0; first < gps_drawn.size(); first += chunk) {
+    auto gps = makeMarker("gps_factors", static_cast<int>(first / chunk), visualization_msgs::msg::Marker::SPHERE_LIST);
+    gps.scale.x = params.state_scale * 1.5;
+    gps.scale.y = params.state_scale * 1.5;
+    gps.scale.z = params.state_scale * 1.5;
+    gps.color.r = 0.8f;
+    gps.color.g = 0.2f;
+    gps.color.b = 0.8f;
+    gps.color.a = 0.8f;
+    const std::size_t last = std::min(first + chunk, gps_drawn.size());
+    for (std::size_t i = first; i < last; i++) {
+      const auto & pos = positions.at(gps_drawn[i]);
+      gps.points.push_back(toPoint(pos));
+
+      if (params.show_labels) {
+        auto label = makeMarker("gps_labels", labelId(gps_drawn[i]), visualization_msgs::msg::Marker::TEXT_VIEW_FACING);
+        label.pose.position = toPoint(pos);
+        label.pose.position.z += params.state_scale * 2.0;
+        label.scale.z = params.state_scale * 0.5;
+        label.color.r = 0.8f;
+        label.color.g = 0.2f;
+        label.color.b = 0.8f;
+        label.color.a = 1.0f;
+        label.text = "GPS";
+        labels.push_back(std::move(label));
+      }
+    }
+    markers.markers.push_back(std::move(gps));
+  }
+
+  // Edges between states, colored by owner plugin, in the chunk of their newer end: the edges of a new
+  // state or loop closure only change that chunk.
+  struct Segment
+  {
+    gtsam::Key newer;
+    gtsam::Key older;
+    const MapManager::Edge * edge;
+  };
+
+  std::vector<Segment> segments;
+  segments.reserve(edges.size());
+  for (const auto & edge : edges) {
+    if (!positions.count(edge.a) || !positions.count(edge.b)) continue;
+    if (!drawn.count(edge.a) && !drawn.count(edge.b)) continue;
+    segments.push_back({std::max(edge.a, edge.b), std::min(edge.a, edge.b), &edge});
+  }
+  std::sort(segments.begin(), segments.end(), [](const Segment & l, const Segment & r) {
+    return l.newer != r.newer ? l.newer < r.newer : l.older < r.older;
+  });
+  for (std::size_t first = 0; first < segments.size();) {
+    const int id = chunkOf(segments[first].newer);
+    auto lines = makeMarker("edges", id, visualization_msgs::msg::Marker::LINE_LIST);
+    lines.scale.x = params.line_width;
+    for (; first < segments.size() && chunkOf(segments[first].newer) == id; first++) {
+      const auto & edge = *segments[first].edge;
+      auto color = pluginColor(edge.owner, 0.7f);
+      lines.points.push_back(toPoint(positions.at(edge.a)));
+      lines.points.push_back(toPoint(positions.at(edge.b)));
+      lines.colors.push_back(color);
+      lines.colors.push_back(color);
+    }
+    markers.markers.push_back(std::move(lines));
+  }
+
+  for (auto & label : labels) markers.markers.push_back(std::move(label));
+  return markers;
+}
+
+namespace
+{
+
+bool near(const geometry_msgs::msg::Point & a, const geometry_msgs::msg::Point & b, double tolerance)
+{
+  return std::abs(a.x - b.x) <= tolerance && std::abs(a.y - b.y) <= tolerance && std::abs(a.z - b.z) <= tolerance;
+}
+
+/// Same marker as far as a viewer can tell: points and position within tolerance, the rest equal.
+bool sameMarker(const visualization_msgs::msg::Marker & a, const visualization_msgs::msg::Marker & b, double tolerance)
+{
+  if (
+    a.type != b.type || a.action != b.action || a.header.frame_id != b.header.frame_id || a.text != b.text ||
+    a.scale != b.scale || a.color != b.color || a.colors != b.colors || a.pose.orientation != b.pose.orientation ||
+    a.points.size() != b.points.size() || a.lifetime != b.lifetime || a.frame_locked != b.frame_locked)
+  {
+    return false;
+  }
+  if (!near(a.pose.position, b.pose.position, tolerance)) return false;
+  for (std::size_t i = 0; i < a.points.size(); i++) {
+    if (!near(a.points[i], b.points[i], tolerance)) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+double FactorGraphVisualization::moveTolerance(const MarkerParams & params)
+{
+  return std::max(0.0, kMoveToleranceRatio * params.state_scale);
+}
+
+visualization_msgs::msg::MarkerArray FactorGraphVisualization::MarkerDiff::update(
+  const visualization_msgs::msg::MarkerArray & markers, bool refresh, double tolerance)
+{
+  visualization_msgs::msg::MarkerArray out;
+  std::map<std::pair<std::string, int32_t>, visualization_msgs::msg::Marker> now;
+
+  if (refresh) {
+    // Clears whatever the viewer still shows.
+    visualization_msgs::msg::Marker delete_all;
+    delete_all.action = visualization_msgs::msg::Marker::DELETEALL;
+    out.markers.push_back(delete_all);
+  }
+  for (const auto & m : markers.markers) {
+    auto id = std::make_pair(m.ns, m.id);
+    auto it = sent_.find(id);
+    if (refresh || it == sent_.end() || !sameMarker(it->second, m, tolerance)) {
+      out.markers.push_back(m);
+      now.emplace(std::move(id), m);
+    } else {
+      // Keep what the viewer has, so that small moves never add up beyond the tolerance.
+      now.emplace(std::move(id), std::move(it->second));
+    }
+  }
+  if (!refresh) {
+    for (const auto & [id, m] : sent_) {
+      if (now.count(id)) continue;
+      visualization_msgs::msg::Marker del;
+      del.header = m.header;
+      del.ns = id.first;
+      del.id = id.second;
+      del.action = visualization_msgs::msg::Marker::DELETE;
+      if (!markers.markers.empty()) del.header.stamp = markers.markers.front().header.stamp;
+      out.markers.push_back(std::move(del));
+    }
+  }
+  sent_ = std::move(now);
+  return out;
+}
+
 void FactorGraphVisualization::render(const gtsam::Values & optimized_values)
 {
   if (!pub_->is_activated()) return;
-  if (pub_->get_subscription_count() == 0) return;
 
+  if (reset_requested_.exchange(false)) {
+    diff_.clear();
+    refresh_pending_ = true;
+    last_subscription_count_ = 0;
+  }
+
+  // Nothing to do without subscribers. A subscriber that joins gets the whole graph: the refresh stays
+  // pending until a publish, so a throttled render does not lose it.
+  const std::size_t subscriptions = pub_->get_subscription_count();
+  if (subscriptions > last_subscription_count_) refresh_pending_ = true;
+  last_subscription_count_ = subscriptions;
+  if (subscriptions == 0) {
+    diff_.clear();
+    refresh_pending_ = true;
+    return;
+  }
+
+  // 10 % slack, because the jitter of the render timer would otherwise drop every other render. A clock
+  // that jumped back (bag restart) does not block publishing.
   auto now = node_->now();
-  if (publish_rate_ > 0.0 && (now - last_publish_time_).seconds() < 1.0 / publish_rate_) return;
+  const double since_last = (now - last_publish_time_).seconds();
+  if (publish_rate_ > 0.0 && since_last >= 0.0 && since_last < 0.9 / publish_rate_) return;
   last_publish_time_ = now;
 
-  visualization_msgs::msg::MarkerArray markers;
-  int id = 0;
+  // The whole graph now and then, for viewers that joined behind an existing subscription (e.g. a Foxglove
+  // bridge) or lost a message.
+  const double since_refresh = (now - last_refresh_time_).seconds();
+  const bool refresh = refresh_pending_ || full_refresh_period_ <= 0.0 || since_refresh < 0.0 ||
+                       since_refresh >= 0.9 * full_refresh_period_;
 
-  // DELETEALL first — clears stale markers from previous renders
-  visualization_msgs::msg::Marker delete_all;
-  delete_all.action = visualization_msgs::msg::Marker::DELETEALL;
-  markers.markers.push_back(delete_all);
+  auto key_owners = map_manager_->getKeyOwners();
+  auto edges = map_manager_->getEdges();
+  auto gps_keys = map_manager_->getKeysWithData("gps_factor/position");
 
-  auto key_list = map_manager_->getKeyList();
-
-  // Render state spheres — colored by owner plugin
-  for (const auto & kv : optimized_values) {
-    gtsam::Symbol sym(kv.key);
-    if (sym.chr() != 'x') continue;
-
-    gtsam::Pose3 pose;
-    try {
-      pose = optimized_values.at<gtsam::Pose3>(kv.key);
-    } catch (...) {
-      continue;
-    }
-
-    std::string owner = map_manager_->getOwnerPlugin(kv.key);
-    auto color = pluginColor(owner, 0.8f);
-
-    visualization_msgs::msg::Marker sphere;
-    sphere.header.stamp = now;
-    sphere.header.frame_id = map_frame_;
-    sphere.ns = "states";
-    sphere.id = id++;
-    sphere.type = visualization_msgs::msg::Marker::SPHERE;
-    sphere.action = visualization_msgs::msg::Marker::ADD;
-    sphere.pose.position.x = pose.translation().x();
-    sphere.pose.position.y = pose.translation().y();
-    sphere.pose.position.z = pose.translation().z();
-    sphere.pose.orientation.w = 1.0;
-    sphere.scale.x = state_scale_;
-    sphere.scale.y = state_scale_;
-    sphere.scale.z = state_scale_;
-    sphere.color = color;
-    sphere.lifetime = rclcpp::Duration(0, 0);
-    markers.markers.push_back(sphere);
-
-    // Text label: owner initial + state index (e.g. "L0", "L1")
-    visualization_msgs::msg::Marker label;
-    label.header.stamp = now;
-    label.header.frame_id = map_frame_;
-    label.ns = "state_labels";
-    label.id = id++;
-    label.type = visualization_msgs::msg::Marker::TEXT_VIEW_FACING;
-    label.action = visualization_msgs::msg::Marker::ADD;
-    label.pose.position.x = pose.translation().x();
-    label.pose.position.y = pose.translation().y();
-    label.pose.position.z = pose.translation().z() + state_scale_ * 1.2;
-    label.pose.orientation.w = 1.0;
-    label.scale.z = state_scale_ * 0.6;
-    label.color.r = 1.0f;
-    label.color.g = 1.0f;
-    label.color.b = 1.0f;
-    label.color.a = 1.0f;
-    label.text = (owner.empty() ? "?" : std::string(1, std::toupper(owner[0]))) + std::to_string(sym.index());
-    label.lifetime = rclcpp::Duration(0, 0);
-    markers.markers.push_back(label);
+  auto msg = diff_.update(
+    buildMarkers(optimized_values, key_owners, edges, gps_keys, params_, now), refresh, moveTolerance(params_));
+  if (refresh) {
+    refresh_pending_ = false;
+    last_refresh_time_ = now;
   }
-
-  // Render GPS factor markers — larger magenta spheres at GPS-corrected states
-  for (gtsam::Key k : key_list) {
-    if (!map_manager_->hasKeyframeData(k, "gps_factor/position")) continue;
-
-    gtsam::Pose3 pose;
-    try {
-      pose = optimized_values.at<gtsam::Pose3>(k);
-    } catch (...) {
-      continue;
-    }
-
-    visualization_msgs::msg::Marker gps_sphere;
-    gps_sphere.header.stamp = now;
-    gps_sphere.header.frame_id = map_frame_;
-    gps_sphere.ns = "gps_factors";
-    gps_sphere.id = id++;
-    gps_sphere.type = visualization_msgs::msg::Marker::SPHERE;
-    gps_sphere.action = visualization_msgs::msg::Marker::ADD;
-    gps_sphere.pose.position.x = pose.translation().x();
-    gps_sphere.pose.position.y = pose.translation().y();
-    gps_sphere.pose.position.z = pose.translation().z();
-    gps_sphere.pose.orientation.w = 1.0;
-    gps_sphere.scale.x = state_scale_ * 1.5;
-    gps_sphere.scale.y = state_scale_ * 1.5;
-    gps_sphere.scale.z = state_scale_ * 1.5;
-    gps_sphere.color.r = 0.8f;
-    gps_sphere.color.g = 0.2f;
-    gps_sphere.color.b = 0.8f;
-    gps_sphere.color.a = 0.8f;
-    gps_sphere.lifetime = rclcpp::Duration(0, 0);
-    markers.markers.push_back(gps_sphere);
-
-    // GPS label
-    gtsam::Symbol gsym(k);
-    visualization_msgs::msg::Marker gps_label;
-    gps_label.header.stamp = now;
-    gps_label.header.frame_id = map_frame_;
-    gps_label.ns = "gps_labels";
-    gps_label.id = id++;
-    gps_label.type = visualization_msgs::msg::Marker::TEXT_VIEW_FACING;
-    gps_label.action = visualization_msgs::msg::Marker::ADD;
-    gps_label.pose.position.x = pose.translation().x();
-    gps_label.pose.position.y = pose.translation().y();
-    gps_label.pose.position.z = pose.translation().z() + state_scale_ * 2.0;
-    gps_label.pose.orientation.w = 1.0;
-    gps_label.scale.z = state_scale_ * 0.5;
-    gps_label.color.r = 0.8f;
-    gps_label.color.g = 0.2f;
-    gps_label.color.b = 0.8f;
-    gps_label.color.a = 1.0f;
-    gps_label.text = "GPS";
-    gps_label.lifetime = rclcpp::Duration(0, 0);
-    markers.markers.push_back(gps_label);
-  }
-
-  // Render edges from adjacency graph — colored by factor type
-  const auto & adjacency = map_manager_->getAdjacency();
-  for (const auto & [key, neighbors] : adjacency) {
-    gtsam::Pose3 from_pose;
-    try {
-      from_pose = optimized_values.at<gtsam::Pose3>(key);
-    } catch (...) {
-      continue;
-    }
-
-    for (gtsam::Key neighbor : neighbors) {
-      if (neighbor <= key) continue;
-
-      gtsam::Pose3 to_pose;
-      try {
-        to_pose = optimized_values.at<gtsam::Pose3>(neighbor);
-      } catch (...) {
-        continue;
-      }
-
-      std::string edge_owner = map_manager_->getEdgeOwner(key, neighbor);
-      auto edge_color = pluginColor(edge_owner, 0.7f);
-
-      visualization_msgs::msg::Marker line;
-      line.header.stamp = now;
-      line.header.frame_id = map_frame_;
-      line.ns = "edges";
-      line.id = id++;
-      line.type = visualization_msgs::msg::Marker::LINE_STRIP;
-      line.action = visualization_msgs::msg::Marker::ADD;
-      line.pose.orientation.w = 1.0;
-      line.scale.x = line_width_;
-      line.color = edge_color;
-      line.lifetime = rclcpp::Duration(0, 0);
-
-      geometry_msgs::msg::Point p1, p2;
-      p1.x = from_pose.translation().x();
-      p1.y = from_pose.translation().y();
-      p1.z = from_pose.translation().z();
-      p2.x = to_pose.translation().x();
-      p2.y = to_pose.translation().y();
-      p2.z = to_pose.translation().z();
-      line.points.push_back(p1);
-      line.points.push_back(p2);
-      markers.markers.push_back(line);
-    }
-  }
-
-  pub_->publish(markers);
+  if (!msg.markers.empty()) pub_->publish(msg);
 }
 
 }  // namespace eidos
