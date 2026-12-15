@@ -1,0 +1,168 @@
+import type {
+  ExtensionContext,
+  PanelExtensionContext,
+} from "@foxglove/extension";
+type State = {
+  tick: number;
+  scene: string;
+  running: boolean;
+  speed_mps: number;
+  travel_m: number;
+  reason: string;
+  owner: string;
+  end: string;
+  epoch: number;
+  generation: number;
+};
+const topic = "/watosim/state";
+function initPanel(ctx: PanelExtensionContext) {
+  ctx.setDefaultPanelTitle("WATOSim");
+  const host = ctx.panelElement;
+  const root = document.createElement("div");
+  root.style.cssText =
+    "font:13px system-ui;background:#151a21;color:#f6f8fa;padding:14px;overflow:auto;height:100%;box-sizing:border-box";
+  host.appendChild(root);
+  const add = <T extends keyof HTMLElementTagNameMap>(
+    tag: T,
+    text: string,
+    parent: HTMLElement = root,
+  ) => {
+    const e = document.createElement(tag);
+    e.textContent = text;
+    parent.appendChild(e);
+    return e;
+  };
+  const top = add("div", "RING ROAD   /   WATOSim");
+  top.style.cssText =
+    "letter-spacing:1px;font-size:11px;color:#66ddc8;font-weight:650";
+  const clock = add("div", "—");
+  clock.style.cssText = "font:22px ui-monospace,monospace;margin:14px 0 5px";
+  const detail = add("div", "Waiting for /watosim/state");
+  detail.style.cssText = "color:#b9c5d2;margin-bottom:14px";
+  const actions = add("div", "");
+  actions.style.cssText = "display:flex;gap:5px;flex-wrap:wrap";
+  const style =
+    "font:inherit;cursor:pointer;background:#293340;color:#f6f8fa;border:1px solid #475368;border-radius:5px;padding:7px 10px";
+  const presets = add("select", "");
+  presets.style.cssText = style + ";margin:12px 6px 5px 0";
+  presets.setAttribute("aria-label", "Next scenario");
+  for (const [k, v] of Object.entries({
+    junction: "Signalized crossing",
+    reactive: "Reactive traffic",
+    merge: "Lane change",
+    cycle: "Cyclist crossing",
+    fleet: "Fleet",
+    lead: "Follow a car",
+    mixed: "Mixed traffic",
+    crossing: "Pedestrian crossing",
+    off: "No traffic",
+  }))
+    presets.add(new Option(v, k));
+  const buttons: HTMLButtonElement[] = [];
+  let current: State | undefined,
+    busy = false,
+    armed = "",
+    timer: number | undefined;
+  function enable() {
+    const locked = busy || !current || !ctx.callService;
+    for (const b of buttons) {
+      b.disabled = locked;
+      b.style.opacity = locked ? ".45" : "1";
+    }
+    presets.disabled = locked;
+  }
+  function paint(s: State) {
+    if (
+      !s ||
+      typeof s.speed_mps !== "number" ||
+      typeof s.travel_m !== "number" ||
+      !Number.isInteger(s.tick)
+    )
+      return;
+    current = s;
+    clock.textContent =
+      (s.tick / 60).toFixed(2) +
+      " s   ·   " +
+      (3.6 * s.speed_mps).toFixed(1) +
+      " km/h";
+    detail.textContent =
+      s.scene +
+      " · " +
+      s.travel_m.toFixed(1) +
+      " m · " +
+      (s.end || (s.running ? s.reason : "paused")) +
+      " · " +
+      s.owner;
+    enable();
+  }
+  function button(action: string, label: string, parent = actions) {
+    const b = add("button", label, parent);
+    b.style.cssText = style;
+    buttons.push(b);
+    b.onclick = async () => {
+      if (!current || !ctx.callService || busy) return;
+      const key = action + (action === "scene" ? presets.value : "");
+      if (
+        ["reset", "scene"].includes(action) &&
+        current.tick > 0 &&
+        armed !== key
+      ) {
+        armed = key;
+        msg.textContent =
+          "This clears the current trace. Press " +
+          label +
+          " again within 4 s to confirm.";
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          armed = "";
+          msg.textContent = "";
+        }, 4000);
+        return;
+      }
+      window.clearTimeout(timer);
+      armed = "";
+      busy = true;
+      enable();
+      msg.textContent = "";
+      try {
+        const ans = await ctx.callService(
+          "/watosim/control",
+          action === "scene" ? { action, scene: presets.value } : { action },
+        );
+        paint(ans as State);
+      } catch (e) {
+        msg.textContent = String(e);
+      } finally {
+        busy = false;
+        enable();
+      }
+    };
+    return b;
+  }
+  button("play", "Drive").style.cssText +=
+    ";background:#66ddc8;color:#10211e;border-color:#66ddc8;font-weight:600";
+  button("pause", "Pause");
+  button("step", "Step");
+  button("reset", "Reset");
+  button("scene", "Load scene", root);
+  const msg = add("div", "");
+  msg.style.cssText = "color:#ffcb88;font-size:12px;margin-top:8px";
+  enable();
+  ctx.watch("currentFrame");
+  ctx.subscribe([{ topic }]);
+  ctx.onRender = (render, done) => {
+    try {
+      for (const m of render.currentFrame ?? [])
+        if (m.topic === topic) paint(m.message as State);
+    } finally {
+      done();
+    }
+  };
+  return () => {
+    window.clearTimeout(timer);
+    root.remove();
+  };
+}
+export function activate(extensionContext: ExtensionContext): void {
+  extensionContext.registerPanel({ name: "WATOSim controls", initPanel });
+}
