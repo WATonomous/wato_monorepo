@@ -30,6 +30,10 @@ Use Python 3.11 through [uv](https://docs.astral.sh/uv/), a desktop browser with
 
 The initial view is paused. One browser session and the optional Foxglove controller share the simulation clock. Save your run before pressing **R**, changing traffic or applying a scene. Stop the server with **Ctrl+C**. If the ports are busy, change both port numbers and open the corresponding addresses.
 
+## Run EVE in closed loop
+
+Use the [v2.6 ROS 2 guide](docs/eve.md) for the eight-camera BEVFusion drive or the LiDAR-only barrier test. Both run WATO’s localization, world model, behaviour tree, lattice and trajectory planners and selected controller against the simulated vehicle. You can inspect the ROS recording in Foxglove. The normal browser drive stays independent of ROS.
+
 ## WATonomous branding
 
 Reality View, the full circuit and the survey share [WATonomous blue](https://github.com/WATonomous/wato_website_v2/blob/main/tailwind.config.js#L26-L47) (`#1F5D96`) and the [team website’s Styrene A typeface](https://github.com/WATonomous/wato_website_v2/blob/main/components/Layout.tsx#L9-L31). The header switches from the full wordmark to the W mark on small screens.

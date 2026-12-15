@@ -36,6 +36,10 @@ micromamba run -n watosim-chrono python -m watosim run ringroad-crossing \
   --physics chrono --seed 37 --out runs/chrono
 ```
 
+## EVE closed loop
+
+For ROS 2 perception through control, use the [EVE integration guide](eve.md). The guide includes WATO BEVFusion, Eidos, the world model and behaviour tree, lattice and trajectory planning, and a choice of controller. The shorter controller-only exercise below isolates a different question.
+
 ## Isolated ROS 2 controller bridge
 
 Use an offline Linux container with ROS 2 Jazzy, WATOSim, `rclpy`, `ackermann_msgs`, `behaviour_msgs`, `wato_trajectory_msgs` and the compiled WATO controller already installed and sourced. Supply your own image as `WATO_IMAGE`. Its entrypoint must source the ROS and WATO environments before running the supplied command.

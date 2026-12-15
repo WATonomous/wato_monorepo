@@ -28,3 +28,9 @@ reports/
 
 # Local WATonomous typography for Reality View
 .wato-fonts/
+
+# Private EVE exports and GPU-specific TensorRT engines
+.eve-engines/
+*.plan
+*.onnx
+resnet50_trt11_int8*/

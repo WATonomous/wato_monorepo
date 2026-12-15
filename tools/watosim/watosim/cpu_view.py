@@ -58,7 +58,8 @@ class PreviewScene:
             np.column_stack([g.means, g.opacity, g.covariance.reshape(-1, 9), g.rgb / 255]), "f"
         )
 
-    def render(self, c2w, K, width, height):
+    def raster(self, c2w, K, width, height):
+        """Return a NumPy raster of premultiplied RGB, opacity and optical depth."""
         if (
             np.shape(c2w) != (4, 4)
             or np.shape(K) != (3, 3)
@@ -76,9 +77,12 @@ class PreviewScene:
             height,
             out,
         )
+        return out
+
+    def render(self, c2w, K, width, height):
         import torch
 
-        t = torch.from_numpy(out)
+        t = torch.from_numpy(self.raster(c2w, K, width, height))
         return t[:, :, :3], t[:, :, 3:4], t[:, :, 4]
 
     def layers(self, c2w, K, gate):
