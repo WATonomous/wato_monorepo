@@ -1,0 +1,398 @@
+.survey {
+  --ui: #191e25;
+  --edge: #303741;
+  --accent: #66ddc8;
+  --secondary: #a6b1bf;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: #0c1015;
+  color: #f6f8fa;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.survey :is(header, .locationLabel, .surveyTools, a, button, .transport > div) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.survey header {
+  height: 46px;
+  flex: none;
+  justify-content: flex-start;
+  padding: 0 14px;
+  gap: 16px;
+  background: var(--ui);
+  border-bottom: 1px solid var(--edge);
+}
+.survey .brand {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.survey .brand img {
+  width: 36px;
+  height: 36px;
+}
+.survey .brand span {
+  display: inline;
+}
+.survey .locationLabel {
+  font-weight: 500;
+  border-left: 1px solid #3a434e;
+  padding-left: 16px;
+  height: 21px;
+}
+.survey header a {
+  margin-left: auto;
+  text-decoration: none;
+}
+#viewer {
+  flex: 1;
+  margin: 4px;
+  min-height: 0;
+  background: #12161c;
+  display: flex;
+  flex-direction: column;
+}
+#viewer:fullscreen {
+  margin: 0;
+}
+.survey svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.survey .surveyTools {
+  padding: 0 7px 0 12px;
+  height: 36px;
+  flex: none;
+  background: var(--ui);
+  border-bottom: 1px solid var(--edge);
+  gap: 4px;
+}
+.survey :is(.locationLabel, .surveyTools) > svg {
+  color: var(--secondary);
+}
+.survey .space {
+  flex: 1;
+}
+.survey h1 {
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  margin: 0 6px 0 4px;
+}
+#extent,
+#how {
+  font-size: 12px;
+  color: var(--secondary);
+}
+#how {
+  margin-right: 9px;
+}
+.survey :is(button, a, select) {
+  color: #d5dce4;
+  font: inherit;
+  justify-content: center;
+  background: none;
+  border: 0;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.survey .surveyTools select {
+  color-scheme: dark;
+  border: 1px solid var(--edge);
+  background-color: var(--ui);
+  max-width: min(45vw, 210px);
+}
+.survey :is(button, select, a):not(:disabled):hover {
+  color: white;
+  background: #303943;
+}
+.survey :is(button, select, input, a):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.survey :disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#viewer #reset {
+  font-size: 12px;
+  height: 28px;
+  width: auto;
+  border: 0;
+}
+#viewer:fullscreen .enter,
+#viewer:not(:fullscreen) .leave,
+#go.playing .playIcon,
+#go:not(.playing) .pauseIcon {
+  display: none;
+}
+#road {
+  position: relative;
+  flex: 1;
+  display: block;
+  min-height: 0;
+  overflow: hidden;
+  background: #10151b;
+  cursor: grab;
+  touch-action: none;
+}
+#road:active {
+  cursor: grabbing;
+}
+#windows,
+#windows canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#meta,
+#busy {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 4px;
+  color: white;
+  background: #0e131ad9;
+  border: 1px solid #ffffff26;
+  pointer-events: none;
+  user-select: none;
+  font-size: 12px;
+  font-weight: 500;
+}
+#meta {
+  left: 12px;
+  top: 12px;
+}
+#region {
+  color: var(--accent);
+  border-left: 1px solid #ffffff48;
+  padding-left: 10px;
+}
+#busy {
+  top: 50%;
+  left: 50%;
+  width: max-content;
+  max-width: 90%;
+  transform: translate(-50%, -50%);
+  line-height: 1.5;
+}
+.survey footer {
+  flex: none;
+  display: block;
+  padding: 8px 14px 4px;
+  background: var(--ui);
+  border-top: 1px solid var(--edge);
+}
+#bands {
+  display: flex;
+  height: 22px;
+  align-items: stretch;
+  gap: 2px;
+}
+#bands button {
+  height: 100%;
+  min-width: 0;
+  padding: 0;
+  border-radius: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #b9c5d2;
+  background: #2b343f;
+}
+#bands button.current {
+  color: #87f2df;
+  background: #204641;
+}
+#bands button:hover {
+  background: #355955;
+  color: white;
+}
+.survey .seekTrack {
+  position: relative;
+}
+#seekPreview {
+  position: absolute;
+  z-index: 15;
+  bottom: 100%;
+  transform: translateX(-50%);
+  padding: 5px 8px;
+  border-radius: 3px;
+  background: #0c1015;
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.survey #seek {
+  position: relative;
+  opacity: 1;
+  --progress: 0%;
+  display: block;
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  cursor: ew-resize;
+  appearance: none;
+  border: 0;
+  background: linear-gradient(
+      to right,
+      var(--accent) var(--progress),
+      #45505e var(--progress)
+    )
+    center / 100% 3px no-repeat;
+}
+.survey #seek::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.survey #seek::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: none;
+  background: var(--accent);
+}
+.survey .transport {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  height: 35px;
+  align-items: center;
+}
+.survey .settings {
+  justify-self: end;
+}
+.survey .actions button {
+  width: 32px;
+  height: 32px;
+}
+.survey .actions svg {
+  width: 18px;
+  height: 18px;
+}
+.survey .times {
+  font:
+    12px ui-monospace,
+    monospace;
+}
+#duration {
+  color: var(--secondary);
+}
+#go {
+  color: var(--accent);
+  background: #203b3c;
+  border-radius: 50%;
+}
+#go svg {
+  fill: currentColor;
+  stroke-width: 1.5;
+}
+#go:hover {
+  background: #2c5654;
+}
+#loop[aria-pressed="true"] {
+  color: var(--accent);
+  background: #203b3c;
+}
+#rate {
+  min-width: 66px;
+  padding: 0 4px;
+  background-color: #262f39;
+}
+#rate option {
+  background: var(--ui);
+}
+@media (max-width: 730px) {
+  #how,
+  #reset span {
+    display: none;
+  }
+  .survey header {
+    gap: 10px;
+    padding: 0 9px;
+  }
+  .survey .locationLabel {
+    padding-left: 10px;
+  }
+  .survey footer {
+    padding: 6px 7px 4px;
+  }
+}
+@media (max-width: 540px) {
+  .survey .brand strong,
+  #extent {
+    display: none;
+  }
+  .survey .surveyTools,
+  .survey .transport > div {
+    gap: 1px;
+  }
+  .survey .times {
+    flex-direction: column;
+    align-items: flex-start;
+    font-size: 11px;
+  }
+  .survey .transport {
+    height: 39px;
+  }
+  #viewer #time {
+    font-size: 11px;
+  }
+  #duration {
+    font-size: 10px;
+  }
+  #rate {
+    min-width: 55px;
+    font-size: 12px;
+    padding: 0 1px;
+  }
+  #meta {
+    left: 8px;
+    top: 8px;
+  }
+}
+@media (max-width: 375px) {
+  #bands button {
+    font-size: 10px;
+  }
+  .survey h1 {
+    font-size: 12px;
+  }
+  .survey .surveyTools {
+    padding-inline: 6px;
+  }
+}
+@media (max-height: 490px) {
+  .survey header {
+    height: 36px;
+  }
+  .survey .surveyTools {
+    height: 31px;
+  }
+  .survey footer {
+    padding-block: 4px;
+  }
+  #bands {
+    height: 18px;
+  }
+}

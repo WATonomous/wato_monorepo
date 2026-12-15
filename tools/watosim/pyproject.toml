@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "watosim"
+version = "2.1.0a1"
+description = "Interactive Ring Road driving, closed-loop simulation and sensor experiments"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26,<3", "pillow>=10,<14", "mcap>=1.2,<2", "mcap-ros2-support>=0.5,<1"]
+
+[project.optional-dependencies]
+scene = ["usd-core>=25.5,<27"]
+drive = ["scipy>=1.11,<2", "embreex>=4.4,<5", "pyproj>=3.6,<4"]
+reality = ["scipy>=1.11,<2", "opencv-python-headless>=4.9,<6", "pycolmap>=4.2.1,<4.3"]
+observer = ["scipy>=1.11,<2", "opencv-python-headless>=4.9,<6", "packaging>=23"]
+sumo = ["eclipse-sumo>=1.23,<2", "traci>=1.23,<2", "sumolib>=1.23,<2"]
+forecast = ["torch>=2.4,<3"]
+live = ["foxglove-sdk==0.32.2", "websockets>=15,<16"]
+dev = ["pytest>=8,<10", "ruff>=0.9"]
+
+[project.scripts]
+watosim = "watosim.cli:main"
+
+[tool.setuptools]
+packages = ["watosim"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+watosim = ["data/*.osm", "data/*.txt", "scenarios/*.json", "native/*.cpp", "web/*", "assets/*.npz", "assets/*.jpg", "assets/*.png", "assets/CHRONO-LICENSE"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "C4", "UP"]

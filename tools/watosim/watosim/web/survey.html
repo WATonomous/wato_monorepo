@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Ring Road · Extended view · WATOSim</title>
+    <link rel="icon" type="image/png" href="/wato-mark.png" />
+    <link
+      rel="preload"
+      as="font"
+      href="/inter.woff2"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/survey.css" />
+    <script type="module" src="/survey.js"></script>
+  </head>
+  <body class="survey">
+    <header>
+      <div class="brand">
+        <img src="/wato-mark.png" alt="WATonomous" />
+        <strong>WATO<span>Sim</span></strong>
+      </div>
+      <div class="locationLabel">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z" />
+          <circle cx="12" cy="10" r="3" />
+        </svg>
+        Ring Road
+      </div>
+      <a href="/">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="m10 5-7 7 7 7m-7-7h18" />
+        </svg>
+        Simulator
+      </a>
+    </header>
+    <section id="viewer" aria-label="Ring Road observer">
+      <div class="surveyTools">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="5" width="13" height="14" rx="2" />
+          <path d="m15 10 7-4v12l-7-4Z" />
+        </svg>
+        <h1
+          title="Follow the registered camera path. Driving is available in the simulator."
+        >
+          Extended view
+        </h1>
+        <span id="extent"></span>
+        <div class="space"></div>
+        <span id="how">Drag to look · Scroll to zoom</span>
+        <button id="out" title="Zoom out" aria-label="Zoom out">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 12h14" />
+          </svg>
+        </button>
+        <button id="in" title="Zoom in" aria-label="Zoom in">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 12h14M12 5v14" />
+          </svg>
+        </button>
+        <button
+          id="reset"
+          title="Recenter camera (R)"
+          aria-label="Recenter camera"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="7.5" />
+            <circle cx="12" cy="12" r="2.2" />
+            <path d="M12 1v3m0 16v3M1 12h3m16 0h3" />
+          </svg>
+          <span>Recenter</span>
+        </button>
+        <button id="expand" hidden title="Full screen" aria-label="Full screen">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="enter" d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6" />
+            <path class="leave" d="M9 3v6H3m12-6v6h6M9 21v-6H3m12 6v-6h6" />
+          </svg>
+        </button>
+      </div>
+      <main id="road">
+        <div id="windows"></div>
+        <div id="meta" hidden>
+          <span id="pos"></span><span id="region"></span>
+        </div>
+        <div id="busy" role="status">Preparing views</div>
+      </main>
+      <footer>
+        <nav id="bands" aria-label="Jump to scene"></nav>
+        <div class="seekTrack">
+          <input
+            id="seek"
+            type="range"
+            value="0"
+            min="0"
+            max="1"
+            step="1"
+            aria-label="Observer timeline"
+            disabled
+          />
+          <span id="seekPreview" aria-hidden="true" hidden></span>
+        </div>
+        <div class="transport">
+          <div class="times">
+            <span id="time">00:00.000</span>
+            <span id="duration"></span>
+          </div>
+          <div class="actions">
+            <button
+              id="back"
+              title="Previous frame (←)"
+              aria-label="Previous frame"
+              disabled
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 5v14m14-14v14L9 12Z" />
+              </svg>
+            </button>
+            <button id="go" title="Play (Space)" aria-label="Play" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path class="playIcon" d="M7 4v16l13-8Z" />
+                <path class="pauseIcon" d="M6 5h4v14H6Zm8 0h4v14h-4Z" />
+              </svg>
+            </button>
+            <button
+              id="forward"
+              title="Next frame (→)"
+              aria-label="Next frame"
+              disabled
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M19 5v14M5 5v14l10-7Z" />
+              </svg>
+            </button>
+          </div>
+          <div class="settings">
+            <button
+              id="loop"
+              aria-pressed="false"
+              title="Loop playback"
+              aria-label="Loop playback"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M3 11V9a4 4 0 0 1 4-4h13m-3-3 3 3-3 3m4 5v2a4 4 0 0 1-4 4H4m3 3-3-3 3-3"
+                />
+              </svg>
+            </button>
+            <select
+              id="rate"
+              aria-label="Playback speed"
+              title="Playback speed"
+            >
+              <option value=".25">0.25×</option>
+              <option value=".5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2×</option>
+            </select>
+          </div>
+        </div>
+      </footer>
+    </section>
+  </body>
+</html>

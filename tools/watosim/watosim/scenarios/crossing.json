@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "name": "crossing",
+  "duration": 9,
+  "seed": 37,
+  "map": "polyline",
+  "centerline": [
+    [
+      -40,
+      0
+    ],
+    [
+      0,
+      0
+    ],
+    [
+      220,
+      0
+    ]
+  ],
+  "ego": {
+    "s": 40,
+    "speed": 7.5,
+    "cruise": 7.5
+  },
+  "actors": [
+    {
+      "id": "parked",
+      "kind": "van",
+      "s": 63,
+      "offset": -3.1
+    },
+    {
+      "id": "bike",
+      "kind": "cyclist",
+      "s": 71,
+      "offset": -6,
+      "heading_deg": 90,
+      "speed": 2,
+      "start": 1.1,
+      "stop": 7
+    }
+  ]
+}

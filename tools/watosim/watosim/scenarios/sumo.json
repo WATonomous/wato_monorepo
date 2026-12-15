@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "name": "sumo",
+  "duration": 9,
+  "seed": 37,
+  "map": "polyline",
+  "centerline": [
+    [
+      -40,
+      0
+    ],
+    [
+      0,
+      0
+    ],
+    [
+      220,
+      0
+    ]
+  ],
+  "ego": {
+    "s": 40,
+    "speed": 6,
+    "cruise": 7
+  },
+  "actors": [
+    {
+      "id": "front",
+      "kind": "car",
+      "s": 64,
+      "speed": 4
+    },
+    {
+      "id": "following",
+      "kind": "car",
+      "s": 26,
+      "speed": 6.5
+    }
+  ],
+  "traffic": "sumo"
+}

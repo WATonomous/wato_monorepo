@@ -1,0 +1,391 @@
+.edHead,
+.edLabel,
+.edButtons,
+.addLine,
+#tabs,
+#roster button,
+.metric {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.edHead {
+  padding: 13px 16px 9px;
+  font-size: 15px;
+  letter-spacing: -0.2px;
+}
+#drawer button {
+  font-size: 13px;
+  background: #282f39;
+  padding: 7px 10px;
+  border-radius: 6px;
+}
+#drawer #dismiss {
+  font-size: 23px;
+  background: transparent;
+  padding: 0 4px;
+  color: #b2b8be;
+}
+#tabs {
+  padding: 0 15px;
+  gap: 18px;
+  border-bottom: 1px solid var(--line);
+  justify-content: flex-start;
+}
+#drawer #tabs button {
+  background: none;
+  border-radius: 0;
+  color: #abb0b9;
+  padding: 8px 0 10px;
+  border-bottom: 2px solid transparent;
+}
+#drawer #tabs .chosen {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+#inspector {
+  padding: 0 15px 14px;
+  overflow: auto;
+  scrollbar-width: thin;
+  flex: 1;
+  min-height: 90px;
+}
+.edLabel {
+  margin: 15px 0 9px;
+  line-height: 18px;
+}
+.edLabel span,
+#drawer small {
+  color: #aeb4bd;
+  font-weight: 400;
+  font-size: 12px;
+}
+#drawer #roster button {
+  width: 100%;
+  border: 1px solid transparent;
+  background: none;
+  padding: 6px 7px;
+  text-align: left;
+}
+#roster b {
+  font-weight: 500;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+#roster i {
+  width: 9px;
+  height: 9px;
+  border: 1px solid #ffffff55;
+  flex: none;
+  border-radius: 3px;
+}
+#drawer #roster button.sel {
+  background: #2d3238;
+  border-color: #424b53;
+  color: white;
+}
+#drawer button:hover:not(:disabled),
+#drawer #roster button:hover {
+  background: #353a40;
+}
+#drawer input,
+#drawer select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  background: #10151b;
+  border: 1px solid #353a40;
+  border-radius: 5px;
+  color: #f0f1f5;
+  font:
+    12px Inter,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  padding: 6px 7px;
+  height: 32px;
+  margin: 5px 0 0;
+}
+#drawer input[type="color"] {
+  padding: 4px;
+}
+#drawer input[type="checkbox"] {
+  height: 16px;
+  width: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+#drawer label {
+  display: block;
+  font-size: 12px;
+  color: #b9bfc7;
+  min-width: 0;
+}
+#drawer .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 11px;
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+#drawer .addLine {
+  margin: 10px 0 0;
+}
+#drawer .addLine select {
+  margin: 0;
+  flex: 1;
+}
+#drawer .addLine button {
+  border: 1px solid #3c605d;
+  color: var(--accent);
+  min-width: 85px;
+  background: var(--active);
+}
+#drawer #props {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+}
+#drawer #removeActor {
+  color: #fba4a4;
+  font-size: 12px;
+  background: transparent;
+  padding: 2px;
+}
+#drawer #centerActor {
+  padding: 3px 7px;
+  font-size: 12px;
+}
+#drawer .note {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 6px 0;
+  line-height: 1.4;
+}
+#edBottom {
+  padding: 9px 15px;
+  border-top: 1px solid var(--line);
+}
+#edMsg {
+  font-size: 12px;
+  color: #bec5ce;
+  line-height: 1.4;
+}
+#edMsg:not(:empty) {
+  margin-bottom: 8px;
+}
+#edMsg.bad {
+  color: #ff9b93;
+}
+#drawer #apply {
+  color: #18191c;
+  background: var(--accent);
+  height: 33px;
+  flex: 1;
+}
+#drawer #undo {
+  border: 1px solid #3c4047;
+  height: 33px;
+}
+.metric {
+  border-bottom: 1px solid var(--line);
+  padding: 8px 0;
+  font-size: 12px;
+  color: #b7bec7;
+}
+.metric b {
+  font-variant-numeric: tabular-nums;
+  color: #f3f4f5;
+}
+#handles {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+}
+#handles button {
+  position: absolute;
+  background: #15191edb;
+  white-space: nowrap;
+  max-width: 144px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 4px 7px;
+  color: white;
+  font-size: 11px;
+  transform: translate(-50%, -106%);
+  border: 1px solid #ffffff3b;
+  pointer-events: auto;
+  cursor: move;
+  touch-action: none;
+}
+#handles button.selected {
+  background: var(--accent);
+  color: #171818;
+}
+#drawer {
+  flex: none;
+  width: clamp(288px, 23vw, 348px);
+  margin-right: 4px;
+}
+.edHead {
+  padding: 0 6px 0 12px;
+  gap: 6px;
+}
+.edHead h2 {
+  font-size: 13px;
+}
+#drawer #dismiss {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+}
+#drawer #dismiss:hover {
+  background: var(--hover);
+}
+#tabs {
+  height: 35px;
+  flex: none;
+  gap: 0;
+  padding: 0;
+}
+#drawer #tabs button {
+  border-bottom: 0;
+  height: 100%;
+  padding: 0 12px;
+  flex: 1;
+  box-shadow: none;
+  font-size: 12px;
+}
+#drawer #tabs .chosen {
+  box-shadow: inset 0 -2px var(--accent);
+}
+#drawer button {
+  border-radius: 4px;
+  font-size: 12px;
+}
+#drawer #roster button.sel {
+  background: var(--active);
+  border-color: #37615c;
+}
+#drawer .edLabel b {
+  font-weight: 580;
+}
+#drawer #apply:hover:enabled {
+  background: #8fefdf;
+}
+#drawer .fields input {
+  cursor: text;
+}
+#drawer .fields input[type="color"] {
+  cursor: pointer;
+}
+#drawer #inspector {
+  overscroll-behavior: contain;
+}
+#drawer input:focus,
+#drawer select:focus {
+  outline: 1px solid var(--accent);
+}
+#handles button {
+  height: 23px;
+  cursor: grab;
+  box-shadow: 0 1px 5px #0006;
+}
+#handles button:active {
+  cursor: grabbing;
+}
+#handles button.selected {
+  z-index: 1;
+}
+#scene.placing {
+  cursor: crosshair !important;
+}
+#scene.placing #handles button {
+  pointer-events: none;
+}
+#runsTab a {
+  color: var(--accent);
+  font-size: 12px;
+}
+#drawer #runsTab button {
+  background: var(--active);
+  color: var(--accent);
+}
+#drawer #runsTab button:hover {
+  background: #345552;
+}
+#edBottom {
+  padding: 11px 14px;
+}
+#drawer:has(#runsTab:not([hidden])) #edBottom:has(#edMsg:empty) {
+  display: none;
+}
+#drawer:has(#runsTab:not([hidden])) .edButtons {
+  display: none;
+}
+#edBottom #edMsg:empty {
+  display: none;
+}
+#drawer #undo svg {
+  width: 14px;
+}
+@media (max-width: 780px) {
+  #drawer {
+    order: 2;
+    width: 100%;
+    height: 52%;
+    margin-right: 0;
+  }
+  #drawer .edHead {
+    display: none;
+  }
+  #drawer #tabs {
+    padding-right: 36px;
+  }
+  #drawer {
+    position: relative;
+  }
+  #drawer .edHead {
+    display: flex;
+    position: absolute;
+    top: 0;
+    right: 0;
+    height: 34px;
+    border: 0;
+    background: transparent;
+  }
+  #drawer .edHead :is(h2, .spacer, i:first-child:not(button i)) {
+    display: none;
+  }
+  #drawer #edBottom {
+    padding-block: 6px;
+  }
+  #drawer #inspector {
+    min-height: 35px;
+  }
+  #edMsg:not(:empty) {
+    margin-bottom: 4px;
+  }
+  #drawer .edLabel {
+    margin-block: 8px 6px;
+  }
+  #edBottom:has(.edButtons) #edMsg {
+    font-size: 11px;
+  }
+  #drawer #undo,
+  #drawer #apply {
+    height: 28px;
+  }
+  .editing #right {
+    display: none !important;
+  }
+  .editing #workspace[data-focus] #reality {
+    display: flex;
+  }
+}
