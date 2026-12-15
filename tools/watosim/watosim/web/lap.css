@@ -1,6 +1,6 @@
 .lap {
   font-variant-numeric: tabular-nums;
-  --measured: #66ddc8;
+  --measured: #95c6f5;
   --inferred: #efb56b;
   --window: #c996ff;
 }
@@ -30,7 +30,7 @@
 .lap header a {
   height: 30px;
   padding: 0 9px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .lap .light {
   color: var(--muted);
@@ -170,7 +170,7 @@
   justify-content: center;
   gap: 14px;
   font-size: 11px;
-  color: #c2cddb;
+  color: var(--muted);
 }
 #legendRow i {
   width: 10px;
@@ -199,12 +199,12 @@
 #statistics {
   padding: 2px 14px;
   font-size: 12px;
-  color: #b6c3d3;
+  color: var(--muted);
 }
 #statistics > div {
   height: 33px;
   justify-content: space-between;
-  border-bottom: 1px solid #2a313a;
+  border-bottom: 1px solid var(--line);
 }
 #statistics output {
   font: 12px var(--mono);
@@ -246,7 +246,7 @@
   cursor: ew-resize;
 }
 #strip:focus-within {
-  outline: 1px solid var(--accent);
+  outline: 1px solid var(--accent-text);
 }
 #thumb {
   pointer-events: none;
@@ -287,7 +287,7 @@
   color: var(--muted);
 }
 #clock i {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 #driveLap {
   height: 32px;
@@ -315,7 +315,7 @@
   touch-action: none;
 }
 #pedals button:active {
-  background: #275953;
+  background: var(--accent);
 }
 #pedals:not([hidden]) ~ * {
   pointer-events: none;
@@ -326,7 +326,7 @@
 #helpLap {
   width: min(94vw, 428px);
   background: var(--panel);
-  border: 1px solid #394451;
+  border: 1px solid var(--line);
   padding: 16px 21px;
   color: var(--fg);
   border-radius: 8px;
@@ -346,7 +346,7 @@
 #helpLap dd {
   font: 12px var(--mono);
   text-align: right;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 #helpLap p {
   font-size: 12px;
@@ -354,7 +354,7 @@
   line-height: 1.5;
 }
 #helpLap a {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 @media (max-width: 945px) {
   .transport {
@@ -414,9 +414,6 @@
   }
   #clockTime,
   #station label {
-    display: none;
-  }
-  .lap .brand strong {
     display: none;
   }
   #station {
@@ -556,7 +553,10 @@
 @media (max-width: 480px) {
   .lap header b,
   .lap header .divide,
-  .lap header > svg {
+  .lap header > i {
     display: none;
   }
+}
+.lap .brand strong {
+  display: block;
 }

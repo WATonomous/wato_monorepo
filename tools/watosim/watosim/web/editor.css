@@ -17,7 +17,7 @@
 }
 #drawer button {
   font-size: 13px;
-  background: #282f39;
+  background: var(--hover);
   padding: 7px 10px;
   border-radius: 6px;
 }
@@ -41,7 +41,7 @@
   border-bottom: 2px solid transparent;
 }
 #drawer #tabs .chosen {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
 #inspector {
@@ -83,13 +83,13 @@
   border-radius: 3px;
 }
 #drawer #roster button.sel {
-  background: #2d3238;
-  border-color: #424b53;
+  background: var(--active);
+  border-color: var(--blue-hover);
   color: white;
 }
 #drawer button:hover:not(:disabled),
 #drawer #roster button:hover {
-  background: #353a40;
+  background: var(--line);
 }
 #drawer input,
 #drawer select {
@@ -97,12 +97,10 @@
   max-width: 100%;
   min-width: 0;
   background: #10151b;
-  border: 1px solid #353a40;
+  border: 1px solid var(--line);
   border-radius: 5px;
   color: #f0f1f5;
-  font:
-    12px Inter,
-    sans-serif;
+  font: 12px var(--font);
   font-variant-numeric: tabular-nums;
   padding: 6px 7px;
   height: 32px;
@@ -120,7 +118,7 @@
 #drawer label {
   display: block;
   font-size: 12px;
-  color: #b9bfc7;
+  color: var(--muted);
   min-width: 0;
 }
 #drawer .check {
@@ -144,9 +142,9 @@
   margin-bottom: 10px;
 }
 #drawer .weatherPresets button[aria-pressed="true"] {
-  box-shadow: inset 0 0 0 1px #37615c;
-  background: var(--active);
-  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--blue-hover);
+  background: var(--accent);
+  color: var(--fg);
 }
 .weatherGrid {
   display: grid;
@@ -154,7 +152,7 @@
   align-items: center;
   gap: 5px 10px;
   font-size: 12px;
-  color: #b9bfc7;
+  color: var(--muted);
 }
 .weatherGrid.timed {
   margin-top: 10px;
@@ -176,8 +174,8 @@
   flex: 1;
 }
 #drawer .addLine button {
-  border: 1px solid #3c605d;
-  color: var(--accent);
+  border: 1px solid var(--blue-hover);
+  color: var(--accent-text);
   min-width: 85px;
   background: var(--active);
 }
@@ -218,7 +216,7 @@
   color: #ff9b93;
 }
 #drawer #apply {
-  color: #18191c;
+  color: var(--fg);
   background: var(--accent);
   height: 33px;
   flex: 1;
@@ -261,7 +259,7 @@
 }
 #handles button.selected {
   background: var(--accent);
-  color: #171818;
+  color: var(--fg);
 }
 #drawer {
   flex: none;
@@ -298,7 +296,9 @@
   font-size: 12px;
 }
 #drawer #tabs .chosen {
-  box-shadow: inset 0 -2px var(--accent);
+  box-shadow: inset 0 -3px var(--accent);
+  background: var(--active);
+  color: var(--fg);
 }
 #drawer button {
   border-radius: 4px;
@@ -306,13 +306,13 @@
 }
 #drawer #roster button.sel {
   background: var(--active);
-  border-color: #37615c;
+  border-color: var(--blue-hover);
 }
 #drawer .edLabel b {
-  font-weight: 580;
+  font-weight: 500;
 }
 #drawer #apply:hover:enabled {
-  background: #8fefdf;
+  background: var(--active);
 }
 #drawer .fields input {
   cursor: text;
@@ -325,7 +325,7 @@
 }
 #drawer input:focus,
 #drawer select:focus {
-  outline: 1px solid var(--accent);
+  outline: 1px solid var(--focus);
 }
 #handles button {
   height: 23px;
@@ -345,15 +345,15 @@
   pointer-events: none;
 }
 #runsTab a {
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12px;
 }
 #drawer #runsTab button {
   background: var(--active);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 #drawer #runsTab button:hover {
-  background: #345552;
+  background: var(--accent);
 }
 #edBottom {
   padding: 11px 14px;

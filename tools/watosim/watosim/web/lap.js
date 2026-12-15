@@ -8,7 +8,10 @@ let road, state, view, auto = true, playing = false, chase = true, splats = true
 let previous = 0, credit = 0, request = false, queued, cloud = [], redraw = true, start, dragging = false;
 const keys = new Set(), strip = $('coverage'), map = $('loop'), jump = $('jump');
 const scan = createCloud($('lapCloud'));
-const measured = '#66ddc8', inferred = '#efb56b', windowColor = '#c996ff';
+const palette = getComputedStyle(document.body);
+const swatch = (name) => palette.getPropertyValue('--' + name).trim();
+const measured = swatch('measured'), inferred = swatch('inferred'), windowColor = swatch('window');
+const markerColor = swatch('accent');
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const meters = (m) => m.toFixed(1) + ' m';
 const redrawView = () => (redraw = true);
@@ -127,8 +130,10 @@ function layout()
     g.translate(x, y);
     g.beginPath();
     g.arc(0, 0, 12, 0, 2 * Math.PI);
-    g.fillStyle = '#3172ad99';
+    g.fillStyle = markerColor;
+    g.globalAlpha = 0.6;
     g.fill();
+    g.globalAlpha = 1;
     g.rotate(Math.atan2(dy, dx));
     g.beginPath();
     g.moveTo(10, 0);
@@ -139,7 +144,7 @@ function layout()
     g.strokeStyle = 'white';
     g.lineWidth = 1.5;
     g.stroke();
-    g.fillStyle = '#4f9bff';
+    g.fillStyle = markerColor;
     g.fill();
     g.restore();
   };
@@ -493,7 +498,7 @@ try {
   $('support').textContent = pct + '% measured';
   $('coverageSummary').textContent = 'A height measurement exists somewhere across the road at ' + pct +
     '% of the divider. The rest uses inferred grade. The badge shows the source at the nearest sample to EVE. Eight dots mark stop lines.';
-  view = buildLapView(road, redrawView);
+  view = buildLapView(road, redrawView, {measured, inferred});
   await send({
     reset: true,
     station: start,

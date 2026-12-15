@@ -1,14 +1,10 @@
 .survey {
-  --ui: #191e25;
-  --edge: #303741;
-  --accent: #66ddc8;
-  --secondary: #a6b1bf;
   display: flex;
   flex-direction: column;
   height: 100dvh;
-  background: #0c1015;
-  color: #f6f8fa;
-  font-size: 13px;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px var(--font);
   font-variant-numeric: tabular-nums;
 }
 .survey :is(header, .locationLabel, .surveyTools, a, button, .transport > div) {
@@ -22,24 +18,12 @@
   justify-content: flex-start;
   padding: 0 14px;
   gap: 16px;
-  background: var(--ui);
-  border-bottom: 1px solid var(--edge);
-}
-.survey .brand {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.survey .brand img {
-  width: 36px;
-  height: 36px;
-}
-.survey .brand span {
-  display: inline;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
 }
 .survey .locationLabel {
   font-weight: 500;
-  border-left: 1px solid #3a434e;
+  border-left: 1px solid var(--line);
   padding-left: 16px;
   height: 21px;
 }
@@ -51,7 +35,7 @@
   flex: 1;
   margin: 4px;
   min-height: 0;
-  background: #12161c;
+  background: var(--panel);
   display: flex;
   flex-direction: column;
 }
@@ -72,12 +56,12 @@
   padding: 0 7px 0 12px;
   height: 36px;
   flex: none;
-  background: var(--ui);
-  border-bottom: 1px solid var(--edge);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
   gap: 4px;
 }
 .survey :is(.locationLabel, .surveyTools) > svg {
-  color: var(--secondary);
+  color: var(--muted);
 }
 .survey .space {
   flex: 1;
@@ -91,13 +75,13 @@
 #extent,
 #how {
   font-size: 12px;
-  color: var(--secondary);
+  color: var(--muted);
 }
 #how {
   margin-right: 9px;
 }
 .survey :is(button, a, select) {
-  color: #d5dce4;
+  color: var(--accent-text);
   font: inherit;
   justify-content: center;
   background: none;
@@ -111,16 +95,16 @@
 }
 .survey .surveyTools select {
   color-scheme: dark;
-  border: 1px solid var(--edge);
-  background-color: var(--ui);
+  border: 1px solid var(--line);
+  background-color: var(--surface);
   max-width: min(45vw, 210px);
 }
 .survey :is(button, select, a):not(:disabled):hover {
   color: white;
-  background: #303943;
+  background: var(--hover);
 }
 .survey :is(button, select, input, a):focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-text);
   outline-offset: -1px;
 }
 .survey :disabled {
@@ -181,7 +165,7 @@
   top: 12px;
 }
 #region {
-  color: var(--accent);
+  color: var(--accent-text);
   border-left: 1px solid #ffffff48;
   padding-left: 10px;
 }
@@ -197,8 +181,8 @@
   flex: none;
   display: block;
   padding: 8px 14px 4px;
-  background: var(--ui);
-  border-top: 1px solid var(--edge);
+  background: var(--surface);
+  border-top: 1px solid var(--line);
 }
 #bands {
   display: flex;
@@ -209,19 +193,20 @@
 #bands button {
   height: 100%;
   min-width: 0;
+  gap: 3px;
   padding: 0;
   border-radius: 2px;
   font-size: 11px;
   font-weight: 500;
-  color: #b9c5d2;
-  background: #2b343f;
+  color: var(--muted);
+  background: var(--hover);
 }
 #bands button.current {
-  color: #87f2df;
-  background: #204641;
+  color: white;
+  background: var(--accent);
 }
 #bands button:hover {
-  background: #355955;
+  background: var(--blue-hover);
   color: white;
 }
 .survey .seekTrack {
@@ -234,7 +219,7 @@
   transform: translateX(-50%);
   padding: 5px 8px;
   border-radius: 3px;
-  background: #0c1015;
+  background: var(--bg);
   color: #fff;
   font-size: 12px;
   white-space: nowrap;
@@ -254,8 +239,8 @@
   border: 0;
   background: linear-gradient(
       to right,
-      var(--accent) var(--progress),
-      #45505e var(--progress)
+      var(--blue-hover) var(--progress),
+      var(--line) var(--progress)
     )
     center / 100% 3px no-repeat;
 }
@@ -264,14 +249,14 @@
   width: 11px;
   height: 11px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--accent-text);
 }
 .survey #seek::-moz-range-thumb {
   width: 11px;
   height: 11px;
   border-radius: 50%;
   border: none;
-  background: var(--accent);
+  background: var(--accent-text);
 }
 .survey .transport {
   display: grid;
@@ -291,16 +276,14 @@
   height: 18px;
 }
 .survey .times {
-  font:
-    12px ui-monospace,
-    monospace;
+  font: 12px var(--mono);
 }
 #duration {
-  color: var(--secondary);
+  color: var(--muted);
 }
 #go {
-  color: var(--accent);
-  background: #203b3c;
+  color: white;
+  background: var(--accent);
   border-radius: 50%;
 }
 #go svg {
@@ -308,22 +291,23 @@
   stroke-width: 1.5;
 }
 #go:hover {
-  background: #2c5654;
+  background: var(--blue-hover);
 }
 #loop[aria-pressed="true"] {
-  color: var(--accent);
-  background: #203b3c;
+  color: var(--accent-text);
+  background: var(--active);
 }
 #rate {
   min-width: 66px;
   padding: 0 4px;
-  background-color: #262f39;
+  background-color: var(--hover);
 }
 #rate option {
-  background: var(--ui);
+  background: var(--surface);
 }
 @media (max-width: 730px) {
   #how,
+  #bands button span,
   #reset span {
     display: none;
   }
@@ -339,7 +323,6 @@
   }
 }
 @media (max-width: 540px) {
-  .survey .brand strong,
   #extent {
     display: none;
   }
@@ -377,9 +360,18 @@
   }
   .survey h1 {
     font-size: 12px;
+    margin-inline: 0;
+  }
+  .survey .surveyTools > svg {
+    display: none;
   }
   .survey .surveyTools {
     padding-inline: 6px;
+  }
+}
+@media (min-width: 376px) {
+  .survey .brand strong {
+    display: block;
   }
 }
 @media (max-height: 490px) {

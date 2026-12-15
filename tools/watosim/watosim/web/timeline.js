@@ -73,13 +73,13 @@ export function createTimeline(api)
     );
     for (let j = 0; j < values.length; j += stride) point(values[j]);
     point(values.at(-1));
-    g.strokeStyle = '#4daba3';
+    g.strokeStyle = '#4a7eb3';
     g.lineWidth = 1.15;
     g.stroke();
     g.lineTo(w, h);
     g.lineTo(0, h);
     g.closePath();
-    g.fillStyle = '#3aa9a43b';
+    g.fillStyle = '#1f5d9690';
     g.fill();
     let prev;
     for (const s of values) {

@@ -368,7 +368,7 @@ function paintOverlay(ctx, cam, state, view, plates, ground, planned)
       polygon(
         [...edge(-1), ...edge(1).reverse()],
         state.reason === 'yielding' || (Number.isFinite(stop) && state.target === 0) ? 'rgba(255,143,43,.56)' :
-                                                                                       'rgba(21,102,255,.54)',
+                                                                                       'rgba(31,93,150,.72)',
       );
   }
   if (state.barrier) {

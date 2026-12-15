@@ -40,10 +40,13 @@
                 "visible": true,
                 "pointSize": 2,
                 "colorField": "z",
-                "colorMode": "colormap",
-                "colorMap": "turbo",
+                "colorMode": "gradient",
                 "minValue": -2.6,
-                "maxValue": 1.6
+                "maxValue": 1.6,
+                "gradient": [
+                  "#4A7EB3",
+                  "#D3E3F3"
+                ]
               },
               "/watosim/radar": {
                 "visible": true,
@@ -114,18 +117,21 @@
                     {
                       "value": "/world_modeling/slam/odometry.twist.twist.linear.x",
                       "label": "Measured",
-                      "color": "#53DCC2",
+                      "color": "#4A7EB3",
                       "timestampMethod": "receiveTime",
-                      "enabled": true
+                      "enabled": true,
+                      "lineStyle": "solid",
+                      "lineSize": 2
                     },
                     {
                       "value": "/vehicle/command/ackermann.drive.speed",
                       "label": "Command",
-                      "color": "#F7B26D",
+                      "color": "#CF7D27",
                       "lineStyle": "dashed",
                       "lineInterpolation": "step",
                       "timestampMethod": "receiveTime",
-                      "enabled": true
+                      "enabled": true,
+                      "lineSize": 2
                     }
                   ]
                 }

@@ -302,7 +302,7 @@ export function createWorkspace(api)
     const bar = row.querySelector('.scale');
     bar.style.setProperty(
       '--color',
-      ['#66ddc8', '#79acff', '#66ddc8', '#8db8fa', '#9faaf5'][i],
+      ['#4a7eb3', '#bccee0', '#4a7eb3', '#bccee0', '#4a7eb3'][i],
     );
     return (s) => {
       const v = get(s), n = Number.isFinite(v);

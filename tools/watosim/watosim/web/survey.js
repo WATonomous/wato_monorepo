@@ -380,7 +380,10 @@ try {
     route.frames.at(-1).m.toFixed(1) + ' m · ' + route.order.length + (route.order.length === 1 ? ' scene' : ' scenes');
   for (const tile of route.order) {
     const b = document.createElement('button');
-    b.textContent = 'Scene ' + index(tile);
+    const label = document.createElement('span');
+    label.textContent = 'Scene';
+    b.append(label, String(index(tile)));
+    b.setAttribute('aria-label', 'Scene ' + index(tile));
     b.dataset.tile = tile;
     const active = (r) => r.layers.some((x) => x.tile === tile && x.weight >= 0.5);
     b.style.flex = route.frames.filter(active).length;

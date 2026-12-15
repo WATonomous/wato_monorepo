@@ -68,7 +68,8 @@ export function createPlot()
     g.fillStyle = '#8f9fb5';
     g.fillRect(x(s.tick), 6, 1, base - 6);
     for (const k of speed ? ['target', key] : [key]) {
-      g.strokeStyle = g.fillStyle = k === key ? '#66ddc8' : '#76acff';
+      g.strokeStyle = g.fillStyle = k === key ? '#4a7eb3' : '#efb56b';
+      g.setLineDash(k === key ? [] : [5, 3]);
       g.lineWidth = 1.7;
       g.beginPath();
       const stride = Math.max(1, Math.floor(data.length / (2 * w)));
@@ -77,6 +78,7 @@ export function createPlot()
         if (Number.isFinite(v)) g.lineTo(x(data[i].tick), y(v));
       }
       g.stroke();
+      g.setLineDash([]);
       if (!Number.isFinite(val(s, k))) continue;
       g.beginPath();
       g.arc(x(s.tick), y(val(s, k)), 3.2, 0, Math.PI * 2);

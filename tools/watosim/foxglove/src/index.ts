@@ -22,8 +22,7 @@ function initPanel(ctx: PanelExtensionContext) {
   ctx.setDefaultPanelTitle("WATOSim");
   const host = ctx.panelElement;
   const root = document.createElement("div");
-  root.style.cssText =
-    "font:13px system-ui;background:#151a21;color:#f6f8fa;padding:14px;overflow:auto;height:100%;box-sizing:border-box";
+  root.className = "watosim-controls";
   host.appendChild(root);
   const add = <T extends keyof HTMLElementTagNameMap>(
     tag: T,
@@ -35,21 +34,63 @@ function initPanel(ctx: PanelExtensionContext) {
     parent.appendChild(e);
     return e;
   };
-  const top = add("div", "RING ROAD   /   WATOSim");
-  top.style.cssText =
-    "letter-spacing:1px;font-size:11px;color:#66ddc8;font-weight:650";
+  add(
+    "style",
+    `
+      .watosim-controls {
+        font: 13px/1.45 'Styrene A', 'StyreneA', sans-serif;
+        color-scheme: dark;
+        background: #10161E;
+        color: #F6F8FA;
+        padding: 14px;
+        overflow: auto;
+        height: 100%;
+        box-sizing: border-box;
+      }
+      .watosim-controls :is(button, select) {
+        font: inherit;
+        cursor: pointer;
+        color: #F6F8FA;
+        background: #202D3D;
+        border: 1px solid #587697;
+        border-radius: 5px;
+        padding: 6px 10px;
+        max-width: 100%;
+      }
+      .watosim-controls select { margin: 12px 6px 5px 0; }
+      .watosim-controls .drive {
+        background: #1F5D96;
+        border-color: #4A7EB3;
+        font-weight: 600;
+      }
+      .watosim-controls :is(button, select):enabled:hover {
+        background: #4A7EB3;
+        color: #060A12;
+      }
+      .watosim-controls :focus-visible {
+        outline: 2px solid #D3E3F3;
+        outline-offset: 2px;
+      }
+      .watosim-controls :disabled {
+        color: #BCCEE0;
+        background: #1A2430;
+        border-color: #35485D;
+        cursor: default;
+      }
+    `,
+  );
+  const top = add("div", "WATOSim · Ring Road");
+  top.style.cssText = "color:#D3E3F3;font-weight:600";
   const clock = add("div", "—");
-  clock.style.cssText = "font:22px ui-monospace,monospace;margin:14px 0 5px";
+  clock.style.cssText =
+    "font-size:22px;font-variant-numeric:tabular-nums;margin:10px 0 5px";
   const detail = add("div", "Waiting for /watosim/state");
-  detail.style.cssText = "color:#b9c5d2;margin-bottom:14px";
+  detail.style.cssText = "color:#D3E3F3;margin-bottom:4px";
   const conditions = add("div", "");
-  conditions.style.cssText = "color:#b9c5d2;margin-bottom:10px";
+  conditions.style.cssText = "color:#BCCEE0;margin-bottom:14px";
   const actions = add("div", "");
-  actions.style.cssText = "display:flex;gap:5px;flex-wrap:wrap";
-  const style =
-    "font:inherit;cursor:pointer;background:#293340;color:#f6f8fa;border:1px solid #475368;border-radius:5px;padding:7px 10px";
+  actions.style.cssText = "display:flex;gap:6px;flex-wrap:wrap";
   const presets = add("select", "");
-  presets.style.cssText = style + ";margin:12px 6px 5px 0";
   presets.setAttribute("aria-label", "Next scenario");
   for (const [k, v] of Object.entries({
     junction: "Signalized crossing",
@@ -65,7 +106,6 @@ function initPanel(ctx: PanelExtensionContext) {
   }))
     presets.add(new Option(v, k));
   const weather = add("select", "");
-  weather.style.cssText = presets.style.cssText;
   weather.setAttribute("aria-label", "Weather for next scenario");
   for (const [k, v] of Object.entries({
     "": "Keep weather",
@@ -82,10 +122,7 @@ function initPanel(ctx: PanelExtensionContext) {
     timer: number | undefined;
   function enable() {
     const locked = busy || !current || !ctx.callService;
-    for (const b of buttons) {
-      b.disabled = locked;
-      b.style.opacity = locked ? ".45" : "1";
-    }
+    for (const b of buttons) b.disabled = locked;
     presets.disabled = weather.disabled = locked;
   }
   function paint(s: State) {
@@ -118,7 +155,6 @@ function initPanel(ctx: PanelExtensionContext) {
   }
   function button(action: string, label: string, parent = actions) {
     const b = add("button", label, parent);
-    b.style.cssText = style;
     buttons.push(b);
     b.onclick = async () => {
       if (!current || !ctx.callService || busy) return;
@@ -162,8 +198,7 @@ function initPanel(ctx: PanelExtensionContext) {
     };
     return b;
   }
-  button("play", "Drive").style.cssText +=
-    ";background:#66ddc8;color:#10211e;border-color:#66ddc8;font-weight:600";
+  button("play", "Drive").className = "drive";
   button("pause", "Pause");
   button("step", "Step");
   button("reset", "Reset");

@@ -4,29 +4,29 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Traffic experiments · WATOSim</title>
 <style>
-:root{color-scheme:dark;font:14px -apple-system,system-ui,sans-serif;background:#10141a;color:#eaf1f8;--teal:#66ddc8;--line:#313b47;--muted:#abb9c8}
+:root{color-scheme:dark;font:14px 'Styrene A','StyreneA',-apple-system,system-ui,sans-serif;background:#10141a;color:#F6F8FA;--accent:#D3E3F3;--line:#313b47;--muted:#BCCEE0}
 *{box-sizing:border-box}body{margin:0}header,main{padding:0 max(16px,calc((100vw - 1150px)/2))}
 header{display:flex;align-items:center;height:52px;background:#191f28;border-bottom:1px solid var(--line);gap:20px}
-strong span{color:var(--teal)}header strong{font-size:17px;letter-spacing:-.4px}header>span{border-left:1px solid var(--line);padding-left:20px}
+strong span{color:var(--accent)}header strong{font-size:17px;letter-spacing:-.4px}header>span{border-left:1px solid var(--line);padding-left:20px}
 main{padding-block:20px 26px}p{color:var(--muted);line-height:1.5;margin:6px 0 13px;font-size:13px}
 h1{font-size:21px;font-weight:600;letter-spacing:-.4px;margin:0 0 5px}
 .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 button,select{font:inherit;color:inherit;border-radius:5px;background:#222b36;border:1px solid #3c4756;padding:7px 10px;cursor:pointer;max-width:100%}
-button:hover{border-color:var(--teal)}button:disabled{opacity:.5;cursor:default}
-#play{background:var(--teal);color:#102321;font-weight:600;min-width:74px;border:0}
+button:hover{border-color:#4A7EB3}button:disabled{opacity:.5;cursor:default}
+#play{background:#1F5D96;color:#F6F8FA;font-weight:600;min-width:74px;border:0}
 #clock,output,.numbers{font:12px ui-monospace,Menlo,monospace}
 #case{flex:0 1 330px;margin-right:auto}
 #laneList{display:grid;gap:7px;margin:14px 0 9px}
 article,section{border:1px solid var(--line);background:#191f27;overflow:hidden;border-radius:6px}
 article .row,section .row{padding:7px 12px;gap:15px;font-size:12px}
 article b{font-size:13px;color:var(--color);width:138px}article output{margin-left:auto}
-.coarse{color:var(--muted)}.contact{color:#ff9388}.clear{color:#9ad5bd}
+.coarse{color:var(--muted)}.contact{color:#ff9388}.clear{color:#D3E3F3}
 canvas{display:block;width:100%;height:76px;background:#10151b}
 #chart{height:149px;cursor:crosshair}
-#current{margin-left:auto;color:var(--teal)}#seek{width:100%;accent-color:var(--teal);cursor:pointer;margin:11px 0}
+#current{margin-left:auto;color:var(--accent)}#seek{width:100%;accent-color:#4A7EB3;cursor:pointer;margin:11px 0}
 #speed,#signal{padding:5px;font-size:12px}
 #controls{margin-bottom:14px}
-#details{margin-left:auto;font-size:12px;color:#c4ced8}
+#details{margin-left:auto;font-size:12px;color:#BCCEE0}
 label{font-size:12px;color:var(--muted)}
 @media(max-width:670px){
 article .row{gap:6px}article b{width:auto}.coarse{margin-left:auto}
@@ -53,7 +53,7 @@ article output{flex-basis:100%;font-size:11px}#details{display:none}#case{flex:1
 <p>All branches start from the same queue. Lower cruise reduces EVE’s requested speed by 35%. Rule only removes the learned car-following term. The 10 Hz screen uses lane-aligned proxies. The moving diagrams use recorded 60 Hz poses with mesh LiDAR. A branch freezes at its last observation. The gap is the maximum separating axis distance to the nearest traffic footprint. Actor exports preserve initial traffic only.</p>
 </main>
 <script>
-const data=__TRAFFIC__, $=s=>document.getElementById(s), colors=['#66ddc8','#8ebaff','#e0a2ff'], labels=['Learned traffic','Lower cruise','Rule only']
+const data=__TRAFFIC__, $=s=>document.getElementById(s), colors=['#D3E3F3','#8ebaff','#e0a2ff'], labels=['Learned traffic','Lower cruise','Rule only']
 let runs, panels, last, tick=0, playing=false,prev=0,eventTick
 $("description").textContent=data.count.toLocaleString('en-US')+" starting queues · "+data.rollouts.toLocaleString('en-US')+" reduced runs. The "+data.cases.length+" selected queues produced "+data.contacts+" contacts in "+data.cases.length*3+" full runs. Deliberate stress cases cannot establish real-world rates."
 data.cases.forEach((c,i)=>$('case').add(new Option('#'+c.id+'  ·  '+c.reason,i)))
@@ -93,7 +93,7 @@ function lane(r,i){
  ctx.fillStyle='#202934';ctx.fillRect(0,h*.19,w,h*.62)
  ctx.fillStyle='#596773'
  for(let j=(20-ego[0]*scale%20);j<w;j+=20){ctx.fillRect(j,h*.19,10,1);ctx.fillRect(j,h*.81,10,1)}
- ctx.font='11px system-ui';ctx.textAlign='center'
+ ctx.font="11px 'Styrene A','StyreneA',system-ui";ctx.textAlign='center'
  poses.forEach((p,n)=>{
   if(!p)return
   const dx=p[0]-ego[0],dy=p[1]-ego[1],x=left+(dx*c+dy*s)*scale,y=h/2+(dx*s-dy*c)*scale
@@ -104,7 +104,7 @@ function lane(r,i){
   ctx.beginPath();ctx.roundRect(-L/2,-H/2,L,H,Math.min(H/3,4));ctx.fill()
   ctx.fillStyle='#334150';ctx.fillRect(L*.16,-H*.43,L*.14,H*.86);ctx.fillRect(-L*.32,-H*.43,L*.11,H*.86)
   ctx.fillStyle='#ff8383';ctx.fillRect(-L*.5,-H*.45,2,H*.26);ctx.fillRect(-L*.5,H*.19,2,H*.26)
-  ctx.restore();ctx.fillStyle='#b5c5d4';ctx.fillText(n===1?'EVE':data.names[n],x,h-3)
+  ctx.restore();ctx.fillStyle='#BCCEE0';ctx.fillText(n===1?'EVE':data.names[n],x,h-3)
  })
  if(frame===r.ticks-1&&r.contact_s!=null){ctx.strokeStyle='#ff9388';ctx.lineWidth=2;ctx.strokeRect(1,1,w-2,h-2)}
 }
@@ -112,10 +112,10 @@ function plot(){
  const [g,w,h]=viewport($('chart')),k=+$('signal').value, ys=runs.flatMap(r=>r.frames.map(f=>f[k]))
  const hi=Math.max(1,Math.ceil(Math.max(...ys))),lo=Math.min(0,Math.floor(Math.min(...ys)))
  const X=n=>34+(w-51)*n/last,Y=v=>h-23-(h-36)*(v-lo)/(hi-lo)
- g.font='10px monospace';g.textAlign='right';g.fillStyle='#adbccc'
+ g.font='10px monospace';g.textAlign='right';g.fillStyle='#BCCEE0'
  for(let j=0;j<5;j++){
   const y=lo+(hi-lo)*j/4;g.fillText(+y.toFixed(1),29,Y(y)+3)
-  g.fillStyle='#2d3743';g.fillRect(34,Y(y),w-51,1);g.fillStyle='#adbccc'
+  g.fillStyle='#2d3743';g.fillRect(34,Y(y),w-51,1);g.fillStyle='#BCCEE0'
  }
  g.textAlign='center'
  for(let j=0;j<6;j++)g.fillText(+(last*j/300).toFixed(2)+'s',X(last*j/5),h-5)

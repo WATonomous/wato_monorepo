@@ -122,15 +122,15 @@ PAGE = r"""<!DOCTYPE html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
 <title>Ring Road · WATOSim validation</title>
 <style>
-:root{color-scheme:dark;--bg:#101113;--pane:#17191b;--line:#303235;--sub:#adb1b7;--gold:#ffda6b;--red:#ff9182;--green:#81dfbd;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace}
+:root{color-scheme:dark;--bg:#101113;--pane:#17191b;--line:#303235;--sub:#BCCEE0;--accent:#D3E3F3;--red:#ff9182;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:#f1f1ef;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+body{margin:0;background:var(--bg);color:#F6F8FA;font:14px/1.45 'Styrene A','StyreneA',-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
 header{border-bottom:1px solid var(--line);background:#131416}
 header>div,main{width:min(1280px,95%);margin:auto}
 header>div,.row,.tools,.group,.timeline,.badge,.section-title{display:flex;align-items:center;gap:12px}
 header>div{height:60px}
 .brand{font-weight:800;display:flex;align-items:center;letter-spacing:-.5px;font-size:17px}
-.brand svg{color:var(--gold);width:32px;margin-right:9px}
+.brand svg{color:var(--accent);width:32px;margin-right:9px}
 .brand span{color:var(--sub);font-weight:550;margin-left:4px}
 header a{color:var(--sub);font-size:13px;text-decoration:none;padding:9px 0}
 header a:hover{color:white}
@@ -141,8 +141,8 @@ h3{font-size:14px;font-weight:600}
 .mute,.small,small,.mono{color:var(--sub)}
 .small,small{font-size:12px}
 .mono,code,.time,.num{font-family:var(--mono);font-size:12px}
-.accent{color:var(--gold)}
-.good{color:var(--green)}
+.accent{color:var(--accent)}
+.good{color:var(--accent)}
 .bad{color:var(--red)}
 .spacer{flex:1}
 .stats{display:grid;grid-template-columns:repeat(5,1fr);padding:24px 0;border-bottom:1px solid var(--line)}
@@ -154,13 +154,13 @@ h3{font-size:14px;font-weight:600}
 .section-title{justify-content:space-between;flex-wrap:wrap;margin:23px 0 14px}
 .section-title p{margin-top:3px;color:var(--sub);font-size:13px}
 .tools{gap:8px;flex-wrap:wrap}
-button,input,select{border:1px solid #393c40;background:#202225;color:#eceeea;border-radius:6px;font:inherit;font-size:13px;padding:7px 10px;min-height:34px;max-width:100%}
+button,input,select{border:1px solid #393c40;background:#202225;color:#F6F8FA;border-radius:6px;font:inherit;font-size:13px;padding:7px 10px;min-height:34px;max-width:100%}
 select,button{cursor:pointer}
 button:hover,select:hover{background:#303336}
-:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 button[disabled]{opacity:.45;cursor:default}
-#play{background:var(--gold);border:0;color:#181a19;font-weight:650;display:flex;align-items:center;justify-content:center;gap:7px;min-width:87px}
-#play:hover{background:#ffe595}
+#play{background:#1F5D96;border:0;color:#F6F8FA;font-weight:650;display:flex;align-items:center;justify-content:center;gap:7px;min-width:87px}
+#play:hover{box-shadow:inset 0 0 0 2px #4A7EB3}
 .deck{border:1px solid #33363a;border-radius:10px;overflow:hidden;background:var(--pane)}
 .views{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:#34373a}
 .views figure{background:var(--pane);min-width:0}
@@ -176,7 +176,7 @@ canvas{display:block;width:100%}
 .chart{border-top:1px solid var(--line);padding:10px 15px 0;background:#151619}
 .chart-title{font-size:11px;color:var(--sub);margin-bottom:3px;display:flex;gap:12px;align-items:center}
 .timeline{padding:12px 16px;border-top:1px solid var(--line);gap:10px}
-.timeline input{flex:1;accent-color:var(--gold);padding:0;cursor:pointer;min-width:30px}
+.timeline input{flex:1;accent-color:#4A7EB3;padding:0;cursor:pointer;min-width:30px}
 .timeline .time{min-width:105px}
 .timeline select{font:12px var(--mono)}
 .timeline .step{min-height:32px;padding:4px 8px}
@@ -196,13 +196,13 @@ td{font-family:var(--mono);font-size:12px}
 td:nth-child(2),td:nth-last-child(2){font-family:inherit}
 th{font-weight:500;color:var(--sub);background:#202225;font-size:12px}
 th:nth-child(n+4),td:nth-child(n+4){text-align:right}
-td button{font-size:12px;padding:3px 9px;min-height:26px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+td button{font-size:12px;padding:3px 9px;min-height:26px;font-family:'Styrene A','StyreneA',-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 tbody tr:hover{background:#212326}
 .pagination{padding:12px 15px;display:flex;align-items:center;gap:10px}
 .pagination button{min-height:28px;padding:3px 10px}
 .details{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin:26px 0 50px;color:var(--sub);font-size:13px}
 .details h3{color:#e3e5e5;margin-bottom:6px}
-dialog{width:min(680px,94vw);padding:22px;background:#1a1c1e;border:1px solid #424548;border-radius:10px;color:#f1f1ef}
+dialog{width:min(680px,94vw);padding:22px;background:#1a1c1e;border:1px solid #424548;border-radius:10px;color:#F6F8FA}
 dialog::backdrop{background:#0009}
 dialog h3{margin-top:20px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#101113;padding:14px;border-radius:5px;font:12px/1.65 var(--mono);color:#e6e9e8}
@@ -250,7 +250,7 @@ const el=id=>document.getElementById(id);
 const db=JSON.parse(el("data").textContent);
 const [main,after,before]=db.sets.map(s=>s.summary);
 const fmt=n=>n.toLocaleString("en-US");
-const gold="#ffda6b",red="#ff9182",mint="#81dfbd";
+const gold="#ffda6b",red="#ff9182",accent="#D3E3F3";
 const label={junction:"Signalized crossing",reactive:"Reactive traffic",merge:"Lane change",fleet:"Fleet",cycle:"Cyclist crossing"};
 const put=(id,value)=>el(id).textContent=value;
 function option(id,value,name){el(id).add(new Option(name,value))}
@@ -317,9 +317,9 @@ function view(id,frames,tint){
    c.lineWidth=1;c.strokeStyle="#ffda6b80";c.setLineDash([3,4]);c.beginPath();c.moveTo(px,Y(14));c.lineTo(px,Y(3));c.stroke();c.setLineDash([]);
    if(contact){c.fillStyle="#ff574933";c.strokeStyle=red;c.lineWidth=2;c.beginPath();c.arc(px,py,1.04*s,0,Math.PI*2);c.fill();c.stroke()}
    c.fillStyle=gold;c.strokeStyle="#171712";c.lineWidth=1.5;c.beginPath();c.arc(px,py,Math.max(4,.35*s),0,Math.PI*2);c.fill();c.stroke();
-   if(px<w-20&&px>24){text("Walker",px,19,gold,"center","bold 11px -apple-system,sans-serif");}
+   if(px<w-20&&px>24){text("Walker",px,19,gold,"center","bold 11px 'Styrene A','StyreneA',-apple-system,sans-serif");}
  }
- text("EVE",X(x),Y(y)+s*1.15+10,"#f8f8f6","center","bold 11px -apple-system,sans-serif");
+ text("EVE",X(x),Y(y)+s*1.15+10,"#f8f8f6","center","bold 11px 'Styrene A','StyreneA',-apple-system,sans-serif");
  c.lineWidth=1.3;c.strokeStyle="#a9b3ae";c.beginPath();c.moveTo(13,h-18);c.lineTo(13,h-13);c.lineTo(13+s*5,h-13);c.lineTo(13+s*5,h-18);c.stroke();text("5 m",19+s*5,h-11,"#bbc3be");
  const event=contact?"Contact":reason==="yielding"?(speed<.005?"Stopped":"Yielding"):reason==="following"?"Following":"Lane tracking";
  el(id+"Foot").replaceChildren(node("strong","",(speed*3.6).toFixed(1)+" km/h"), node("span",contact?"bad":"",event),node("span","mono",(tick>i?"Held · ":"")+secs(i)+" s"));
@@ -331,7 +331,7 @@ function chart(){
    c.strokeStyle="#303338";c.lineWidth=1;c.beginPath();c.moveTo(24,Y(v));c.lineTo(w-8,Y(v));c.stroke();c.fillText(v,0,Y(v)+3);
  }
  for(let i=0;i<pair.new.length;i+=120)c.fillText((i/60)+"s",X(i)-5,h-4);
- for(const [list,color] of [[pair.new,mint],[pair.old,red]]){
+ for(const [list,color] of [[pair.new,accent],[pair.old,red]]){
    c.beginPath();c.strokeStyle=color;c.lineWidth=2;
    list.forEach((f,i)=>c.lineTo(X(i),Y(f[3]*3.6)));c.stroke();
    if(tick<list.length){c.beginPath();c.fillStyle=color;c.arc(X(tick),Y(list[tick][3]*3.6),3,0,Math.PI*2);c.fill()}
@@ -339,7 +339,7 @@ function chart(){
  c.lineWidth=1.1;c.strokeStyle=gold;c.beginPath();c.moveTo(X(tick),0);c.lineTo(X(tick),h-12);c.stroke()
 }
 function draw(){
- view("old",pair.old,red);view("new",pair.new,mint);chart();
+ view("old",pair.old,red);view("new",pair.new,accent);chart();
  el("cursor").value=tick;
  put("time",secs(tick)+" / "+secs(pair.new.length-1)+" s");
  el("back").disabled=tick===0;el("next").disabled=tick===pair.new.length-1;

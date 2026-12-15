@@ -1,16 +1,17 @@
 // Local scan coordinates in metres, x forward and y left. The stream encodes
 // height above the fitted road, so both the grid and the route use z = 0.
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+// Give low returns WATO blues, with high returns graded through white to amber.
 const palette = [
-  '#48addf',
-  '#45cfde',
-  '#51d1ee',
-  '#44d9de',
-  '#54e5ce',
-  '#69edbc',
-  '#88efac',
-  '#afe995',
-  '#dfe88c',
+  '#4a7eb3',
+  '#598ec3',
+  '#73a6d4',
+  '#93bce1',
+  '#adcae7',
+  '#bccee0',
+  '#d3e3f3',
+  '#f6f8fa',
+  '#ffe5b0',
   '#ffda79',
   '#ffbd63',
   '#ff9964',
@@ -233,8 +234,8 @@ export function createCloud(canvas)
 
     if (planned && state.path?.length) {
       const path = state.path.map(([x, y]) => project(...local(x, y))).filter((p) => p[2] > -23);
-      line(path, '#258dd74d', 5);
-      line(path, '#6bbaff', 1.5);
+      line(path, '#1f5d9680', 5);
+      line(path, '#95c6f5', 1.5);
     }
     if (forecast) {
       for (const [x, y, p] of state.forecast?.cells || []) {
@@ -276,7 +277,7 @@ export function createCloud(canvas)
       line(poly, paint, 0.45, true);
     }
     const [u, v] = project(-0.2, 0, 1.91);
-    for (const [size, color] of [[0.27, '#233349'], [0.17, '#9dedef'], ]) {
+    for (const [size, color] of [[0.27, '#233349'], [0.17, '#d3e3f3'], ]) {
       ctx.beginPath();
       ctx.arc(u, v, Math.max(1, unit * size), 0, Math.PI * 2);
       ctx.fillStyle = color;

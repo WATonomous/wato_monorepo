@@ -64,19 +64,25 @@
           "visible": true,
           "pointSize": 2,
           "colorField": "z",
-          "colorMode": "colormap",
-          "colorMap": "turbo"
+          "colorMode": "gradient",
+          "gradient": [
+            "#4A7EB3",
+            "#D3E3F3"
+          ],
+          "minValue": -2.6,
+          "maxValue": 1.6
         },
         "/watosim/radar": {
           "visible": true,
           "pointSize": 6,
           "colorMode": "flat",
-          "flatColor": "#ffb444"
+          "flatColor": "#FFB444"
         }
       },
       "transforms": {},
       "scene": {
-        "enableStats": false
+        "enableStats": false,
+        "backgroundColor": "#10161E"
       },
       "layers": {},
       "foxglovePanelTitle": "Roof LiDAR and radar"
@@ -94,18 +100,23 @@
         {
           "value": "/world_modeling/slam/odometry.twist.twist.linear.x",
           "label": "Measured",
-          "color": "#53DCC2",
+          "color": "#4A7EB3",
           "timestampMethod": "receiveTime",
           "enabled": true,
-          "showLine": true
+          "showLine": true,
+          "lineStyle": "solid",
+          "lineSize": 2
         },
         {
           "value": "/vehicle/command/ackermann.drive.speed",
           "label": "Command",
-          "color": "#F7B26D",
+          "color": "#CF7D27",
           "timestampMethod": "receiveTime",
           "enabled": true,
-          "showLine": true
+          "showLine": true,
+          "lineStyle": "dashed",
+          "lineInterpolation": "step",
+          "lineSize": 2
         }
       ],
       "title": "Speed (m/s)",

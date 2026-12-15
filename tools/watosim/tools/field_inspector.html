@@ -5,20 +5,20 @@
 <title>WATOSim · Branch inspector</title>
 <style>
 *{box-sizing:border-box}
-:root{color-scheme:dark;--line:#303741;--mute:#a6b1bf;--mint:#66ddc8;--panel:#151a21;font:14px/1.5 system-ui;color:#f6f8fa;background:#0a0d11;accent-color:var(--mint)}
+:root{color-scheme:dark;--line:#303741;--mute:#BCCEE0;--accent:#D3E3F3;--panel:#151a21;font:14px/1.5 'Styrene A','StyreneA',system-ui;color:#F6F8FA;background:#0a0d11;accent-color:#4A7EB3}
 body{margin:0;font-variant-numeric:tabular-nums}main{max-width:1600px;margin:auto;padding:10px}
 header,nav,h2,footer,label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 header,nav,h2,footer{background:#191e25;padding:10px 14px;border-bottom:1px solid var(--line)}
-header img{height:25px}header span,footer,label{color:var(--mute)}header strong{margin-left:auto;color:var(--mint)}
+header img{height:25px}header span,footer,label{color:var(--mute)}header strong{margin-left:auto;color:var(--accent)}
 nav{gap:20px}input[type=range]{width:100px;flex:1 1 80px}label:first-child{flex:1}
-select{padding:6px;border-radius:4px;background:#10151b;border:1px solid #49545f;font:inherit;color:white}
+select{padding:6px;border-radius:4px;background:#10151b;border:1px solid #49545f;font:inherit;color:#F6F8FA}
 section{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
 article,nav{border:1px solid var(--line);background:var(--panel);min-width:0}
-h2{margin:0;font-size:14px;font-weight:550}h2 span{margin-left:auto;color:var(--mint);font:13px monospace}
+h2{margin:0;font-size:14px;font-weight:550}h2 span{margin-left:auto;color:var(--accent);font:13px monospace}
 canvas{width:100%;display:block;background:#0d1117}footer{font-size:13px;justify-content:space-between}
 b{font-weight:550}i{display:inline-block;width:10px;height:10px;margin:0 6px 0 0}
 table{width:100%;font-size:13px;text-align:right;border-collapse:collapse}
-th,td{font-weight:400;padding:6px 10px;border-bottom:1px solid var(--line)}th,table+p{color:var(--mute)}tr>*:first-child{text-align:left}td:nth-child(2){color:var(--mint)}
+th,td{font-weight:400;padding:6px 10px;border-bottom:1px solid var(--line)}th,table+p{color:var(--mute)}tr>*:first-child{text-align:left}td:nth-child(2){color:var(--accent)}
 p{margin:8px 12px;font-size:13px;color:var(--mute)}
 @media(max-width:990px){section{grid-template-columns:1fr}article{overflow:auto}header strong{margin-left:0}}
 </style>
@@ -36,7 +36,7 @@ p{margin:8px 12px;font-size:13px;color:var(--mute)}
 <article><h2>Rigid persistence <span id="rs"></span></h2><canvas id="r" width=1080 height=540></canvas></article>
 </section>
 <footer>
-<b><i style="background:#66ddc8"></i>Matched</b><b><i style="background:#f5ae66"></i>Missed return</b><b><i style="background:#fa6e92"></i>Extra prediction</b>
+<b><i style="background:#4A7EB3"></i>Matched</b><b><i style="background:#f5ae66"></i>Missed return</b><b><i style="background:#fa6e92"></i>Extra prediction</b>
 <span>Forward → &nbsp; Left ↑ &nbsp; · &nbsp; Grid 3 m &nbsp; · &nbsp; Arrows show 1 s of estimated flow</span>
 </footer>
 <section>
@@ -59,8 +59,8 @@ function draw(key,frame) {
   ctx.clearRect(0,0,1080,540);
   ctx.strokeStyle='#28303c';ctx.lineWidth=1.2;
   for(let x=0;x<1080;x+=90)for(let y=0;y<540;y+=90)ctx.strokeRect(x,y,90,90);
-  ctx.fillStyle='#20383666';ctx.fillRect(75,225,375,90);
-  ctx.strokeStyle='#98b1b5';ctx.setLineDash([6,6]);ctx.strokeRect(75,225,375,90);ctx.setLineDash([]);
+  ctx.fillStyle='#1F5D9666';ctx.fillRect(75,225,375,90);
+  ctx.strokeStyle='#BCCEE0';ctx.setLineDash([6,6]);ctx.strokeRect(75,225,375,90);ctx.setLineDash([]);
   ctx.fillStyle='#ced7e0';ctx.fillRect(0,246,26,48);
   const filter=k=>frame[k].filter(i=>layer<0||Math.floor(i/2592)===layer);
   const pred=filter(key),target=filter('y'),truth=new Set(target);
@@ -68,7 +68,7 @@ function draw(key,frame) {
   el(key+'s').textContent='F1 '+(pred.length+target.length?(2*hits/(pred.length+target.length)).toFixed(3):'—')+' · '+hits+' / '+truth.size+' hits';
   const a=new Set(pred.map(i=>i%2592)),b=new Set(target.map(i=>i%2592));
   for(const i of new Set([...a,...b])) {
-    ctx.fillStyle=a.has(i)?(b.has(i)?'#66ddc8':'#fa6e92'):'#f5ae66';
+    ctx.fillStyle=a.has(i)?(b.has(i)?'#4A7EB3':'#fa6e92'):'#f5ae66';
     ctx.fillRect((i%72)*15+1,(35-Math.floor(i/72))*15+1,13,13);
   }
   if(key!=='p'||!el('flow').checked)return;

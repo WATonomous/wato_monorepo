@@ -1,0 +1,9 @@
+/* Wide headers use the full WATonomous wordmark. Keep the icon on mobile. */
+@media (min-width: 741px) {
+  .brand img {
+    content: url("/watonomous.png");
+    width: 137px;
+    height: auto;
+    aspect-ratio: 2551 / 395;
+  }
+}

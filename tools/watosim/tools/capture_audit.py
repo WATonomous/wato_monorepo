@@ -98,7 +98,7 @@ def diagram(audit, xy, s):
         '<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="682" viewBox="0 0 1240 682" role="img" aria-labelledby="t d">',
         '<title id="t">Ring Road coverage by direction</title>',
         '<desc id="d">Three maps of one loop. Grey areas lack the indicated evidence. Station labels are metres from the circuit origin.</desc>',
-        "<style>text{font-family:Inter,Helvetica,Arial,sans-serif;fill:#f6f8fa}.sub{fill:#b2bdcb}.num{font-variant-numeric:tabular-nums}</style>",
+        "<style>text{font-family:'Styrene A','StyreneA',Inter,Helvetica,Arial,sans-serif;fill:#F6F8FA}.sub{fill:#BCCEE0}.num{font-variant-numeric:tabular-nums}</style>",
         '<rect width="1240" height="682" fill="#10151c" rx="12"/>',
     ]
 
@@ -116,7 +116,7 @@ def diagram(audit, xy, s):
     label(1200, 40, "N ↑", 16, 'text-anchor="end"')
     out.append('<path d="M36 65H1204M36 592H1204M420 86V569M820 86V569" stroke="#323d4c"/>')
     panels = [
-        ("height", "Direct LiDAR height", "#60d3c4"),
+        ("height", "Direct LiDAR height", "#4A7EB3"),
         ("increasing", "Gaussian views  /  forward", "#ffd260"),
         ("decreasing", "Gaussian views  /  reverse", "#bca2ff"),
     ]

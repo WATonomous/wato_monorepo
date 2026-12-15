@@ -306,7 +306,7 @@ function renderer(stage, road, repaint)
   };
 }
 
-function geometry(ctx, road, s, cam, w, h)
+function geometry(ctx, road, s, cam, w, h, coverage)
 {
   const f = cam.forward, v = cam.right, b = cam.down, e = cam.eye, L = w * cam.lens;
 
@@ -361,7 +361,7 @@ function geometry(ctx, road, s, cam, w, h)
     const i = (s.index + step * dir + n) % n;
     const [station, x, y, lx, ly, a, b, z, c, g, code] = road.sections[i];
     const xyz = (off, h) => view(x + lx * off, y + ly * off, h);
-    const color = code >= 2 ? '#71e8cb' : '#f3bc6c';
+    const color = code >= 2 ? coverage.measured : coverage.inferred;
     const row = [
       xyz(-d - 1.65, a + 0.14),
       xyz(-d, a + 0.14),
@@ -527,7 +527,7 @@ function vehicles(repaint)
   };
 }
 
-export function buildLapView(road, repaint)
+export function buildLapView(road, repaint, coverage)
 {
   const canvas = document.getElementById('lapBackground'), overlay = document.getElementById('lapOverlay');
   const cars = vehicles(repaint);
@@ -573,7 +573,7 @@ export function buildLapView(road, repaint)
       plates.every((im) => im.complete),
     ].join(':');
     if (key !== lastKey) {
-      geometry(canvas.getContext('2d'), road, s, cam, w, h);
+      geometry(canvas.getContext('2d'), road, s, cam, w, h, coverage);
       lastKey = key;
       const g = overlay.getContext('2d');
       g.clearRect(0, 0, w, h);

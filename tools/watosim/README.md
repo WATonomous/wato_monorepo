@@ -30,6 +30,14 @@ Use Python 3.11 through [uv](https://docs.astral.sh/uv/), a desktop browser with
 
 The initial view is paused. One browser session and the optional Foxglove controller share the simulation clock. Save your run before pressing **R**, changing traffic or applying a scene. Stop the server with **Ctrl+C**. If the ports are busy, change both port numbers and open the corresponding addresses.
 
+## WATonomous branding
+
+Reality View, the full circuit and the survey share [WATonomous blue](https://github.com/WATonomous/wato_website_v2/blob/main/tailwind.config.js#L26-L47) (`#1F5D96`) and the [team website’s Styrene A typeface](https://github.com/WATonomous/wato_website_v2/blob/main/components/Layout.tsx#L9-L31). The header switches from the full wordmark to the W mark on small screens.
+
+If Styrene A is installed locally, the browser can use it directly. To serve licensed copies with the simulator, set `WATOSIM_FONT_DIR` to the font directory or put the files in `.wato-fonts/` in the directory where you launch WATOSim. Restart the server. It recognizes `StyreneA-Regular.otf`, `StyreneA-Medium.otf`, `StyreneA-Bold.otf` and `StyreneA-Black.otf`. These files are optional and excluded from the distribution. The bundled Inter font works offline.
+
+Foxglove controls its own interface. The supplied layouts use WATOSim colors for LiDAR and speed plots. To preserve a customized desktop layout, import the updated JSON as a separate layout.
+
 ## Dynamic world in v2.4
 
 Try the five-actor crossing on the same Ring Road segment. Stop the earlier server first if you want to reuse its ports.

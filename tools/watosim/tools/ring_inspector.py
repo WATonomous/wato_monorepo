@@ -128,29 +128,29 @@ PAGE = r"""<!doctype html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>Ring Road · Geometry inspector · WATOSim</title>
 <style>
-:root{color-scheme:dark;--bg:#101113;--pane:#17191b;--line:#303235;--sub:#adb1b7;--gold:#ffda6b;--red:#ff9182;--green:#81dfbd;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace}
+:root{color-scheme:dark;--bg:#101113;--pane:#17191b;--line:#303235;--sub:#BCCEE0;--accent:#D3E3F3;--red:#ff9182;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:#f1f1ef;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+body{margin:0;background:var(--bg);color:#F6F8FA;font:14px/1.45 'Styrene A','StyreneA',-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
 header{background:#131416;border-bottom:1px solid var(--line)}
 header>div,main{width:min(1280px,95%);margin:auto}
 .row,header>div,figcaption,.timeline,.key,.tools,details ul li{display:flex;align-items:center;gap:10px}
 header>div{height:60px}
 .brand{font-weight:800;display:flex;align-items:center;letter-spacing:-.5px;font-size:17px}
-.brand svg{color:var(--gold);width:32px;margin-right:9px}
+.brand svg{color:var(--accent);width:32px;margin-right:9px}
 .brand span{color:var(--sub);font-weight:550;margin-left:4px}
 h1,h2,h3,p,figure,dl,dd,ul{margin:0}
 h1{font-size:15px;font-weight:500;padding-left:14px;border-left:1px solid #43464a}
 h2{font-size:20px;font-weight:570;letter-spacing:-.5px}
-button,input,select{border:1px solid #393c40;background:#202225;color:#eceeea;border-radius:6px;font:inherit;font-size:13px;padding:6px 10px;min-height:32px;max-width:100%}
+button,input,select{border:1px solid #393c40;background:#202225;color:#F6F8FA;border-radius:6px;font:inherit;font-size:13px;padding:6px 10px;min-height:32px;max-width:100%}
 button,select,summary{cursor:pointer}
 button:hover,select:hover,button[aria-pressed=true]{background:#303336}
-:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
-input[type=range],input[type=checkbox]{cursor:pointer;accent-color:var(--gold);padding:0}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input[type=range],input[type=checkbox]{cursor:pointer;accent-color:#4A7EB3;padding:0}
 input[type=checkbox]{min-height:0;margin:0 3px 0 0;vertical-align:middle}
 a{color:var(--sub)}
 a:hover{color:white}
-#play{background:var(--gold);border:0;color:#181a19;font-weight:650;min-width:83px}
-#play:hover{background:#ffe595}
+#play{background:#1F5D96;border:0;color:#F6F8FA;font-weight:650;min-width:83px}
+#play:hover{box-shadow:inset 0 0 0 2px #4A7EB3}
 .muted,small,dt,details,.key,.chart,.fine{color:var(--sub)}
 small,.fine,.chart,.key,details,dt{font-size:12px}
 .mono,output,dd,code,.stats b{font:12px var(--mono)}

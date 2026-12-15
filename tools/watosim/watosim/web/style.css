@@ -1,3 +1,4 @@
+/* Shared by the live drive, full circuit and survey. */
 @font-face {
   font-family: Inter;
   src: url("/inter.woff2") format("woff2");
@@ -6,25 +7,45 @@
 }
 :root {
   color-scheme: dark;
+  --font: "Styrene A", "StyreneA", "Styrene A Trial", Inter, system-ui, sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --bg: #0a0d11;
   --panel: #151a21;
   --surface: #191e25;
-  --line: #303741;
-  --muted: #a6b1bf;
+  --line: #303d4c;
+  --muted: #bccee0;
   --fg: #f6f8fa;
-  --accent: #66ddc8;
-  --blue: #1f5d96;
-  --active: #203836;
-  --hover: #2b323c;
-  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  font:
-    13px Inter,
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    sans-serif;
+  --accent: #1f5d96;
+  --blue: var(--accent);
+  --accent-text: #d3e3f3;
+  --blue-hover: #4a7eb3;
+  --active: #183954;
+  --hover: #253344;
+  --focus: #9bc5ee;
+  font: 13px var(--font);
   color: var(--fg);
   background: var(--bg);
+  font-variant-numeric: tabular-nums;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  user-select: none;
+}
+.brand img {
+  display: block;
+  width: 31px;
+  height: 31px;
+}
+.brand strong {
+  font: 700 10.5px/1 var(--font);
+  letter-spacing: 1.1px;
+  color: var(--fg);
+  background: var(--accent);
+  border-radius: 3px;
+  padding: 5px 6px 5px 7px;
 }
 * {
   box-sizing: border-box;
@@ -93,7 +114,7 @@ a:hover {
   color: var(--fg);
 }
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 select option {
@@ -138,50 +159,32 @@ i[data-icon="ChevronDown"] svg {
 .primary,
 .primary:hover:enabled {
   background: var(--accent);
-  color: #09201e;
-  font-weight: 640;
+  color: var(--fg);
+  font-weight: 500;
 }
 .primary:hover:enabled {
-  background: #87edd9;
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-shrink: 0;
-  user-select: none;
-}
-.brand img {
-  display: block;
-  width: 35px;
-  height: 35px;
-}
-.brand strong {
-  font-size: 16px;
-  letter-spacing: -0.5px;
-  font-weight: 715;
-}
-.brand span {
-  color: var(--accent);
-  font-weight: 540;
+  background: var(--active);
 }
 #top {
-  height: 47px;
+  height: 54px;
   flex: none;
   display: flex;
   align-items: center;
-  background: var(--surface);
+  background: #0d1117;
   border-bottom: 1px solid var(--line);
-  padding: 0 13px 0 11px;
+  padding: 0 14px 0 17px;
   gap: 4px;
   position: relative;
 }
 #top .brand {
   margin-right: 7px;
 }
+#top .spacer {
+  display: none;
+}
 #top button {
   color: #e0e5ed;
-  font-size: 12.5px;
+  font-size: 12px;
   padding-inline: 9px;
 }
 #top button.square {
@@ -195,20 +198,20 @@ i[data-icon="ChevronDown"] svg {
   color: #bcc8d4;
 }
 #top #edit {
-  background: #213a39;
-  color: var(--accent);
-  box-shadow: inset 0 0 0 1px #315351;
+  background: var(--accent);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px #ffffff14;
   margin-left: 3px;
   padding-inline: 11px;
-  font-weight: 575;
+  font-weight: 500;
 }
 #edit i {
   color: inherit !important;
 }
 #top #edit[aria-expanded="true"],
 #top #edit:hover:enabled {
-  background: #2c4c48;
-  box-shadow: inset 0 0 0 1px #549588;
+  background: var(--active);
+  box-shadow: inset 0 0 0 1px var(--blue-hover);
 }
 #edit.pending::after {
   content: "";
@@ -218,9 +221,11 @@ i[data-icon="ChevronDown"] svg {
   background: #ffb558;
 }
 .source {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
+  position: relative;
+  margin-inline: auto;
+  min-width: 0;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line);
   display: flex;
   align-items: center;
   border-radius: 5px;
@@ -243,9 +248,10 @@ i[data-icon="ChevronDown"] svg {
   text-align-last: center;
   padding: 0 30px 0 34px;
   height: 31px;
-  font-size: 13px;
+  font-size: 12.5px;
+  color: var(--fg);
   background: none;
-  max-width: min(260px, 29vw);
+  max-width: min(266px, 29vw);
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;
@@ -255,7 +261,7 @@ i[data-icon="ChevronDown"] svg {
   align-items: center;
   font-weight: 550;
   padding-right: 9px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .source:has(#recordName:not([hidden])) i:last-child {
   display: none;
@@ -265,7 +271,7 @@ i[data-icon="ChevronDown"] svg {
   position: fixed;
   z-index: 80;
   border: 1px solid #3a424e;
-  background: #1c222b;
+  background: var(--surface);
   box-shadow: 0 10px 35px #05070c77;
   border-radius: 7px;
   min-width: 226px;
@@ -288,7 +294,7 @@ i[data-icon="ChevronDown"] svg {
   color: #a7b6c8;
 }
 .popover i[data-icon="Check"] {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .popover [aria-pressed="false"] i:last-child {
   visibility: hidden;
@@ -307,7 +313,7 @@ i[data-icon="ChevronDown"] svg {
   padding: 6px 11px;
   display: block;
   font-size: 11px;
-  font-weight: 560;
+  font-weight: 500;
 }
 .popover hr {
   margin: 5px 3px;
@@ -331,7 +337,7 @@ i[data-icon="ChevronDown"] svg {
   min-width: 0;
   min-height: 0;
   background: var(--panel);
-  border: 1px solid #2b323b;
+  border: 1px solid var(--line);
   overflow: hidden;
   border-radius: 5px;
 }
@@ -340,21 +346,22 @@ i[data-icon="ChevronDown"] svg {
   align-items: center;
   flex: none;
   gap: 4px;
-  height: 37px;
-  background: #1b2129;
+  height: 39px;
+  background: var(--surface);
   padding: 0 5px 0 11px;
   border-bottom: 1px solid var(--line);
   color: #e3e9f1;
   font-size: 12px;
 }
 .panelHead > i:first-child {
-  color: #b9c4d0;
+  color: var(--muted);
   margin-right: 4px;
 }
 .panelHead h2 {
   font-size: 12.5px;
   line-height: 16px;
-  font-weight: 575;
+  font-weight: 700;
+  letter-spacing: -0.025em;
   margin: 0;
   white-space: nowrap;
 }
@@ -375,7 +382,7 @@ i[data-icon="ChevronDown"] svg {
 }
 .panelHead .active,
 .panelHead button.active:hover {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--active);
 }
 .segment {
@@ -395,9 +402,9 @@ i[data-icon="ChevronDown"] svg {
   font-weight: 500;
 }
 .segment button.on {
-  background: #343f4d;
+  background: var(--accent);
   color: #f6f8fa;
-  box-shadow: 0 1px 4px #060b1136;
+  box-shadow: inset 0 0 0 1px #ffffff14;
 }
 #reality {
   flex: 1;
@@ -455,7 +462,7 @@ i[data-icon="ChevronDown"] svg {
   height: 12px;
 }
 #status.live i {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 #alert:not(:empty) {
   border-left: 1px solid #ffffff50;
@@ -473,9 +480,9 @@ i[data-icon="ChevronDown"] svg {
 }
 #speed {
   font-size: clamp(36px, 7cqh, 54px);
-  letter-spacing: -1px;
+  letter-spacing: -0.045em;
   line-height: 1;
-  font-weight: 560;
+  font-weight: 700;
 }
 #info {
   margin-top: 6px;
@@ -494,7 +501,7 @@ i[data-icon="ChevronDown"] svg {
   right: 50%;
   transform: translateX(50%);
   z-index: 5;
-  color: var(--accent);
+  color: var(--accent-text);
   bottom: auto;
   max-width: 98%;
   white-space: nowrap;
@@ -546,7 +553,7 @@ i[data-icon="ChevronDown"] svg {
 }
 #foxDock .panelHead > i,
 #foxConnect {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 #foxStatus {
   flex: 1;
@@ -625,7 +632,7 @@ i[data-icon="ChevronDown"] svg {
 #hSplit:hover,
 #vSplit.drag,
 #hSplit.drag {
-  background: #66ddc899;
+  background: var(--blue-hover);
 }
 body.resizing {
   user-select: none;
@@ -712,8 +719,9 @@ body.resizing {
 }
 #dataTabs button.chosen,
 #tabs button.chosen {
-  box-shadow: inset 0 -2px var(--accent);
-  color: var(--accent);
+  box-shadow: inset 0 -3px var(--accent);
+  background: var(--active);
+  color: var(--fg);
 }
 #values,
 #objects {
@@ -826,7 +834,7 @@ body.resizing {
 }
 #objects .editActors {
   justify-content: flex-start;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12px;
   margin-top: 6px;
 }
@@ -853,7 +861,7 @@ body.resizing {
 #plotValue {
   margin-left: auto;
   font: 12px var(--mono);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 #plotWrap {
   position: relative;
@@ -871,14 +879,14 @@ body.resizing {
   width: 14px;
   height: 2px;
   margin-right: 6px;
-  background: var(--accent);
+  background: var(--blue-hover);
 }
 #legend span + span:before {
-  background: #76acff;
+  background: repeating-linear-gradient(90deg, #efb56b 0 5px, transparent 5px 8px);
 }
 #transport {
   flex: none;
-  background: #191e25;
+  background: var(--surface);
 }
 #ruler {
   height: 38px;
@@ -907,7 +915,7 @@ body.resizing {
   top: 0;
   bottom: 0;
   width: 2px;
-  background: var(--accent);
+  background: var(--focus);
   pointer-events: none;
 }
 #cursor::before {
@@ -915,7 +923,7 @@ body.resizing {
   position: absolute;
   width: 10px;
   height: 9px;
-  background: var(--accent);
+  background: var(--focus);
   left: -4px;
   clip-path: polygon(0 0, 100% 0, 100% 52%, 50% 100%, 0 52%);
 }
@@ -931,7 +939,7 @@ body.resizing {
   transform: translateX(-50%);
 }
 #ruler:focus-within {
-  outline: 1px solid #66ddc8aa;
+  outline: 1px solid var(--focus);
 }
 .transportRow {
   height: 51px;
@@ -963,9 +971,9 @@ body.resizing {
   font-variant-numeric: tabular-nums;
 }
 #live {
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12px;
-  border: 1px solid #3f7067;
+  border: 1px solid var(--blue-hover);
   padding: 0 8px;
   height: 24px;
 }
@@ -979,7 +987,7 @@ body.resizing {
 }
 #live:disabled {
   border-color: transparent;
-  background: #203633;
+  background: var(--active);
   opacity: 1;
 }
 #pace {
@@ -990,8 +998,8 @@ body.resizing {
   background: var(--hover);
 }
 #run {
-  height: 33px;
-  min-width: 94px;
+  height: 34px;
+  min-width: 108px;
   border-radius: 5px;
   font-size: 13px;
 }
@@ -1057,7 +1065,7 @@ body.resizing {
 #controls dd {
   margin: 0;
   text-align: right;
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: var(--mono);
 }
 #controls p,
@@ -1368,9 +1376,7 @@ body.resizing {
   #top #location {
     display: none;
   }
-  .source {
-    left: 45%;
-  }
+
   .source select {
     max-width: 46vw;
   }
@@ -1400,9 +1406,7 @@ body.resizing {
   #top #keys {
     display: none;
   }
-  #top .source {
-    left: 50%;
-  }
+
   .source select {
     padding-left: 0;
     max-width: 49vw;
@@ -1507,7 +1511,7 @@ body.resizing {
 }
 
 #top #connection {
-  color: var(--accent);
+  color: var(--accent-text);
   gap: 5px;
 }
 #top #connection i {
@@ -1552,11 +1556,11 @@ body.resizing {
 }
 #copyWs,
 #openFox {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 550;
 }
 #top #connection.linked {
-  background: #223d3a;
+  background: var(--active);
 }
 @media (max-width: 1260px) {
   #connection span {

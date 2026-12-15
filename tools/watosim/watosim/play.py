@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -117,6 +118,23 @@ def check_scene(tile: Path, forecast: bool = False) -> None:
         raise ValueError(f"Scene {tile} is missing {', '.join(missing)}. {hint}")
 
 
+def brand_assets():
+    """Use local WATO typefaces without packaging font binaries in the wheel."""
+    folder = Path(os.environ.get("WATOSIM_FONT_DIR") or Path.cwd() / ".wato-fonts")
+    rules = []
+    fonts = {}
+    for style, weight in (("Regular", 400), ("Medium", 500), ("Bold", 700), ("Black", 900)):
+        path = folder / f"StyreneA-{style}.otf"
+        if path.is_file():
+            url = f"/fonts/{path.name}"
+            fonts[url] = path
+            rules.append(
+                "@font-face{font-family:'Styrene A';"
+                f"src:url('{url}') format('opentype');font-weight:{weight};font-display:swap}}"
+            )
+    return ("\n".join(rules) + "\n").encode(), fonts
+
+
 def server(sim, port, live_port=None, live_camera=False):
     from .lap import LapSession
 
@@ -132,7 +150,9 @@ def server(sim, port, live_port=None, live_camera=False):
     trace = []
     lock = threading.Lock()
     web = Path(__file__).with_name("web")
+    faces, fonts = brand_assets()
     files = {
+        "/watonomous.png": "watonomous.png",
         "/lap": "lap.html",
         "/lap.js": "lap.js",
         "/lap.css": "lap.css",
@@ -161,7 +181,6 @@ def server(sim, port, live_port=None, live_camera=False):
         "/recording.js": "recording.js",
         "/timeline.js": "timeline.js",
         "/editor.css": "editor.css",
-        "/style.css": "style.css",
     }
     types = {
         "html": "text/html; charset=utf-8",
@@ -379,6 +398,11 @@ def server(sim, port, live_port=None, live_camera=False):
                         state=snapshot(sim, True),
                     )
                 return self.reply(data)
+            if path == "/style.css":
+                theme = (web / "style.css").read_bytes() + (web / "brand.css").read_bytes()
+                return self.reply(faces + theme, types["css"])
+            if path in fonts:
+                return self.reply(fonts[path].read_bytes(), "font/otf")
             if path in files:
                 name = files[path]
                 return self.reply((web / name).read_bytes(), types[name.split(".")[-1]])

@@ -21,7 +21,7 @@ from urllib.request import Request, urlopen
 import pytest
 
 from watosim.drive import TileDrive
-from watosim.play import server, step
+from watosim.play import brand_assets, server, step
 from watosim.replay_drive import replay
 
 
@@ -30,6 +30,19 @@ def session(demo_tile):
     pytest.importorskip("embreex")
     pytest.importorskip("scipy")
     return TileDrive(demo_tile, traffic="reactive", initial_speed=3)
+
+
+def test_brand_fonts_are_optional_and_restricted_to_known_faces(tmp_path, monkeypatch):
+    monkeypatch.setenv("WATOSIM_FONT_DIR", str(tmp_path))
+    (tmp_path / "private.otf").touch()
+    css, fonts = brand_assets()
+    assert not css.strip() and not fonts
+    medium = tmp_path / "StyreneA-Medium.otf"
+    medium.touch()
+    css, fonts = brand_assets()
+    assert fonts == {"/fonts/StyreneA-Medium.otf": medium}
+    assert b"font-weight:500" in css and b"/fonts/StyreneA-Medium.otf" in css
+    assert b"private.otf" not in css
 
 
 def test_import_does_not_mutate_live_state(demo_tile, session):
@@ -69,6 +82,11 @@ def test_import_does_not_mutate_live_state(demo_tile, session):
                 assert len(get("/" + path)) > 300
             assert get("/inter.woff2").startswith(b"wOF2")
             assert get("/wato-mark.png").startswith(b"\x89PNG")
+            assert get("/watonomous.png").startswith(b"\x89PNG")
+            theme = get("/style.css").decode()
+            assert "--accent: #1f5d96" in theme.lower()
+            assert "/watonomous.png" in theme and "Styrene A" in theme
+            assert "/inter.woff2" in theme
             html = get("/").decode()
             assert "/wato-mark.png" in html and "/style.css" in html
             assert '<script src="https://' not in html

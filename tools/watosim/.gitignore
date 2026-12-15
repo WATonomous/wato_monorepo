@@ -25,3 +25,6 @@ reports/
 *.pt
 *.ckpt
 *.zip
+
+# Local WATonomous typography for Reality View
+.wato-fonts/

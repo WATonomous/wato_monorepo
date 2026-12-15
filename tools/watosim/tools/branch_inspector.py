@@ -106,15 +106,15 @@ PAGE = r"""<!DOCTYPE html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>Ring Road · Action forecasts</title>
 <style>
-:root{color-scheme:dark;--bg:#101113;--pane:#17191b;--line:#303235;--sub:#adb1b7;--gold:#ffda6b;--red:#ff9182;--green:#81dfbd;--blue:#87bbff;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace}
+:root{color-scheme:dark;--bg:#101113;--pane:#17191b;--line:#303235;--sub:#BCCEE0;--accent:#D3E3F3;--gold:#ffda6b;--red:#ff9182;--blue:#87bbff;--mono:ui-monospace,'SFMono-Regular',Consolas,monospace}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:#f1f1ef;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+body{margin:0;background:var(--bg);color:#F6F8FA;font:14px/1.45 'Styrene A','StyreneA',-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
 header{border-bottom:1px solid var(--line);background:#131416}
 header>div,main{width:min(1260px,95%);margin:auto}
 header>div,.row,.tools,.brand,.group,.legend,figcaption,.metric,.choices{display:flex;align-items:center;gap:12px}
 header>div{height:56px}
 .brand{font-weight:800;letter-spacing:-.5px;font-size:17px;gap:0}
-.brand svg{color:var(--gold);width:32px;margin-right:9px}
+.brand svg{color:var(--accent);width:32px;margin-right:9px}
 .brand span{color:var(--sub);font-weight:550;margin-left:4px}
 header a{color:var(--sub);font-size:13px;text-decoration:none;padding:8px 0}
 header a:hover{color:white}
@@ -125,16 +125,16 @@ h3{font-size:15px;font-weight:600}
 .mute,.small,small,.mono{color:var(--sub)}
 .small,small,.legend{font-size:12px}
 .mono,code,time,td,.num{font-family:var(--mono);font-size:12px}
-.accent,time{color:var(--gold)}
-.good{color:var(--green)}
+.accent,time{color:var(--accent)}
+.good{color:var(--accent)}
 .bad{color:var(--red)}
 .extra{color:var(--blue)}
 .spacer{flex:1}
-button,select{border:1px solid #393c40;background:#202225;color:#eceeea;border-radius:6px;font:inherit;font-size:13px;padding:7px 10px;min-height:34px;max-width:100%;cursor:pointer}
+button,select{border:1px solid #393c40;background:#202225;color:#F6F8FA;border-radius:6px;font:inherit;font-size:13px;padding:7px 10px;min-height:34px;max-width:100%;cursor:pointer}
 button:hover,select:hover{background:#303336}
-button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 button[disabled]{opacity:.4;cursor:default}
-button[aria-pressed=true]{background:#3b3422;color:var(--gold);border-color:#695b33;z-index:1}
+button[aria-pressed=true]{background:#1F5D96;color:#F6F8FA;border-color:#4A7EB3;z-index:1}
 .choices{gap:0}
 .choices button{border-radius:0}
 .choices button:first-child{border-radius:6px 0 0 6px}
@@ -144,8 +144,9 @@ button[aria-pressed=true]{background:#3b3422;color:var(--gold);border-color:#695
 .intro p{margin-top:4px}
 .tools{padding:12px 14px;background:var(--pane);border:1px solid var(--line);border-radius:8px;gap:10px}
 .group{gap:5px}
-input[type=range]{flex:1;min-width:50px;accent-color:var(--gold);cursor:pointer;height:21px}
-#play{width:83px;color:var(--gold)}
+input[type=range]{flex:1;min-width:50px;accent-color:#4A7EB3;cursor:pointer;height:21px}
+#play{width:83px;background:#1F5D96;color:#F6F8FA;border-color:#1F5D96}
+#play:hover{border-color:#4A7EB3}
 #clock{width:50px;text-align:right}
 #window{min-width:58px;text-align:center}
 .legend{flex-wrap:wrap;gap:15px;padding:13px 2px}
@@ -154,7 +155,7 @@ input[type=range]{flex:1;min-width:50px;accent-color:var(--gold);cursor:pointer;
 .grid{display:grid;gap:10px;grid-template-columns:repeat(4,minmax(0,1fr))}
 figure{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--pane)}
 figcaption{padding:11px 13px;justify-content:space-between;gap:5px}
-.local{font-size:13px;color:var(--gold)}
+.local{font-size:13px;color:var(--accent)}
 .plot{background:#111417;border-top:1px solid #282b2f;border-bottom:1px solid #282b2f}
 canvas{display:block;width:100%;height:clamp(302px,43vh,463px);cursor:crosshair}
 .metric{justify-content:space-between;padding:10px 12px;gap:4px}
@@ -170,11 +171,11 @@ table{border-collapse:collapse;width:100%;margin:12px 0 7px;white-space:nowrap}
 td,th{padding:8px 12px;border-bottom:1px solid var(--line);text-align:right}
 td:first-child,th:first-child{text-align:left;padding-left:1px}
 th{font-weight:480;color:var(--sub);font-size:12px}
-td:first-child{font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+td:first-child{font:13px 'Styrene A','StyreneA',-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 th.set{text-align:center;color:#e4e6e8}
 .sep{border-left:1px solid var(--line)}
-.here{background:#1f1e18}
-.best{color:var(--gold);font-weight:650}
+.here{background:#1F5D9633}
+.best{color:var(--accent);font-weight:650}
 .conclusion{margin:12px 0 4px;font-size:14px}
 @media(max-width:970px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.legend{gap:10px}.intro{padding:14px 0}.toolLabel{display:none}.tools{flex-wrap:wrap}.motion,.metric{text-align:center}.extraInfo{display:none}.metric{justify-content:space-around}}
 @media(max-width:680px){.brand{font-size:14px}.brand svg{width:26px}header>div{height:52px;gap:8px}h1{font-size:13px;padding-left:9px}header a{font-size:11px}h2{font-size:18px}canvas{height:min(70vw,370px)}.metric{padding:8px 5px}.metric span,.motion{font-size:10px}.motion{padding:0 5px 8px}.tools{padding:9px;gap:6px}.tools .group button:not(#play){display:none}#play{width:68px}#window{display:none}.grid{gap:6px}figcaption{padding:9px 6px}h3{font-size:13px}.local{font-size:11px}.intro .row{gap:6px;flex-wrap:wrap}.intro p{font-size:12px}.legend{font-size:11px}.legend .spacer{display:none}.choices button,select{font-size:12px;padding:6px 8px}.kicker{font-size:11px}td,th{padding:8px}.hide-small{display:none}.tools .choices{margin-left:auto}}
@@ -198,7 +199,7 @@ th.set{text-align:center;color:#e4e6e8}
 <div class="choices" id="horizons" role="group" aria-label="Forecast horizon"></div>
 </div>
 <div class="legend">
-<span id="matchKey" class="key"><i style="--key:var(--green)"></i>Matched</span>
+<span id="matchKey" class="key"><i style="--key:#4A7EB3"></i>Matched</span>
 <span class="key"><i style="--key:var(--blue)"></i><span id="extraKey">Predicted only</span></span>
 <span class="key"><i style="--key:var(--red)"></i><span id="missKey">Measured only</span></span>
 <span class="key"><i style="--key:var(--gold)"></i>Ego</span><span class="mute">↑ Forward · left is positive</span>
@@ -273,7 +274,7 @@ function draw(card,f){
  for(const n of new Set([...p,...actuals])){
   const pr=p.has(n),actual=actuals.has(n);
   if((layer===1&&!pr)||(layer===2&&!actual))continue;
-  c.fillStyle=(layer===0&&pr&&actual)?'#81dfbd':(layer===1||(layer===0&&pr))?'#87bbff':'#ff9182';
+  c.fillStyle=(layer===0&&pr&&actual)?'#4A7EB3':(layer===1||(layer===0&&pr))?'#87bbff':'#ff9182';
   const row=Math.floor(n/72),col=n%72;
   c.fillRect(xpos((row+1)*.5-9)+.25,ypos((col+1)*.5)+.25,cell-.5,cell-.5)
  }

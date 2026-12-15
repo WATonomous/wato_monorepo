@@ -4,11 +4,11 @@
 <title>WATOSim · Advisor replay</title>
 <style>
 *{box-sizing:border-box}
-:root{color-scheme:dark;font:14px/1.45 system-ui;background:#0a0d11;color:#f6f8fa;--line:#303741;--a:#66ddc8;--m:#adb9c8;--panel:#151a21;accent-color:var(--a)}
+:root{color-scheme:dark;font:14px/1.45 'Styrene A','StyreneA',system-ui;background:#0a0d11;color:#F6F8FA;--line:#303741;--accent:#D3E3F3;--m:#BCCEE0;--panel:#151a21;accent-color:#4A7EB3}
 body{margin:0;font-variant-numeric:tabular-nums}
 header,h2,nav,footer,label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 h2,header,footer,nav{margin:0;background:#191e25;font-size:14px;font-weight:550;padding:10px 14px;border-bottom:1px solid var(--line)}
-img{height:24px}header span,h2 span{margin-left:auto;color:var(--a)}
+img{height:24px}header span,h2 span{margin-left:auto;color:var(--accent)}
 main{max-width:1560px;margin:auto;padding:8px}
 label,footer{color:var(--m);font-size:13px;font-weight:400}label:first-of-type{flex:1}
 input[type=range]{width:95px;flex:1}
@@ -20,7 +20,7 @@ footer{justify-content:space-between}i{display:inline-block;width:10px;height:10
 aside{display:grid;grid-template-columns:1.6fr 1fr;gap:8px;margin-top:8px;background:none;border:none}
 p{padding:0 14px;color:var(--m)}table{width:100%;border-collapse:collapse;text-align:right}
 td,th{padding:6px 12px;border-bottom:1px solid var(--line);font-weight:400;font-size:13px}th{color:var(--m)}
-tr>:first-child{text-align:left}tr:nth-child(2){color:var(--a)}
+tr>:first-child{text-align:left}tr:nth-child(2){color:var(--accent)}
 @media(max-width:940px){section,aside{grid-template-columns:1fr}article{overflow:auto}header span,h2 span{margin-left:0}}
 </style>
 <header><img alt="WATO" src="data:image/png;base64,MARK">Advisor replay &nbsp; / &nbsp; Ring Road · reactive traffic · seed 41<span>Simulation only</span></header>
@@ -35,7 +35,7 @@ tr>:first-child{text-align:left}tr:nth-child(2){color:var(--a)}
 <article><h2>Candidate<span id="evidence-value"></span></h2><canvas width="864" height="432" id="evidence"></canvas></article>
 <article><h2>Latest points<span id="history-value"></span></h2><canvas width="864" height="432" id="history"></canvas></article>
 </section>
-<footer><b><i style="background:#66ddc8"></i>Matched</b><b><i style="background:#f5ae66"></i>Missed return</b><b><i style="background:#fa6e92"></i>Extra prediction</b><span>Forward → &nbsp; Left ↑ &nbsp; · &nbsp; Grid 3 m &nbsp; · &nbsp; F1 uses individual height voxels</span></footer>
+<footer><b><i style="background:#4A7EB3"></i>Matched</b><b><i style="background:#f5ae66"></i>Missed return</b><b><i style="background:#fa6e92"></i>Extra prediction</b><span>Forward → &nbsp; Left ↑ &nbsp; · &nbsp; Grid 3 m &nbsp; · &nbsp; F1 uses individual height voxels</span></footer>
 <aside>
 <article><h2>Held-out evaluation<span><select id="sets" aria-label="Evaluation set"></select></span></h2>
 <table><thead><tr><th>Method</th><th>+0.4 s</th><th>+0.8 s</th><th>+1.2 s</th><th>Pooled F1</th></tr></thead><tbody id="metrics"></tbody></table>
@@ -58,7 +58,7 @@ function draw(item,field) {
  const truth=new Set(get('truth')),pred=get(field),hits=pred.filter(i=>truth.has(i)).length
  const a=new Set(pred.map(i=>i%2592)),b=new Set([...truth].map(i=>i%2592))
  for (const i of new Set([...a,...b])){
-   ctx.fillStyle=a.has(i)?(b.has(i)?'#66ddc8':'#fa6e92'):'#f5ae66'
+   ctx.fillStyle=a.has(i)?(b.has(i)?'#4A7EB3':'#fa6e92'):'#f5ae66'
    ctx.fillRect(i%72*12+1,(35-Math.floor(i/72))*12+1,10,10)
  }
  el(field+'-value').textContent='F1 '+(pred.length+truth.size?(2*hits/(pred.length+truth.size)).toFixed(3):'—')
