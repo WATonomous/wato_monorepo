@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WATOSim · Advisor replay</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;font:14px/1.45 system-ui;background:#0a0d11;color:#f6f8fa;--line:#303741;--a:#66ddc8;--m:#adb9c8;--panel:#151a21;accent-color:var(--a)}
+body{margin:0;font-variant-numeric:tabular-nums}
+header,h2,nav,footer,label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+h2,header,footer,nav{margin:0;background:#191e25;font-size:14px;font-weight:550;padding:10px 14px;border-bottom:1px solid var(--line)}
+img{height:24px}header span,h2 span{margin-left:auto;color:var(--a)}
+main{max-width:1560px;margin:auto;padding:8px}
+label,footer{color:var(--m);font-size:13px;font-weight:400}label:first-of-type{flex:1}
+input[type=range]{width:95px;flex:1}
+select{border:1px solid #475465;border-radius:4px;background:#10141a;padding:6px;font:inherit}
+section{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:7px 0}
+article,aside{background:var(--panel);border:1px solid var(--line)}
+canvas{width:100%;display:block}
+footer{justify-content:space-between}i{display:inline-block;width:10px;height:10px;margin-right:5px}
+aside{display:grid;grid-template-columns:1.6fr 1fr;gap:8px;margin-top:8px;background:none;border:none}
+p{padding:0 14px;color:var(--m)}table{width:100%;border-collapse:collapse;text-align:right}
+td,th{padding:6px 12px;border-bottom:1px solid var(--line);font-weight:400;font-size:13px}th{color:var(--m)}
+tr>:first-child{text-align:left}tr:nth-child(2){color:var(--a)}
+@media(max-width:940px){section,aside{grid-template-columns:1fr}article{overflow:auto}header span,h2 span{margin-left:0}}
+</style>
+<header><img alt="WATO" src="data:image/png;base64,MARK">Advisor replay &nbsp; / &nbsp; Ring Road · reactive traffic · seed 41<span>Simulation only</span></header>
+<main>
+<nav><label>Anchor <input id="tick" type="range" min="0" value="2"><output id="stamp"></output></label>
+<label>Action<select id="move"><option>Maintain</option><option>Brake</option><option>Left</option><option>Right</option></select></label>
+<label>Lookahead<select id="lead"><option>+0.4 s</option><option>+0.8 s</option><option selected>+1.2 s</option></select></label>
+<label>Height<select id="layer"><option>All layers</option><option>0.18 – 0.98 m</option><option>0.98 – 1.78 m</option><option>1.78 – 2.58 m</option></select></label>
+</nav>
+<section>
+<article><h2>Current field<span id="field-value"></span></h2><canvas width="864" height="432" id="field"></canvas></article>
+<article><h2>Candidate<span id="evidence-value"></span></h2><canvas width="864" height="432" id="evidence"></canvas></article>
+<article><h2>Latest points<span id="history-value"></span></h2><canvas width="864" height="432" id="history"></canvas></article>
+</section>
+<footer><b><i style="background:#66ddc8"></i>Matched</b><b><i style="background:#f5ae66"></i>Missed return</b><b><i style="background:#fa6e92"></i>Extra prediction</b><span>Forward → &nbsp; Left ↑ &nbsp; · &nbsp; Grid 3 m &nbsp; · &nbsp; F1 uses individual height voxels</span></footer>
+<aside>
+<article><h2>Held-out evaluation<span><select id="sets" aria-label="Evaluation set"></select></span></h2>
+<table><thead><tr><th>Method</th><th>+0.4 s</th><th>+0.8 s</th><th>+1.2 s</th><th>Pooled F1</th></tr></thead><tbody id="metrics"></tbody></table>
+<p>Evaluation covers the selected windows. The controls above affect the replay only. Neither forecast can command the vehicle.</p></article>
+<article><h2>Release decision<span>Parallel evaluation</span></h2>
+<p>On roof scans, the candidate beat the current field on Parts 3 and 4 of the same drive. It edged out the point union on Part 4 and narrowly lost to it on Part 3. Tuned history led across the mirror sensors. Windows overlap.</p>
+<p>On fresh simulation runs, projecting the latest scan directly into each future viewpoint scored higher. The current output stays in place and the candidate runs alongside it.</p>
+<p>The replay shows projected columns. Each point belongs to one of three height bands. Missing LiDAR hits can reflect limited visibility.</p></article>
+</aside>
+</main>
+<script>
+const [times,frames,summary]=SAMPLES, el=id=>document.getElementById(id)
+el('tick').max=times.length-1
+function draw(item,field) {
+ const ctx=el(field).getContext('2d'), layer=el('layer').selectedIndex-1;
+ ctx.fillStyle='#0d1117';ctx.fillRect(0,0,864,432);ctx.strokeStyle='#2d3540';
+ for(let x=0;x<864;x+=72)for(let y=0;y<432;y+=72)ctx.strokeRect(x,y,72,72)
+ ctx.fillStyle='#cfd4dc';ctx.fillRect(0,193,20,46)
+ const get=name=>item[name].filter(i=>layer<0||Math.floor(i/2592)===layer)
+ const truth=new Set(get('truth')),pred=get(field),hits=pred.filter(i=>truth.has(i)).length
+ const a=new Set(pred.map(i=>i%2592)),b=new Set([...truth].map(i=>i%2592))
+ for (const i of new Set([...a,...b])){
+   ctx.fillStyle=a.has(i)?(b.has(i)?'#66ddc8':'#fa6e92'):'#f5ae66'
+   ctx.fillRect(i%72*12+1,(35-Math.floor(i/72))*12+1,10,10)
+ }
+ el(field+'-value').textContent='F1 '+(pred.length+truth.size?(2*hits/(pred.length+truth.size)).toFixed(3):'—')
+}
+function render(){
+ const t=Number(el('tick').value)
+ el('stamp').value=times[t].toFixed(1)+' s'
+ const item=frames[t*12+el('move').selectedIndex*3+el('lead').selectedIndex]
+ for (const k of ['field','evidence','history'])draw(item,k)
+}
+function table(){
+ el('metrics').innerHTML=Object.entries(summary[el('sets').value]).map(([key,row])=>'<tr><td>'+key+'</td>'+[...row.f1,row.pooled_f1].map(v=>'<td>'+v.toFixed(3)+'</td>').join('')+'</tr>').join('')
+}
+for(const name of Object.keys(summary))el('sets').add(new Option(name,name))
+document.querySelector('nav').addEventListener('input',render)
+el('sets').addEventListener('change',table)
+render();table()
+</script>
+</html>
