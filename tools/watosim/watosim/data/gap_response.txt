@@ -1,0 +1,26 @@
+{
+  "schema": "watosim.gap_response.v1",
+  "coefficients": [
+    0.20377254341931883,
+    0.9054624533689976,
+    1.414397781780454
+  ],
+  "features": [
+    "constant",
+    "gap_rate_1s",
+    "gap_rate_0.4s_minus_gap_rate_1s"
+  ],
+  "fit": {
+    "frames": 6009,
+    "duration_s": 306.470436,
+    "fit_windows": 989,
+    "evaluation_windows": 37,
+    "fit_pairs": 38,
+    "evaluation_pairs": 17,
+    "mae_at_1s_m": {
+      "hold": 1.7263017803885168,
+      "linear_trend": 1.0478299922774674,
+      "ridge": 0.6414611014350178
+    }
+  }
+}

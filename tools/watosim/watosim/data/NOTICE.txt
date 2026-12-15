@@ -1,0 +1,11 @@
+Ring Road Lanelet2 map from WATonomous/wato_monorepo, tools/maps/ring_road/ringroad_utm.osm,
+local checkout 744553aa0781f2e271d182265d1c1f6028c64244. Unmodified.
+SHA-256 4802c3a522ba41d6cbd43f38ce6733922cd68f8533e8e7e79514a051eec24c47
+© OpenStreetMap contributors. Data available under the Open Database License.
+https://www.openstreetmap.org/copyright
+WATonomous repository license reproduced separately in docs/WATO-LICENSE.
+
+The Ring Road OpenDRIVE comparison fixture in tools/parity/ringroad_carla.xodr
+comes from tools/maps/ring_road/ringroad_carla.xodr in the same checkout.
+The chase layers in watosim/assets were rendered from WATO's
+src/interfacing/eve_description/meshes/kia_soul_ev.stl using tools/render_eve.py.

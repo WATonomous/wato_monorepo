@@ -1,0 +1,164 @@
+{
+  "layout": {
+    "first": {
+      "first": {
+        "first": "3D!wrcloud",
+        "second": "Plot!wrspeed",
+        "direction": "column",
+        "splitPercentage": 70
+      },
+      "second": {
+        "first": "Image!wrimage",
+        "second": "RawMessages!wrstate",
+        "direction": "column",
+        "splitPercentage": 58
+      },
+      "direction": "row",
+      "splitPercentage": 61
+    },
+    "second": {
+      "first": "CallService!wrplay",
+      "second": {
+        "first": "CallService!wrpause",
+        "second": "CallService!wrstep",
+        "direction": "row",
+        "splitPercentage": 50
+      },
+      "direction": "row",
+      "splitPercentage": 33.33
+    },
+    "direction": "column",
+    "splitPercentage": 73
+  },
+  "configById": {
+    "3D!wrcloud": {
+      "followMode": "follow-pose",
+      "followTf": "base_footprint",
+      "cameraState": {
+        "perspective": true,
+        "distance": 42,
+        "phi": 54,
+        "thetaOffset": 0,
+        "targetOffset": [
+          7,
+          0,
+          0
+        ],
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.1,
+        "far": 250
+      },
+      "topics": {
+        "/lidar_cc/velodyne_points": {
+          "visible": true,
+          "pointSize": 2,
+          "colorField": "z",
+          "colorMode": "gradient",
+          "gradient": [
+            "#4A7EB3",
+            "#D3E3F3"
+          ],
+          "minValue": -2.6,
+          "maxValue": 1.6
+        },
+        "/watosim/radar": {
+          "visible": true,
+          "pointSize": 6,
+          "colorMode": "flat",
+          "flatColor": "#FFB444"
+        }
+      },
+      "transforms": {},
+      "scene": {
+        "enableStats": false,
+        "backgroundColor": "#10161E"
+      },
+      "layers": {},
+      "foxglovePanelTitle": "Roof LiDAR and radar"
+    },
+    "Image!wrimage": {
+      "imageMode": {
+        "imageTopic": "/camera_pano_nn/image_rect_compressed",
+        "calibrationTopic": "/camera_pano_nn/camera_info",
+        "rectifyImage": false
+      },
+      "foxglovePanelTitle": "Ring Road · Front"
+    },
+    "Plot!wrspeed": {
+      "paths": [
+        {
+          "value": "/world_modeling/slam/odometry.twist.twist.linear.x",
+          "label": "Measured",
+          "color": "#4A7EB3",
+          "timestampMethod": "receiveTime",
+          "enabled": true,
+          "showLine": true,
+          "lineStyle": "solid",
+          "lineSize": 2
+        },
+        {
+          "value": "/vehicle/command/ackermann.drive.speed",
+          "label": "Command",
+          "color": "#CF7D27",
+          "timestampMethod": "receiveTime",
+          "enabled": true,
+          "showLine": true,
+          "lineStyle": "dashed",
+          "lineInterpolation": "step",
+          "lineSize": 2
+        }
+      ],
+      "title": "Speed (m/s)",
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showPlotValuesInLegend": true,
+      "xAxisVal": "timestamp",
+      "isSynced": true,
+      "foxglovePanelTitle": "Longitudinal speed · m/s"
+    },
+    "RawMessages!wrstate": {
+      "diffEnabled": false,
+      "diffTopicPath": "",
+      "fontSize": 12,
+      "topicPath": "/watosim/state",
+      "foxglovePanelTitle": "Simulation state"
+    },
+    "CallService!wrplay": {
+      "layout": "vertical",
+      "timeoutSeconds": 8,
+      "requestPayload": "{\n  \"action\": \"play\"\n}",
+      "serviceName": "/watosim/control",
+      "foxglovePanelTitle": "Drive"
+    },
+    "CallService!wrpause": {
+      "layout": "vertical",
+      "timeoutSeconds": 8,
+      "requestPayload": "{\n  \"action\": \"pause\"\n}",
+      "serviceName": "/watosim/control",
+      "foxglovePanelTitle": "Pause"
+    },
+    "CallService!wrstep": {
+      "layout": "vertical",
+      "timeoutSeconds": 8,
+      "requestPayload": "{\n  \"action\": \"step\"\n}",
+      "serviceName": "/watosim/control",
+      "foxglovePanelTitle": "Single step"
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  }
+}

@@ -2,6 +2,8 @@
 
 The simulation module provides a CARLA-based simulation environment integrated with the WATonomous monorepo. It enables testing of autonomous driving algorithms in a realistic virtual environment with sensors, traffic, and various weather/lighting conditions.
 
+For a local drive on the reconstructed Ring Road, see [WATOSim and the Reality View demo](../../tools/watosim/README.md). WATOSim runs separately from this module.
+
 ## Table of Contents
 
 - [Quick Start](#quick-start)

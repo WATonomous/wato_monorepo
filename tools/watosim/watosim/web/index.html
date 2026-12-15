@@ -1,0 +1,656 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WATOSim 2.4 alpha</title>
+    <link rel="icon" href="/wato-mark.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/editor.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body class="drive">
+    <header id="top">
+      <div class="brand">
+        <img src="/wato-mark.png" alt="WATonomous" /><strong>SIM</strong>
+      </div>
+      <span class="divide"></span>
+      <button
+        id="fileButton"
+        class="menuTrigger"
+        aria-label="Files and recordings"
+        aria-expanded="false"
+        aria-controls="fileMenu"
+        title="Files and recordings"
+      >
+        <i data-icon="FolderOpen"></i><span>File</span
+        ><i data-icon="ChevronDown"></i>
+      </button>
+      <button
+        id="location"
+        class="menuTrigger"
+        aria-controls="mapMenu"
+        aria-expanded="false"
+        title="Explore Ring Road"
+      >
+        <i data-icon="MapPin"></i><span>Ring Road</span
+        ><i data-icon="ChevronDown"></i>
+      </button>
+      <div class="source">
+        <i data-icon="Layers"></i>
+        <select
+          id="traffic"
+          aria-label="Traffic scenario"
+          title="Choose a scenario and start a new run"
+          disabled
+        >
+          <option value="reactive">Reactive traffic</option>
+          <option value="dynamic">Dynamic crossing</option>
+          <option value="junction">Signalized crossing</option>
+          <option value="fleet">Fleet</option>
+          <option value="cycle">Cyclist crossing</option>
+          <option value="merge">Lane change</option>
+          <option value="crossing">Pedestrian crossing</option>
+          <option value="lead">Follow a car</option>
+          <option value="mixed">Mixed traffic</option>
+          <option value="off">No traffic</option>
+          <option value="custom" hidden>My scenario</option></select
+        ><span id="recordName" hidden>Saved run</span
+        ><i data-icon="ChevronDown"></i>
+      </div>
+      <div class="spacer"></div>
+      <button
+        id="connection"
+        title="Live Foxglove connection"
+        aria-label="Live Foxglove connection"
+        hidden
+      >
+        <i data-icon="Radio"></i><span>Foxglove</span>
+      </button>
+      <button
+        id="layout"
+        class="menuTrigger"
+        aria-controls="layoutMenu"
+        aria-expanded="false"
+        aria-label="Layout and panels"
+        title="Layout and panels"
+      >
+        <i data-icon="LayoutDashboard"></i><span>Layout</span
+        ><i data-icon="ChevronDown"></i>
+      </button>
+      <button
+        id="keys"
+        class="square"
+        aria-label="Show controls"
+        title="Keyboard shortcuts and controllers (?)"
+      >
+        <i data-icon="Keyboard"></i>
+      </button>
+      <span class="divide"></span>
+      <button
+        id="edit"
+        aria-label="Edit scene"
+        aria-expanded="false"
+        aria-controls="drawer"
+        disabled
+      >
+        <i data-icon="SlidersHorizontal"></i><span>Edit scene</span>
+      </button>
+    </header>
+    <div id="fileMenu" class="popover" hidden>
+      <small>Files</small>
+      <button id="import" disabled>
+        <i data-icon="Upload"></i>Import scene or run</button
+      ><input type="file" id="loadJson" accept=".json" hidden />
+      <button id="export" disabled>
+        <i data-icon="FileJson"></i>Save scene
+      </button>
+      <a id="saveRun" download="experiment.json" href="/experiment.json" hidden
+        ><i data-icon="Download"></i>Save run</a
+      >
+      <a id="save" download="states.jsonl" href="/states.jsonl" hidden
+        ><i data-icon="FileClock"></i>Save drive trace</a
+      >
+      <div class="mobileLinks">
+        <hr />
+        <small id="mobileRoad">Ring Road</small
+        ><a href="/lap" target="_blank" rel="noopener"
+          ><i data-icon="CarFront"></i>Drive circuit <em>2.63 km ↗</em></a
+        >
+        <a href="/survey" target="_blank" rel="noopener"
+          ><i data-icon="Camera"></i>Extended view <em>492 m ↗</em></a
+        >
+        <a href="/circuit" target="_blank" rel="noopener"
+          ><i data-icon="Route"></i>Surface coverage <em>↗</em></a
+        >
+        <hr />
+        <a href="/futures" target="_blank" rel="noopener"
+          ><i data-icon="GitBranch"></i>Action branches <em>↗</em></a
+        >
+        <a href="/integration" target="_blank" rel="noopener"
+          ><i data-icon="ClipboardList"></i>Integration results <em>↗</em></a
+        >
+        <a href="/evidence" target="_blank" rel="noopener"
+          ><i data-icon="GitBranch"></i>Prediction comparison <em>↗</em></a
+        >
+        <a href="/field" target="_blank" rel="noopener"
+          ><i data-icon="GitBranch"></i>World model · 2.0 <em>↗</em></a
+        >
+        <a href="/parity" target="_blank" rel="noopener"
+          ><i data-icon="Split"></i>CARLA comparison <em>↗</em></a
+        >
+        <a href="/sweeps" target="_blank" rel="noopener"
+          ><i data-icon="Split"></i>Traffic sweeps <em>↗</em></a
+        >
+        <a href="/qualification" target="_blank" rel="noopener"
+          ><i data-icon="ClipboardList"></i>Release checks <em>↗</em></a
+        >
+        <a href="/dashboard" target="_blank" rel="noopener"
+          ><i data-icon="ClipboardList"></i>Scenario replay <em>↗</em></a
+        >
+        <button id="phoneKeys"><i data-icon="Keyboard"></i>Controls</button>
+      </div>
+      <div id="eveExamples">
+        <hr />
+        <small>EVE · ROS 2 recordings</small>
+        <button id="eveJunction" disabled>
+          <i data-icon="Play"></i>Signalized junction <em>18 s</em>
+        </button>
+        <button id="eveMerge" disabled>
+          <i data-icon="Play"></i>Merge <em>18 s</em>
+        </button>
+        <button id="eveCycle" disabled>
+          <i data-icon="Play"></i>Cyclist <em>18 s</em>
+        </button>
+      </div>
+      <div id="otherExamples">
+        <hr />
+        <small>Earlier recordings</small>
+        <button id="watoRun" disabled>
+          <i data-icon="Play"></i>WATO junction <em>ROS 2</em>
+        </button>
+        <button id="watoMerge" disabled>
+          <i data-icon="Play"></i>WATO merge <em>ROS 2</em>
+        </button>
+        <button id="watoCycle" disabled>
+          <i data-icon="Play"></i>WATO cyclist <em>ROS 2</em>
+        </button>
+        <button id="mergeRun" disabled>
+          <i data-icon="Play"></i>Example merge
+        </button>
+      </div>
+    </div>
+    <div class="popover" id="mapMenu" hidden>
+      <small>University of Waterloo</small>
+      <button id="homeRoad">
+        <i data-icon="Check"></i>Ring Road <em>Drive</em>
+      </button>
+      <a href="/lap" target="_blank" rel="noopener"
+        ><i data-icon="CarFront"></i>Drive circuit <em>2.63 km ↗</em></a
+      >
+      <a href="/survey" target="_blank" rel="noopener"
+        ><i data-icon="Camera"></i>Extended view <em>492 m ↗</em></a
+      >
+      <a href="/circuit" target="_blank" rel="noopener"
+        ><i data-icon="Route"></i>Surface coverage <em>↗</em></a
+      >
+      <hr />
+      <a href="/futures" target="_blank" rel="noopener"
+        ><i data-icon="GitBranch"></i>Action branches <em>↗</em></a
+      >
+      <a href="/integration" target="_blank" rel="noopener"
+        ><i data-icon="ClipboardList"></i>Integration results <em>↗</em></a
+      >
+      <a href="/evidence" target="_blank" rel="noopener"
+        ><i data-icon="GitBranch"></i>Prediction comparison <em>↗</em></a
+      >
+      <a href="/field" target="_blank" rel="noopener"
+        ><i data-icon="GitBranch"></i>World model · 2.0 <em>↗</em></a
+      >
+      <a href="/parity" target="_blank" rel="noopener"
+        ><i data-icon="Split"></i>CARLA comparison <em>↗</em></a
+      >
+      <a href="/sweeps" target="_blank" rel="noopener"
+        ><i data-icon="Split"></i>Traffic sweeps <em>↗</em></a
+      >
+      <a href="/qualification" target="_blank" rel="noopener"
+        ><i data-icon="ClipboardList"></i>Release checks <em>↗</em></a
+      >
+      <a href="/dashboard" target="_blank" rel="noopener"
+        ><i data-icon="ClipboardList"></i>Scenario replay <em>↗</em></a
+      >
+    </div>
+    <div class="popover" id="layoutMenu" hidden>
+      <small>Workspace panels</small>
+      <button id="foxEnable" aria-controls="foxDock" hidden>
+        <i data-icon="Radio"></i>Show Foxglove
+      </button>
+      <button id="lidar" aria-pressed="true">
+        <i data-icon="Scan"></i>LiDAR <i data-icon="Check"></i>
+      </button>
+      <button id="showData" aria-pressed="true">
+        <i data-icon="Activity"></i>Vehicle data <i data-icon="Check"></i>
+      </button>
+      <hr />
+      <button id="solo"><i data-icon="Maximize2"></i>Reality View only</button>
+      <button id="restore"><i data-icon="RotateCcw"></i>Reset layout</button>
+    </div>
+    <main id="workspace">
+      <aside id="drawer" hidden>
+        <div class="panelHead edHead">
+          <i data-icon="SlidersHorizontal"></i>
+          <h2>Scenario editor</h2>
+          <div class="spacer"></div>
+          <button
+            class="square"
+            id="dismiss"
+            title="Close editor (Esc)"
+            aria-label="Close editor"
+          >
+            <i data-icon="X"></i>
+          </button>
+        </div>
+        <nav id="tabs">
+          <button data-tab="actors" class="chosen">Actors</button
+          ><button data-tab="world">World</button
+          ><button data-tab="runs">Results</button>
+        </nav>
+        <div id="inspector">
+          <section id="actorsTab">
+            <div class="edLabel">
+              <b>Road users</b><span id="actorCount"></span>
+            </div>
+            <div id="roster"></div>
+            <div class="addLine">
+              <select id="newModel" aria-label="Asset"></select
+              ><button id="addActor" title="Choose a location on the road">
+                + Place
+              </button>
+            </div>
+            <form id="props"></form>
+          </section>
+          <section id="worldTab" hidden></section>
+          <section id="runsTab" hidden></section>
+        </div>
+        <div id="edBottom">
+          <div id="edMsg" role="status"></div>
+          <div class="edButtons">
+            <button id="undo" title="Undo last edit">
+              <i data-icon="Undo2"></i> Undo</button
+            ><button id="apply" class="primary">Apply &amp; reset</button>
+          </div>
+        </div>
+      </aside>
+      <section class="panel" id="reality">
+        <div class="panelHead">
+          <i data-icon="Box"></i>
+          <h2 id="viewName">Reality View</h2>
+          <div class="spacer"></div>
+          <div class="segment" id="cameras">
+            <button data-view="1" title="Chase camera (1)" class="on">
+              Chase</button
+            ><button data-view="2" title="Roof camera (2)">Roof</button
+            ><button data-view="3" title="Free camera (3)">Free</button>
+          </div>
+          <span class="divide"></span>
+          <button
+            id="path"
+            class="active"
+            aria-pressed="true"
+            aria-label="Planned path"
+            title="Show planned path (T)"
+          >
+            <i data-icon="Route"></i><span>Path</span>
+          </button>
+          <button
+            data-expand="reality"
+            class="square"
+            title="Maximize Reality View"
+            aria-label="Maximize Reality View"
+          >
+            <i data-icon="Maximize2"></i>
+          </button>
+        </div>
+        <div id="scene">
+          <canvas id="world" width="1280" height="720"></canvas
+          ><canvas id="overlay" width="1280" height="720"></canvas>
+          <div id="hud" hidden>
+            <div id="status">
+              <i data-icon="Pause"></i><span id="state">Paused</span
+              ><span id="alert"></span>
+            </div>
+            <div class="readout">
+              <div><strong id="speed">0</strong> km/h</div>
+              <div id="info"></div>
+            </div>
+            <div id="hint"></div>
+          </div>
+          <div id="handles"></div>
+          <div id="placement" hidden></div>
+          <div id="loading">
+            <div class="line"></div>
+            <span>Loading scene</span>
+          </div>
+        </div>
+      </section>
+      <div
+        id="vSplit"
+        role="separator"
+        tabindex="0"
+        aria-label="Panel width"
+        aria-orientation="vertical"
+      ></div>
+      <div id="right">
+        <section id="foxDock" class="panel" aria-labelledby="foxTitle" hidden>
+          <div class="panelHead">
+            <i data-icon="Radio"></i>
+            <h2 id="foxTitle">Foxglove</h2>
+            <span id="foxStatus" role="status">Connecting…</span>
+            <button
+              id="foxConnect"
+              title="Reconnect to Foxglove"
+              aria-label="Reconnect to Foxglove"
+            >
+              <i data-icon="RotateCw"></i><span>Reconnect</span>
+            </button>
+            <button
+              data-expand="fox"
+              class="square"
+              title="Maximize Foxglove"
+              aria-label="Maximize Foxglove"
+            >
+              <i data-icon="Maximize2"></i>
+            </button>
+            <button
+              id="foxDisable"
+              class="square"
+              title="Hide Foxglove and restore local panels"
+              aria-label="Hide Foxglove and restore local panels"
+            >
+              <i data-icon="X"></i>
+            </button>
+          </div>
+          <div id="foxViewer"></div>
+        </section>
+        <section id="points" class="panel">
+          <div class="panelHead">
+            <i data-icon="Scan"></i>
+            <h2 id="sensor">LiDAR</h2>
+            <small id="rate">10 Hz</small>
+            <div class="spacer"></div>
+            <button
+              id="predict"
+              aria-pressed="false"
+              title="Overlay a 400 ms forecast (F)"
+            >
+              <i data-icon="GitBranch"></i>Forecast
+            </button>
+            <button
+              data-expand="points"
+              class="square"
+              title="Maximize LiDAR"
+              aria-label="Maximize LiDAR"
+            >
+              <i data-icon="Maximize2"></i>
+            </button>
+            <button
+              id="closePoints"
+              class="square"
+              title="Hide LiDAR (L)"
+              aria-label="Hide LiDAR"
+            >
+              <i data-icon="X"></i>
+            </button>
+          </div>
+          <div id="scan">
+            <canvas
+              id="map"
+              aria-label="LiDAR returns. Drag to orbit and scroll to zoom."
+            ></canvas>
+            <div class="scanTools">
+              <button
+                id="ortho"
+                title="Switch to overhead view"
+                aria-label="Switch to overhead view"
+              >
+                2D
+              </button>
+              <button
+                id="homeScan"
+                title="Recenter LiDAR"
+                aria-label="Recenter LiDAR"
+              >
+                <i data-icon="Crosshair"></i>
+              </button>
+              <button id="inScan" title="Zoom in" aria-label="Zoom in">
+                <i data-icon="Plus"></i>
+              </button>
+              <button id="outScan" title="Zoom out" aria-label="Zoom out">
+                <i data-icon="Minus"></i>
+              </button>
+            </div>
+            <div id="scanNote">
+              <span id="scanCount"></span><span id="range" hidden></span>
+            </div>
+          </div>
+        </section>
+        <div
+          id="hSplit"
+          role="separator"
+          tabindex="0"
+          aria-label="LiDAR height"
+          aria-orientation="horizontal"
+        ></div>
+        <section id="data" class="panel">
+          <div class="panelHead">
+            <nav id="dataTabs" aria-label="Vehicle data">
+              <button data-page="values" class="chosen">
+                <i data-icon="Activity"></i>Telemetry</button
+              ><button data-page="graph">Plot</button
+              ><button data-page="objects">Actors</button>
+            </nav>
+            <div class="spacer"></div>
+            <button
+              data-expand="data"
+              class="square"
+              title="Maximize vehicle data"
+              aria-label="Maximize vehicle data"
+            >
+              <i data-icon="Maximize2"></i>
+            </button>
+            <button
+              id="closeData"
+              class="square"
+              title="Hide vehicle data"
+              aria-label="Hide vehicle data"
+            >
+              <i data-icon="X"></i>
+            </button>
+          </div>
+          <div id="values"></div>
+          <div id="graph" hidden>
+            <div class="graphHeader">
+              <select id="channel" aria-label="Signal to plot">
+                <option value="speed">Speed (km/h)</option>
+                <option value="steering">Steering (°)</option>
+                <option value="accel">Acceleration (m/s²)</option>
+                <option value="error">Lane offset (m)</option></select
+              ><span id="plotValue"></span>
+            </div>
+            <div id="plotWrap"><canvas id="plot"></canvas></div>
+            <div id="legend"><span>Speed</span><span>Target</span></div>
+          </div>
+          <div id="objects" hidden></div>
+        </section>
+      </div>
+    </main>
+    <footer id="transport">
+      <div id="ruler">
+        <canvas id="historyLine" width="1400" height="38"></canvas
+        ><input
+          type="range"
+          id="seek"
+          min="0"
+          max="1"
+          value="0"
+          step="1"
+          aria-label="Replay position"
+          disabled
+        /><span id="cursor"></span><output id="hoverTime" hidden></output>
+      </div>
+      <div class="transportRow">
+        <div class="timegroup">
+          <button
+            id="live"
+            disabled
+            title="Return to the latest simulated state"
+          >
+            Live
+          </button>
+          <span id="time">00:00.000</span><span class="divide"></span
+          ><span id="distance"></span
+          ><progress id="track" value="0" max="1" hidden></progress>
+        </div>
+        <div class="transportButtons">
+          <button
+            class="square"
+            id="reset"
+            title="Reset run (R)"
+            aria-label="Reset"
+          >
+            <i data-icon="RotateCcw"></i>
+          </button>
+          <button
+            class="square"
+            id="previousFrame"
+            title="Previous frame"
+            aria-label="Previous frame"
+            disabled
+          >
+            <i data-icon="StepBack"></i>
+          </button>
+          <button id="run" class="primary" title="Drive (P)" disabled>
+            <i data-icon="Play"></i><span>Drive</span>
+          </button>
+          <button
+            class="square"
+            id="nextFrame"
+            title="Step forward one simulation tick"
+            aria-label="Next frame"
+            disabled
+          >
+            <i data-icon="StepForward"></i>
+          </button>
+          <button
+            class="square"
+            id="replay"
+            title="Replay from the beginning"
+            aria-label="Replay from the beginning"
+            disabled
+          >
+            <i data-icon="History"></i><span class="sr">Replay</span>
+          </button>
+        </div>
+        <div class="options">
+          <select
+            id="pace"
+            aria-label="Playback speed"
+            title="Simulation and replay speed"
+          >
+            <option value="0.25">0.25×</option>
+            <option value="0.5">0.5×</option>
+            <option value="1" selected>1×</option>
+            <option value="1.5">1.5×</option>
+            <option value="2">2×</option>
+          </select>
+          <span class="divide"></span>
+          <div class="segment" id="modes">
+            <button
+              class="on"
+              data-mode="auto"
+              title="Automatic lane tracking (M)"
+            >
+              Auto</button
+            ><button
+              data-mode="manual"
+              title="Drive with the keyboard or controller"
+            >
+              Manual
+            </button>
+          </div>
+        </div>
+      </div>
+    </footer>
+    <div id="notice" role="status" hidden></div>
+    <dialog id="foxInfo">
+      <div>
+        <h2>Foxglove connection</h2>
+        <button id="closeFox" aria-label="Close">×</button>
+      </div>
+      <p>The embedded viewer shows live sensor data. Sign in with a Foxglove
+        organization that supports embedding. Close the viewer to switch to
+        local panels. Reopen it under Layout → Show Foxglove.</p>
+      <div id="endpoint">
+        <code id="ws"></code><button id="copyWs">Copy</button>
+      </div>
+      <p>
+        In Foxglove Desktop, connect to this address and use the WATOSim panel or call <code>/watosim/control</code> to drive
+        this scene. The live clock follows one controller at a time. Press Drive
+        to take over from Foxglove.
+      </p>
+      <p id="foxSummary"></p>
+      <a id="openFox">Open Foxglove Desktop ↗</a>
+    </dialog>
+    <dialog id="controls">
+      <div>
+        <h2>Controls</h2>
+        <button id="close" aria-label="Close controls">×</button>
+      </div>
+      <dl>
+        <dt>Accelerate / brake</dt>
+        <dd>W / S or Space</dd>
+        <dt>Steer left / right</dt>
+        <dd>A / D or ← / →</dd>
+        <dt>Resume lane tracking</dt>
+        <dd>M</dd>
+        <dt>Play / pause</dt>
+        <dd>P</dd>
+        <dt>Reset</dt>
+        <dd>R</dd>
+        <dt>Chase / roof / free</dt>
+        <dd>1 / 2 / 3</dd>
+        <dt>Move in free view</dt>
+        <dd>Drag · WASD · Q / E</dd>
+        <dt>Path / LiDAR / forecast</dt>
+        <dd>T / L / F</dd>
+      </dl>
+      <p>
+        Changing traffic resets the drive. Use File → Save run first to keep it.
+        Any driving input takes over from Auto. Manual mode leaves braking to
+        you. Free view pauses the car.
+      </p>
+      <div id="engine"></div>
+      <div class="input">
+        <label for="device">Controller</label
+        ><select id="device">
+          <option value="keys">Keyboard</option>
+          <option value="pad">Gamepad</option>
+          <option value="wheel">Wheel</option>
+        </select>
+      </div>
+      <div id="axes" hidden>
+        <label
+          >Steer <input id="axis" type="number" min="0" max="31" value="0"
+        /></label>
+        <label
+          >Gas <input id="gas" type="number" min="0" max="31" value="2"
+        /></label>
+        <label
+          >Brake <input id="brake" type="number" min="0" max="31" value="3"
+        /></label>
+        <button id="center">Set neutral</button>
+      </div>
+      <p id="deviceHelp"></p>
+    </dialog>
+  </body>
+</html>

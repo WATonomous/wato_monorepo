@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Ring Road · Release checks</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #15191f;
+      font: 14px/1.55 'Styrene A', 'StyreneA', system-ui;
+      color: #F6F8FA;
+    }
+    header {
+      background: #1c222b;
+      border-bottom: 1px solid #363e49;
+    }
+    header div,
+    main {
+      max-width: 1060px;
+      margin: auto;
+      padding: 16px 24px;
+    }
+    header div {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    header small {
+      margin-left: auto;
+      color: #BCCEE0;
+    }
+    nav {
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+      margin: 16px 0 26px;
+    }
+    a {
+      color: #D3E3F3;
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+    h1 {
+      font-size: clamp(25px, 4vw, 36px);
+      margin: 18px 0 3px;
+      letter-spacing: -0.8px;
+    }
+    h2 {
+      font-size: 18px;
+      font-weight: 600;
+      margin: 32px 0 10px;
+    }
+    section {
+      border-block: 1px solid #414854;
+    }
+    article {
+      display: grid;
+      grid-template-columns: 50px 230px 1fr;
+      gap: 16px;
+      align-items: baseline;
+      padding: 14px 2px;
+    }
+    article + article {
+      border-top: 1px solid #303743;
+    }
+    article b {
+      font:
+        550 12px ui-monospace,
+        monospace;
+    }
+    strong {
+      font-weight: 550;
+    }
+    p {
+      color: #BCCEE0;
+      margin: 0;
+    }
+    .Pass {
+      color: #D3E3F3;
+    }
+    .Open {
+      color: #f7c77e;
+    }
+    .Fail {
+      color: #ff8f8f;
+    }
+    footer {
+      color: #BCCEE0;
+      margin: 30px 0;
+    }
+    @media (max-width: 700px) {
+      article {
+        grid-template-columns: 44px 1fr;
+        gap: 4px 8px;
+      }
+      article p {
+        grid-column: 2;
+      }
+      main,
+      header div {
+        padding: 12px 15px;
+      }
+    }
+  </style>
+  <header>
+    <div>
+      <strong>WATOSim</strong><span>Ring Road</span><small>2.1 alpha</small>
+    </div>
+  </header>
+  <main>
+    <h1>__COUNT__ research checks passed</h1>
+    <p>
+      These results come from the bundled test runs. Keep CARLA for comparison
+      while the open items below remain.
+    </p>
+    <nav>
+      <a href="#evidence">Test evidence</a><a href="#gaps">Open work</a>
+    </nav>
+    <section id="evidence">__ROWS__</section>
+    <h2 id="gaps">Before retiring CARLA</h2>
+    <section>__OPEN__</section>
+    <footer>
+      These checks verify software and saved runs. They do not establish vehicle
+      safety or authorize on-road operation.
+    </footer>
+  </main>
+</html>

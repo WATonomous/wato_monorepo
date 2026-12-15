@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WATOSim · Branch inspector</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--line:#303741;--mute:#BCCEE0;--accent:#D3E3F3;--panel:#151a21;font:14px/1.5 'Styrene A','StyreneA',system-ui;color:#F6F8FA;background:#0a0d11;accent-color:#4A7EB3}
+body{margin:0;font-variant-numeric:tabular-nums}main{max-width:1600px;margin:auto;padding:10px}
+header,nav,h2,footer,label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,nav,h2,footer{background:#191e25;padding:10px 14px;border-bottom:1px solid var(--line)}
+header img{height:25px}header span,footer,label{color:var(--mute)}header strong{margin-left:auto;color:var(--accent)}
+nav{gap:20px}input[type=range]{width:100px;flex:1 1 80px}label:first-child{flex:1}
+select{padding:6px;border-radius:4px;background:#10151b;border:1px solid #49545f;font:inherit;color:#F6F8FA}
+section{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+article,nav{border:1px solid var(--line);background:var(--panel);min-width:0}
+h2{margin:0;font-size:14px;font-weight:550}h2 span{margin-left:auto;color:var(--accent);font:13px monospace}
+canvas{width:100%;display:block;background:#0d1117}footer{font-size:13px;justify-content:space-between}
+b{font-weight:550}i{display:inline-block;width:10px;height:10px;margin:0 6px 0 0}
+table{width:100%;font-size:13px;text-align:right;border-collapse:collapse}
+th,td{font-weight:400;padding:6px 10px;border-bottom:1px solid var(--line)}th,table+p{color:var(--mute)}tr>*:first-child{text-align:left}td:nth-child(2){color:var(--accent)}
+p{margin:8px 12px;font-size:13px;color:var(--mute)}
+@media(max-width:990px){section{grid-template-columns:1fr}article{overflow:auto}header strong{margin-left:0}}
+</style>
+<header><img alt="WATO" src="data:image/png;base64,LOGO_DATA"><b>Branch inspector</b><span>Ring Road / Reactive traffic / Seed 41</span><strong>Replay only</strong></header>
+<main>
+<nav>
+<label>Anchor <input type=range id="time" min=0 max=17 value=1><output id="stamp"></output></label>
+<label>Action <select id="action"><option>Maintain</option><option>Brake</option><option>Left</option><option>Right</option></select></label>
+<label>Lookahead <select id="horizon"><option>+0.4 s</option><option>+0.8 s</option><option selected>+1.2 s</option></select></label>
+<label>Height <select id="band"><option>All layers</option><option>0.18 – 0.98 m</option><option>0.98 – 1.78 m</option><option>1.78 – 2.58 m</option></select></label>
+<label><input type=checkbox id="flow" checked>Flow</label>
+</nav>
+<section>
+<article><h2>Learned forecast <span id="ps"></span></h2><canvas id="p" width=1080 height=540></canvas></article>
+<article><h2>Rigid persistence <span id="rs"></span></h2><canvas id="r" width=1080 height=540></canvas></article>
+</section>
+<footer>
+<b><i style="background:#4A7EB3"></i>Matched</b><b><i style="background:#f5ae66"></i>Missed return</b><b><i style="background:#fa6e92"></i>Extra prediction</b>
+<span>Forward → &nbsp; Left ↑ &nbsp; · &nbsp; Grid 3 m &nbsp; · &nbsp; Arrows show 1 s of estimated flow</span>
+</footer>
+<section>
+<article><h2>Corridor returns <span>3 horizons · all layers</span></h2>
+<table><thead><tr><th>Action</th><th>Learned</th><th>Rigid</th><th>Simulated target</th></tr></thead><tbody id="cost"></tbody></table>
+<p>Mean voxel count in the dashed box, 2.5–15 m ahead and ±1.5 m laterally. Counts reflect visibility. A low count cannot establish clearance.</p></article>
+<article><h2>Pooled F1 <span>+1.2 s · all layers</span></h2>
+<table><thead><tr><th>Test set</th><th>Learned</th><th>Prior</th><th>Rigid</th><th>Tuned rigid</th><th>Tuned history</th></tr></thead><tbody id="summary"></tbody></table>
+<p>The recorded drive has 37 overlapping windows and no radar. On this split, a simple three-scan history outperforms the learned model.</p></article>
+</section>
+<p>Both views compare the selected branch to a future simulated LiDAR sweep. All layers collapse vertically in the map. F1 scores compare individual height voxels. Flow is a transport estimate learned from returns, without velocity labels.</p>
+</main>
+<script>
+const [frames,metrics]=FIELD_DATA;
+const el=id=>document.getElementById(id);
+const row=(name,v,d)=>'<tr><td>'+name+'</td>'+v.map(x=>'<td>'+x.toFixed(d)+'</td>').join('')+'</tr>';
+el('summary').innerHTML=metrics.map(([n,...v])=>row(n,v,3)).join('');
+function draw(key,frame) {
+  const ctx=el(key).getContext('2d'),layer=el('band').selectedIndex-1;
+  ctx.clearRect(0,0,1080,540);
+  ctx.strokeStyle='#28303c';ctx.lineWidth=1.2;
+  for(let x=0;x<1080;x+=90)for(let y=0;y<540;y+=90)ctx.strokeRect(x,y,90,90);
+  ctx.fillStyle='#1F5D9666';ctx.fillRect(75,225,375,90);
+  ctx.strokeStyle='#BCCEE0';ctx.setLineDash([6,6]);ctx.strokeRect(75,225,375,90);ctx.setLineDash([]);
+  ctx.fillStyle='#ced7e0';ctx.fillRect(0,246,26,48);
+  const filter=k=>frame[k].filter(i=>layer<0||Math.floor(i/2592)===layer);
+  const pred=filter(key),target=filter('y'),truth=new Set(target);
+  const hits=pred.filter(i=>truth.has(i)).length;
+  el(key+'s').textContent='F1 '+(pred.length+target.length?(2*hits/(pred.length+target.length)).toFixed(3):'—')+' · '+hits+' / '+truth.size+' hits';
+  const a=new Set(pred.map(i=>i%2592)),b=new Set(target.map(i=>i%2592));
+  for(const i of new Set([...a,...b])) {
+    ctx.fillStyle=a.has(i)?(b.has(i)?'#4A7EB3':'#fa6e92'):'#f5ae66';
+    ctx.fillRect((i%72)*15+1,(35-Math.floor(i/72))*15+1,13,13);
+  }
+  if(key!=='p'||!el('flow').checked)return;
+  ctx.lineWidth=2;ctx.strokeStyle='#f4f7fb';
+  for(const [i,v,w] of frame.flow) {
+    if(!a.has(i)||Math.hypot(v,w)<.18)continue;
+    const x=(i%72+.5)*15,y=(35.5-Math.floor(i/72))*15,angle=Math.atan2(-w,v);
+    const X=x+30*v,Y=y-30*w;
+    ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(X,Y);
+    for(const t of [angle-.6,angle+.6]){ctx.moveTo(X,Y);ctx.lineTo(X-5*Math.cos(t),Y-5*Math.sin(t))}
+    ctx.stroke();
+  }
+}
+function update(){
+  const start=Number(el('time').value)*12,choice=el('action').selectedIndex;
+  el('stamp').value=(.4+start/60).toFixed(1)+' s';
+  const frame=frames[start+choice*3+el('horizon').selectedIndex];
+  draw('p',frame);draw('r',frame);
+  const inside=i=>i%72>=5&&i%72<30&&Math.floor(i%2592/72)>=15&&Math.floor(i%2592/72)<21;
+  el('cost').innerHTML=['Maintain','Brake','Left','Right'].map((n,a)=>{
+    const batch=frames.slice(start+3*a,start+3*a+3);
+    return row(n+(choice===a?' ‹':''),['p','r','y'].map(k=>batch.reduce((s,d)=>s+d[k].filter(inside).length,0)/3),1)
+  }).join('');
+}
+document.querySelector('nav').addEventListener('input',update);update()
+</script>
+</html>

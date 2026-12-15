@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "name": "ringroad-crossing",
+  "map": "ringroad",
+  "duration": 10,
+  "seed": 37,
+  "ego": {
+    "s": 43,
+    "speed": 7.5,
+    "cruise": 7.5
+  },
+  "actors": [
+    {
+      "id": "parked",
+      "kind": "van",
+      "s": 66,
+      "offset": -3.1
+    },
+    {
+      "id": "bike",
+      "kind": "cyclist",
+      "s": 74,
+      "offset": -6,
+      "heading_deg": 90,
+      "speed": 2,
+      "start": 1.1,
+      "stop": 7
+    }
+  ]
+}

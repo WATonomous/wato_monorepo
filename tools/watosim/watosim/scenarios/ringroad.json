@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "ringroad",
+  "map": "ringroad",
+  "duration": 30,
+  "seed": 37,
+  "ego": {
+    "s": 0,
+    "speed": 5,
+    "cruise": 7.5
+  },
+  "actors": []
+}
