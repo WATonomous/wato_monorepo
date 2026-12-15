@@ -2237,7 +2237,7 @@ wheels = [
 
 [[package]]
 name = "watosim"
-version = "2.1.0a1"
+version = "2.4.0a1"
 source = { editable = "." }
 dependencies = [
     { name = "mcap" },

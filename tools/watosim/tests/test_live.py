@@ -130,3 +130,57 @@ def test_real_websocket(bridge):
             read()
         assert not call("pause")["running"]
         assert call("reset")["tick"] == 0
+
+
+def test_scene_weather_is_validated_before_taking_control(bridge):
+    before = bridge.status()
+    request = {"action": "scene", "scene": "dynamic"}
+    for weather in ("unknown", {}, None):
+        with pytest.raises(ValueError):
+            bridge.control({**request, "weather": weather})
+    assert bridge.status() == before
+    scene = bridge.control({**request, "weather": "dusk"})
+    assert scene["scene"] == "dynamic" and scene["rain"] == scene["twilight"] == 0
+    with bridge.lock:
+        for _ in range(7):
+            result = bridge.browser({"epoch": scene["epoch"], "ticks": 10})
+        assert result["link"]["visibility_m"] < 2000
+        assert result["link"]["twilight"] > 0
+    reset = bridge.control({"action": "reset"})
+    assert reset["visibility_m"] == 2000 and reset["rain"] == 0
+    assert "transition" in bridge.sim.config()["environment"]
+    bridge.control({**request, "weather": "clear"})
+    assert "transition" not in bridge.sim.config()["environment"]
+
+
+def test_only_live_view_permits_the_official_embed(demo_tile):
+    from threading import Thread
+    from urllib.request import urlopen
+
+    pytest.importorskip("foxglove")
+    from watosim.drive import TileDrive
+
+    for live_port in (None, 0):
+        with server(TileDrive(demo_tile), 0, live_port=live_port) as http:
+            thread = Thread(target=http.serve_forever, daemon=True)
+            thread.start()
+            try:
+                origin = f"http://127.0.0.1:{http.server_port}"
+                with urlopen(origin + "/?panels=foxglove", timeout=5) as response:
+                    policy = response.headers["Content-Security-Policy"]
+                    assert "frame-ancestors 'none'" in policy
+                    if http.live:
+                        assert "frame-src https://embed.foxglove.dev;" in policy
+                        assert f"connect-src 'self' ws://127.0.0.1:{http.live.ws.port}" in policy
+                    else:
+                        assert "foxglove.dev" not in policy and "ws://" not in policy
+                with urlopen(origin + "/foxglove-sdk.mjs", timeout=5) as response:
+                    assert response.headers["Content-Type"] == "text/javascript"
+                    assert "foxglove.dev" not in response.headers["Content-Security-Policy"]
+                if http.live:
+                    http.live.control({"action": "step"})
+                    with urlopen(origin + "/live?cloud=0", timeout=5) as response:
+                        assert "cloud" not in json.load(response)["state"]
+            finally:
+                http.shutdown()
+                thread.join()

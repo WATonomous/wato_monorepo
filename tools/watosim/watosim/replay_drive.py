@@ -131,6 +131,7 @@ def replay(tile, trace, config=None):
                 "contacts": sim.contacts,
                 "ended": sim.finished,
                 "signal": sim.signal,
+                "environment": sim.environment,
                 "barrier": sim.barrier,
             }
             for field, value in current.items():

@@ -1,9 +1,10 @@
 import {createEditor} from '/editor.js';
+import {dockFoxglove} from '/foxglove.js';
 import {icon, icons} from '/icons.js';
 import {createWorkspace, notice} from '/workspace.js';
 
 icons();
-let workspace;
+let workspace, reviewFoxglove;
 import {createTimeline, stamp} from '/timeline.js';
 let editor, timeline, scanHz = 10;
 const idle = async () => {
@@ -446,7 +447,7 @@ function setupFoxglove()
     polling = true;
     const epoch = meta.live.epoch;
     try {
-      const {state: sample, ...link} = await (await fetch('/live')).json();
+      const {state: sample, ...link} = await (await fetch(lidar ? '/live' : '/live?cloud=0')).json();
       if (!request && !timeline.active && !running && !reset && epoch === meta.live.epoch) {
         if (sample && (link.epoch !== epoch || sample.tick !== state.tick || external !== link.running)) {
           request = true;
@@ -474,6 +475,7 @@ function animate(now)
   previous = now;
   const dtSim = dt * Number($('pace').value);
   timeline.tick(dtSim);
+  reviewFoxglove?.(timeline.active);
   const [stick, gas, brake] = controller();
   if (view === 3) fly(dt);
   if (running) {
@@ -538,7 +540,7 @@ try {
   }
 
   $('engine').textContent =
-    'WATOSim 2.1 alpha   /   ' + (meta.physics === 'chrono' ? 'Chrono' : 'Bicycle') + '   /   ' + renderer.kind;
+    'WATOSim 2.4 alpha   /   ' + (meta.physics === 'chrono' ? 'Chrono' : 'Bicycle') + '   /   ' + renderer.kind;
   const pause = () => {
     run(false);
     timeline?.pause();
@@ -620,7 +622,10 @@ try {
   });
   setMode('auto');
   select(1);
-  if (meta.live) setupFoxglove();
+  if (meta.live) {
+    setupFoxglove();
+    reviewFoxglove = dockFoxglove(workspace, meta.live.port);
+  }
   $('traffic').addEventListener('change', () => $('traffic').blur());
   $('pace').addEventListener('change', () => $('pace').blur());
   document.addEventListener('click', (e) => {

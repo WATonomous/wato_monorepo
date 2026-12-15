@@ -20,7 +20,10 @@ function valid(s, i, models)
   if (s?.tick !== i || !checkFields(s, 'x y z yaw pitch roll speed steering travel error target')) return false;
   if (
     !checkFields(s.environment, 'rain exposure visibility') || s.environment.rain < 0 || s.environment.rain > 1 ||
-    s.environment.visibility < 20 || s.environment.visibility > 2000 || Math.abs(s.environment.exposure) > 2)
+    s.environment.visibility < 20 || s.environment.visibility > 2000 || Math.abs(s.environment.exposure) > 2 ||
+    s.environment.transition != null ||
+    (Object.hasOwn(s.environment, 'twilight') &&
+     (!bounded(s.environment.twilight) || s.environment.twilight < 0 || s.environment.twilight > 1)))
     return false;
   if (!Array.isArray(s.path) || !s.path.length || s.path.length > 512 || !s.path.every((p) => vector(p, 2)))
     return false;

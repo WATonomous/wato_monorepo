@@ -206,6 +206,7 @@ def verify(native=None):
 
 
 def parser():
+    from .conditions import WEATHER_PRESETS
     from .tile_traffic import MODES
 
     root = argparse.ArgumentParser(prog="watosim", description=__doc__)
@@ -226,11 +227,25 @@ def parser():
         cmd.add_argument("--barrier", type=float, help="insert an obstacle at local X in metres")
         group = cmd.add_mutually_exclusive_group()
         group.add_argument("--traffic", choices=MODES, default="off")
-        group.add_argument("--scene", type=Path, help="Load a traffic scenario JSON")
+        group.add_argument(
+            "--scene", type=Path, help="Load traffic and optional weather from scene JSON"
+        )
         cmd.add_argument("--seed", type=int, default=0)
-        cmd.add_argument("--rain", type=float, default=0.0)
-        cmd.add_argument("--visibility", type=float, default=2000.0)
-        cmd.add_argument("--exposure", type=float, default=0.0)
+        environment = cmd.add_mutually_exclusive_group()
+        environment.add_argument(
+            "--weather",
+            choices=tuple(WEATHER_PRESETS),
+            help="Weather preset on the simulation clock",
+        )
+        environment.add_argument(
+            "--weather-file", type=Path, help="Environment JSON with optional transition"
+        )
+        cmd.add_argument("--rain", type=float, help="Fixed rain intensity (0 to 1)")
+        cmd.add_argument("--visibility", type=float, help="Fixed visibility in metres (20 to 2000)")
+        cmd.add_argument("--exposure", type=float, help="Fixed exposure in EV (-2 to 2)")
+        cmd.add_argument(
+            "--twilight", type=float, help="Fixed lighting from day (0) to twilight (1)"
+        )
         cmd.add_argument("--lidar-hz", type=int, choices=(5, 10, 15, 20), default=10)
         cmd.add_argument("--camera-hz", type=int, choices=(5, 10, 15, 20), default=10)
         cmd.add_argument("--range-m", type=float, default=65.0)
@@ -373,8 +388,32 @@ def execute(a):
 
         return movie(a.tile, a.drive, a.output, a.view, a.fps, a.scale, not a.no_hud)
     if a.action in ("drive", "play"):
+        from .conditions import WEATHER_PRESETS
         from .drive import TileDrive, record_drive
+        from .reactive import validate_scene_file
 
+        traffic, scene_weather = a.traffic, {}
+        if a.scene:
+            scene = validate_scene_file(json.loads(a.scene.read_text()))
+            if scene["version"] == 2:
+                traffic, scene_weather = scene["traffic"], scene["environment"]
+            else:
+                traffic = scene
+        environment = {
+            k: getattr(a, k)
+            for k in ("rain", "visibility", "exposure", "twilight")
+            if getattr(a, k) is not None
+        }
+        if (a.weather or a.weather_file) and environment:
+            raise ValueError("Choose a weather preset, a weather file or fixed conditions")
+        if a.weather:
+            environment = WEATHER_PRESETS[a.weather]
+        elif a.weather_file:
+            environment = json.loads(a.weather_file.read_text())
+            if not isinstance(environment, dict):
+                raise ValueError("Expected an environment object")
+        elif not environment:
+            environment = scene_weather
         if a.action == "play":
             from .play import check_scene
 
@@ -387,11 +426,11 @@ def execute(a):
             start=a.start,
             offset=a.offset,
             barrier=a.barrier,
-            traffic=json.loads(a.scene.read_text()) if a.scene else a.traffic,
+            traffic=traffic,
             seed=a.seed,
             mesh_lidar=a.mesh_lidar,
             sensors={k: getattr(a, k) for k in ("range_m", "dropout", "camera_hz", "lidar_hz")},
-            environment={k: getattr(a, k) for k in ("rain", "visibility", "exposure")},
+            environment=environment,
             forecast=a.forecast,
         )
         if a.action == "play":

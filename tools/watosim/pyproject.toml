@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "watosim"
-version = "2.1.0a1"
+version = "2.4.0a1"
 description = "Interactive Ring Road driving, closed-loop simulation and sensor experiments"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.26,<3", "pillow>=10,<14", "mcap>=1.2,<2", "mcap-ros2-support>=0.5,<1"]

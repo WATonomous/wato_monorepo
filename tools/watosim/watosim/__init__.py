@@ -13,4 +13,4 @@
 # limitations under the License.
 """WATOSim interactive and headless research simulator."""
 
-__version__ = "2.1.0a1"
+__version__ = "2.4.0a1"

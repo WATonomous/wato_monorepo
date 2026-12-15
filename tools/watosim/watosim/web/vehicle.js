@@ -1,27 +1,35 @@
 import {buildArticulated} from '/actors.js';
 
-// Optical extinction relative to the clear sensor baseline and display gain.
+// Keep the browser and weather.py in lockstep, even for older replay files.
 export function optics(environment = {})
 {
-  const {rain = 0, visibility = 2000, exposure = 0} = environment || {};
+  const bounded = (x, lo, hi, fallback) => Number.isFinite(x) ? Math.max(lo, Math.min(hi, x)) : fallback;
+  const rain = bounded(environment?.rain, 0, 1, 0);
+  const visibility = bounded(environment?.visibility, 20, 2000, 2000);
+  const exposure = bounded(environment?.exposure, -2, 2, 0);
   return [
     rain,
     3.912023 * (1 / visibility - 1 / 2000) + 0.0035 * rain,
     2 ** (exposure / 2.2),
+    bounded(environment?.twilight, 0, 1, 0),
   ];
 }
 
 export const atmosphere = `
-uniform vec3 optics;
-vec3 atmos(vec3 color,float z) {
+uniform vec4 optics;
+vec3 atmos(vec3 color,float z,vec3 emission) {
   if(optics.x>0.){
     float rain=optics.x;
     float gray=dot(color,vec3(.2126,.7152,.0722));
     color=mix(color,vec3(gray),.23*rain)*(1.-vec3(.26,.215,.14)*rain);
   }
+  // Grade the captured ambient light and haze. Lamps are emitted separately.
+  float t=optics.w;
+  vec3 tint=1.-t*vec3(.78,.695,.50)+t*(1.-t)*(1.-optics.x)*vec3(1.6,.55,-.32);
+  color=color*tint+emission;
   if(optics.y>0.){
     vec3 air=vec3(.777,.811,.846)-optics.x*vec3(.136,.127,.109);
-    color=mix(air,color,exp(-optics.y*min(z,180.)));
+    color=mix(air*tint,color,exp(-optics.y*clamp(z,0.,180.)));
   }
   return clamp(optics.z*color,0.,1.);
 }
@@ -45,7 +53,7 @@ uniform vec3 center,scale,extent;
 uniform float heading,spin,steer;
 uniform vec3 travel;
 uniform bool shadow,walker;
-out vec3 world,N,color;
+out vec3 world,N,color,modelPoint;
 out vec2 st;
 flat out int kind;
 out float z;
@@ -68,6 +76,7 @@ void main(){
     bodyNormal=suspension*bodyNormal;
   }
   world=center+rot*(scale*local);
+  modelPoint=position;
   N=rot*(bodyNormal/scale);
   color=base;
   kind=int(material+.5);
@@ -85,11 +94,12 @@ void main(){
 const fs = `#version 300 es
 precision highp float;
 ${atmosphere}
-in vec3 world,N,color;
+in vec3 world,N,color,modelPoint;
 in vec2 st;
 in float z;
 flat in int kind;
 uniform vec3 eye,center,paint;
+uniform vec4 bulb,lensMask;
 uniform bool shadow,suv,walker,textured,braking,lit,procedural;
 uniform sampler2D pavement;
 uniform vec3 surfaceOrigin;
@@ -116,7 +126,16 @@ void main(){
   float lightLevel=.25*(texture(pavement,road-dx).g+texture(pavement,road+dx).g+
                         texture(pavement,road+dx.yx).g+texture(pavement,road-dx.yx).g);
   float envLight=lit?mix(.73,1.,smoothstep(.153,.553,lightLevel)):1.;
-  if(walker){pixel=vec4(atmos(clamp(color+paint*st.x,0.,1.)*envLight,z),st.y);return;}
+  if(walker){
+    // Only the active signal aperture emits. The visor still occludes it.
+    vec3 glow=vec3(0.);
+    if(bulb.w>0. && modelPoint.x>.30){
+      float d=length(modelPoint.yz-vec2(0.,bulb.w));
+      float disc=(1.-smoothstep(.13,.145,d))*float(abs(modelPoint.x-.35)<.001);
+      glow=bulb.rgb*optics.w*(1.55*disc+.52*exp(-d*d*36.));
+    }
+    pixel=vec4(atmos(clamp(color+paint*st.x,0.,1.)*envLight,z,glow),st.y);return;
+  }
   if(shadow){
     vec2 d=abs(st)*vec2(1.36,1.64);
     float dist=pow(pow(d.x,4.)+pow(d.y,4.),.25);
@@ -127,8 +146,8 @@ void main(){
   if(dot(n,v)<0.)n=-n;
   vec3 r=reflect(-v,n),env=reflection(r);
   vec3 sun=normalize(vec3(-.24,-.56,.793));
-  float spec=pow(max(dot(sun,r),0.),90.);
-  float fr=pow(1.-max(dot(n,v),0.),4.);
+  float spec=pow(clamp(dot(sun,r),0.,1.),90.)*(1.-.8*optics.w)*(1.-.65*optics.x);
+  float fr=pow(1.-clamp(dot(n,v),0.,1.),4.);
   float ao=mix(.56,1.,smoothstep(.07,.58,world.z-center.z));
   float lambert=clamp(dot(n,sun),0.,1.);
   float light=ao*(.56+.2*n.z+.48*lambert);
@@ -147,7 +166,16 @@ void main(){
   if(kind==6)rgb=mix(rgb,vec3(.073,.078,.084),.7)+.035*env;
   if(kind==8)rgb=base*.92;
   if(kind==12)rgb=color;
-  pixel=vec4(atmos(rgb*((kind==5||kind==12)?1.:envLight),z),1.);
+  vec3 emission=vec3(0.);
+  float head=kind==4?1.:0.;
+  if(lensMask.w>0. && modelPoint.x>2.1){
+    vec2 p=(vec2(abs(modelPoint.y),modelPoint.z)-lensMask.xy)/lensMask.zw;
+    head=1.-smoothstep(.68,1.,dot(p,p));
+  }
+  emission=vec3(1.48,1.39,1.20)*optics.w*head;
+  if(kind==5)emission=(braking?vec3(1.4,.13,.045):vec3(.51,.025,.008))*optics.w;
+  if(kind==12)emission=color*optics.w*.78;
+  pixel=vec4(atmos(rgb*((kind==5||kind==12)?1.:envLight),z,emission),1.);
 }`;
 
 function bindModel(gl, data)
@@ -217,6 +245,18 @@ async function fetchModel(gl, name, withAtlas)
   }
   return model;
 }
+
+// Local dimensions from actor_render._signal and the two atlas-only meshes.
+const bulbs = {
+  signal_red: [1, 0.075, 0.035, 3.68],
+  signal_yellow: [1, 0.61, 0.015, 3.23],
+  signal_green: [0.015, 1, 0.41, 2.78],
+};
+const lenses = {
+  van: [0.65, 0.83, 0.115, 0.115],
+  truck: [0.96, 0.65, 0.135, 0.072],
+};
+const unlit = [0, 0, 0, 0];
 
 function fixtures(signal)
 {
@@ -316,7 +356,7 @@ export async function buildTraffic(
     if (!active.length) return;
     gl.useProgram(pipeline);
     gl.uniform3fv(loc('eye'), cam.eye);
-    gl.uniform3fv(loc('optics'), lens);
+    gl.uniform4fv(loc('optics'), lens);
     gl.uniform3fv(loc('forward'), cam.forward);
     gl.uniform3fv(loc('rightDir'), cam.right);
     gl.uniform3fv(loc('downDir'), cam.down);
@@ -352,6 +392,8 @@ export async function buildTraffic(
         gl.uniform1f(loc('steer'), a.steer || 0);
         gl.uniform3f(loc('travel'), a.roll || 0, a.pitch || 0, a.heave || 0);
         gl.uniform1i(loc('braking'), Number(Boolean(a.brake)));
+        gl.uniform4fv(loc('bulb'), bulbs[a.model] || unlit);
+        gl.uniform4fv(loc('lensMask'), lenses[a.model] || unlit);
         gl.uniform1i(loc('lit'), Number(a.kind !== 'fixture'));
         gl.uniform1i(loc('walker'), Number(Boolean(model.draw)));
         gl.uniform1i(loc('suv'), Number(a.model === 'suv'));

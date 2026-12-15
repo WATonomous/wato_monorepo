@@ -11,6 +11,11 @@ function between(a, b, u)
   const s = {...a};
   for (const k of ['x', 'y', 'z', 'speed', 'travel', 'tick']) s[k] = mix(a[k], b[k], u);
   s.yaw = a.yaw + angle(b.yaw - a.yaw) * u;
+  if (a.environment && b.environment) {
+    s.environment = {...a.environment};
+    for (const k of ['exposure', 'twilight', 'rain', 'visibility'])
+      if (k in a.environment && k in b.environment) s.environment[k] = mix(a.environment[k], b.environment[k], u);
+  }
   // Use the same instant for the painted plan, moving objects and the camera.
   if (a.path && b.path)
     s.path = a.path.slice(0, b.path.length).map(([x, y], i) => [mix(x, b.path[i][0], u), mix(y, b.path[i][1], u)]);

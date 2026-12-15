@@ -14,7 +14,8 @@
 import json
 from pathlib import Path
 
-from watosim.live import ACTIONS, CAMERA, SERVICE, STATUS, TOPICS
+from watosim.live import ACTIONS, CAMERA, FORECAST, SERVICE, STATUS, TOPICS
+from watosim.tile_forecast import CELL, THRESHOLD
 
 
 def test_layout_only_references_actual_channels_and_services():
@@ -49,3 +50,49 @@ def test_layout_only_references_actual_channels_and_services():
         else:
             raise AssertionError(kind)
     assert sorted(actions) == ["pause", "play", "step"]
+
+
+def test_embedded_layout_uses_read_only_panels_and_live_ros_topics():
+    path = Path(__file__).resolve().parents[1] / "watosim" / "web" / "foxglove-layout.json"
+    layout = json.loads(path.read_text())
+    # The embed SDK takes a v1 layout with inline panels. The desktop export
+    # above uses panel IDs and a separate configById dictionary.
+    assert set(layout) == {"version", "content"} and layout["version"] == 1
+    split = layout["content"]
+    assert split["type"] == "split" and split["direction"] == "column"
+    top, bottom = split["items"]
+    assert top["proportion"] > bottom["proportion"] > 0
+    cloud, tabs = top["content"], bottom["content"]
+    assert tabs["type"] == "tabs"
+    assert 0 <= tabs["selectedTabIndex"] < len(tabs["tabs"])
+    odom, speed, imu = [tab["content"] for tab in tabs["tabs"]]
+    for panel, kind in (
+        (cloud, "ThreeDee"),
+        (odom, "RawMessages"),
+        (speed, "Plot"),
+        (imu, "RawMessages"),
+    ):
+        assert panel["type"] == "panel" and panel["version"] == 1
+        assert panel["panelType"] == kind
+
+    scene = cloud["config"]
+    assert "publish" not in scene
+    assert scene["followTf"] == "base_footprint" and scene["fixedFrame"] == "map"
+    topics = scene["topics"]
+    assert set(topics) == {"/lidar_cc/velodyne_points", "/watosim/radar", FORECAST}
+    for topic in ("/lidar_cc/velodyne_points", "/watosim/radar"):
+        assert TOPICS[topic] == "sensor_msgs/PointCloud2" and topics[topic]["visible"]
+    overlay = topics[FORECAST]
+    assert not overlay["visible"] and overlay["colorField"] == "probability"
+    assert overlay["pointShape"] == "cube" and overlay["cubeSize"] == CELL
+    assert (overlay["minValue"], overlay["maxValue"]) == (THRESHOLD, 1)
+    assert scene["topics"]["/lidar_cc/velodyne_points"]["colorField"] == "z"
+    source = odom["config"]["topicPath"]
+    assert TOPICS[source] == "nav_msgs/Odometry"
+    assert TOPICS[imu["config"]["topicPath"]] == "sensor_msgs/Imu"
+    paths = speed["config"]["paths"]
+    assert {p["value"] for p in paths} == {
+        source + ".twist.twist.linear.x",
+        "/vehicle/command/ackermann.drive.speed",
+    }
+    assert all(p["enabled"] and p["value"].split(".")[0] in TOPICS for p in paths)

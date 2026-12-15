@@ -52,6 +52,9 @@ def test_import_does_not_mutate_live_state(demo_tile, session):
             assert cfg["lane"][0][0] <= session.spawn.x < cfg["lane"][-1][0]
             for path in (
                 "workspace.js",
+                "foxglove.js",
+                "foxglove-sdk.mjs",
+                "foxglove-layout.json",
                 "cloud.js",
                 "plot.js",
                 "icons.js",
@@ -71,6 +74,14 @@ def test_import_does_not_mutate_live_state(demo_tile, session):
             assert '<script src="https://' not in html
             scene = cfg["presets"]["junction"]
             assert json.loads(get("/validate", scene)) == scene
+            world = {
+                "version": 2,
+                "traffic": cfg["presets"]["dynamic"],
+                "environment": cfg["weather_presets"]["dusk"],
+            }
+            assert json.loads(get("/validate", world)) == world
+            with pytest.raises(HTTPError, match="400"):
+                get("/validate", {**world, "environment": {"transition": {"start_s": 99}}})
             before = json.loads(get("/experiment.json"))
             assert before["config"] == cfg["config"] and not before["states"]
             with pytest.raises(HTTPError, match="400"):

@@ -62,9 +62,30 @@ ${atmosphere}
 uniform sampler2D rgb,depth,surface,confidence;
 uniform highp sampler2D terrain;
 uniform vec3 originT,originS;
-uniform float centerY;
+uniform float centerY,seconds;
+// Each lamp pair is a world-space centre and a forward half-length vector.
+uniform vec4 lamps[4];
+uniform vec4 brake;
 uniform int roof;
 out vec4 outputColor;
+vec3 roadLight(vec2 ground){
+  vec2 energy=vec2(0.);
+  for(int i=0;i<4;i++){
+    vec2 d=ground-lamps[i].xy;
+    float halfLength=length(lamps[i].zw);
+    if(halfLength<.1)break;
+    vec2 axis=lamps[i].zw/halfLength;
+    float along=dot(d,axis);
+    float across=abs(dot(d,vec2(-axis.y,axis.x)))-.68;
+    float front=max(0.,along-halfLength);
+    float rear=max(0.,-along-halfLength);
+    float beam=across/(.42+.19*front);
+    float streak=rear/(.88+2.3*optics.x);
+    energy.x+=clamp(front*.4,0.,1.)*exp(-beam*beam-.006*front*front);
+    energy.y+=clamp(rear*3.,0.,1.)*exp(-7.*across*across-streak*streak)*(1.+brake[i]);
+  }
+  return optics.w*optics.w*(energy.x*vec3(.27,.24,.19)+energy.y*vec3(.255,.017,.006));
+}
 float heightAt(vec2 xy){
   vec2 grid=(xy-originT.xy)/originT.z;
   ivec2 p=clamp(ivec2(floor(grid)),ivec2(0),textureSize(terrain,0)-2);
@@ -75,11 +96,12 @@ float heightAt(vec2 xy){
 void main(){
   vec2 coord=gl_FragCoord.xy/size;
   vec3 color=texture(rgb,coord).rgb;
+  vec3 illumination=vec3(0.);
   vec2 xy=(coord-.5)*size*vec2(1.,-1.)/focal;
   vec3 ray=forward+rightDir*xy.x+downDir*xy.y;
   vec4 range=texture(depth,coord);
   float depthZ=range.a<.08?180.:(range.r>.97*range.a?180.*range.g:50.*range.r)/range.a;
-  if(ray.z<-.032 && (roof==0||optics.x>0.)){
+  if(ray.z<-.032 && (roof==0||optics.x>0.||optics.w>0.)){
     float dist=(heightAt(eye.xy)-eye.z)/ray.z;
     for(int i=0;i<3;i++)dist=(heightAt(eye.xy+ray.xy*dist)-eye.z)/ray.z;
     vec2 ground=eye.xy+dist*ray.xy;
@@ -89,23 +111,48 @@ void main(){
     float w=visible*clamp((12.85-abs(ground.y-centerY))*.34,0.,1.)*clamp((36.-dist)*.077,0.,1.);
     if(dist>0. && all(greaterThan(st,vec2(0.))) && all(lessThan(st,vec2(1.)))){
         if(roof==0)color=mix(color,texture(surface,st).rgb,w*texture(confidence,st).r);
-        if(optics.x>0.){
+        if(optics.w>0. && w>0.)illumination=w*roadLight(ground)*(.45+color);
+        if(optics.x>0. && abs(downDir.z)>.01){
           float neutral=clamp((.27-(max(color.r,max(color.g,color.b))-min(color.r,min(color.g,color.b))))*6.,0.,1.);
           float wet=optics.x*neutral*w*clamp((6.8-abs(ground.y-centerY))*.4,0.,1.);
           float horizon=.5+focal*forward.z/(downDir.z*size.y);
           float delta=horizon-coord.y;
-          float ripple=.004*sin(ground.x*17.+ground.y*31.);
+          // Anchor the ripple pattern to the pavement and animate on the simulation clock.
+          float ripple=.003*sin(ground.x*17.+ground.y*31.+seconds*5.)
+                      +.002*sin(ground.x*39.-ground.y*7.-seconds*9.);
           vec2 uv=vec2(coord.x,clamp(horizon+delta*.86+ripple,0.,1.));
           vec2 blur=vec2(.002,.006);
           vec3 shine=.25*(texture(rgb,uv-blur).rgb+texture(rgb,uv+blur).rgb+
                           texture(rgb,uv+vec2(-blur.x,blur.y)).rgb+texture(rgb,uv+vec2(blur.x,-blur.y)).rgb);
           float gloss=clamp(.30-.49*delta,.045,.245);
           color+=wet*(shine*gloss-color*(gloss+.23));
+          illumination*=1.+wet*(.22+34.*ripple);
         }
     }
   }
-  outputColor=vec4(atmos(color,depthZ),1.);
+  outputColor=vec4(atmos(color,depthZ,illumination),1.);
 }`;
+
+function braking(state)
+{
+  return state.accel < -0.4 || (state.speed < 0.12 && state.target === 0);
+}
+
+function setLamps(gl, program, state)
+{
+  const distance = (a) => Math.hypot(a.x - state.x, a.y - state.y);
+  const cars = (state.actors || [])
+                 .filter((a) => a.kind === 'car' && Number.isFinite(a.yaw) && distance(a) < 55)
+                 .sort((a, b) => distance(a) - distance(b));
+  const pairs = new Float32Array(16), brake = new Float32Array(4);
+  [state, ...cars.slice(0, 3)].forEach((a, i) => {
+    const half = i === 0 ? 2.06 : a.length / 2;
+    pairs.set([a.x, a.y, half * Math.cos(a.yaw), half * Math.sin(a.yaw)], i * 4);
+    brake[i] = Number(i === 0 ? braking(state) : Boolean(a.brake));
+  });
+  gl.uniform4fv(gl.getUniformLocation(program, 'lamps[0]'), pairs);
+  gl.uniform4fv(gl.getUniformLocation(program, 'brake'), brake);
+}
 
 const getImage = async (path) => {
   const im = new Image();
@@ -224,14 +271,15 @@ function streaks(ctx, tick, rain, exposure)
 
 const plateCache = new WeakMap();
 
-function drawEve(ctx, plates, lens, w, h)
+function drawEve(ctx, plates, lens, w, h, braking)
 {
-  const [rain, beta, gain] = lens;
-  if (!rain && !beta && gain === 1) {
+  const [rain, beta, gain, t] = lens;
+  if (!rain && !beta && gain === 1 && !t) {
     for (const plate of plates) ctx.drawImage(plate, 0, 0, w, h);
     return;
   }
-  const key = lens.join('/');
+  const transmission = Math.exp(-beta * 8);
+  const key = [w, h, ...lens].join('/');
   let cached = plateCache.get(plates[1]);
   if (cached?.key !== key) {
     // Exposure and haze affect the observer's foreground vehicle too.
@@ -239,26 +287,59 @@ function drawEve(ctx, plates, lens, w, h)
     canvas.width = w;
     canvas.height = h;
     const c = canvas.getContext('2d');
-    const transmission = Math.exp(-beta * 8);
-    c.globalAlpha = transmission * (1 - rain * 0.32);
-    c.drawImage(plates[0], 0, 0, w, h);
-    c.globalAlpha = 1;
-    c.filter = 'saturate(' + (1 - rain * 0.23) + ') brightness(' + gain * (1 - rain * 0.213) + ')';
+    const amber = t * (1 - t) * (1 - rain);
+    const light = [
+      1 - t * 0.78 + amber * 1.6,
+      1 - t * 0.695 + amber * 0.55,
+      1 - t * 0.5 - amber * 0.32,
+    ];
+    const peak = Math.max(...light);
+    c.filter = 'saturate(' + (1 - rain * 0.23) + ') brightness(' + gain * peak * (1 - rain * 0.213) + ')';
     c.drawImage(plates[1], 0, 0, w, h);
     c.filter = 'none';
+    if (t) {
+      c.globalCompositeOperation = 'multiply';
+      c.fillStyle = 'rgb(' + light.map((x) => Math.round((255 * x) / peak)).join(',') + ')';
+      c.fillRect(0, 0, w, h);
+      c.globalCompositeOperation = 'destination-in';
+      c.drawImage(plates[1], 0, 0, w, h);
+    }
     c.globalCompositeOperation = 'source-atop';
     c.globalAlpha = 1 - transmission;
     const tint = [
       0.777 - rain * 0.136,
       0.811 - rain * 0.127,
       0.846 - rain * 0.109,
-    ].map((x) => Math.min(255, Math.round(255 * x * gain)));
+    ].map((x, i) => Math.min(255, Math.round(255 * x * gain * light[i])));
     c.fillStyle = 'rgb(' + tint.join(',') + ')';
     c.fillRect(0, 0, w, h);
     cached = {key, canvas};
     plateCache.set(plates[1], cached);
   }
+  ctx.globalAlpha = transmission * (1 - rain * 0.32);
+  ctx.drawImage(plates[0], 0, 0, w, h);
+  ctx.globalAlpha = 1;
   ctx.drawImage(cached.canvas, 0, 0, w, h);
+  if (!t) return;
+  // Trace the two rear LED guides on the fixed 1600 x 900 EVE chase plate.
+  ctx.scale(w / 1600, h / 900);
+  ctx.globalAlpha = Math.min(1, gain * t * transmission * (braking ? 1.7 : 0.85));
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.strokeStyle = braking ? '#ff4727' : '#f21c07';
+  ctx.lineWidth = braking ? 9 : 6;
+  ctx.lineCap = 'round';
+  ctx.shadowBlur = (braking ? 24 : 14) * h / 900;
+  ctx.shadowColor = '#ff2706';
+  ctx.beginPath();
+  for (const side of [-1, 1]) {
+    ctx.moveTo(800 + side * 95, 551);
+    ctx.bezierCurveTo(800 + side * 111, 567, 800 + side * 124, 618, 800 + side * 101, 630);
+  }
+  if (braking) {
+    ctx.moveTo(776, 534);
+    ctx.lineTo(824, 534);
+  }
+  ctx.stroke();
 }
 
 function paintOverlay(ctx, cam, state, view, plates, ground, planned)
@@ -352,10 +433,10 @@ function paintOverlay(ctx, cam, state, view, plates, ground, planned)
     ctx.save();
     const original = (h * 16) / 9;
     ctx.translate((w - original) / 2, 0);
-    drawEve(ctx, plates, lens, original, h);
+    drawEve(ctx, plates, lens, original, h, braking(state));
     ctx.restore();
   }
-  streaks(ctx, state.tick, lens[0], lens[2]);
+  streaks(ctx, state.tick, lens[0], lens[2] * (1 - 0.48 * lens[3]));
 }
 
 export async function buildView(canvas, overlay, meta, repaint)
@@ -628,7 +709,9 @@ export async function buildView(canvas, overlay, meta, repaint)
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       use(final, cam);
       const lens = optics(state.environment);
-      gl.uniform3fv(loc(final, 'optics'), lens);
+      gl.uniform4fv(loc(final, 'optics'), lens);
+      if (lens[3]) setLamps(gl, final, state);
+      gl.uniform1f(loc(final, 'seconds'), state.tick / 60);
       gl.uniform1f(loc(final, 'centerY'), state.path[0][1]);
       gl.uniform1i(loc(final, 'roof'), view === 2 && !meta.resources.procedural ? 1 : 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);

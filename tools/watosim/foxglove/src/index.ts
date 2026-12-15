@@ -13,6 +13,9 @@ type State = {
   end: string;
   epoch: number;
   generation: number;
+  rain?: number;
+  visibility_m?: number;
+  twilight?: number;
 };
 const topic = "/watosim/state";
 function initPanel(ctx: PanelExtensionContext) {
@@ -39,6 +42,8 @@ function initPanel(ctx: PanelExtensionContext) {
   clock.style.cssText = "font:22px ui-monospace,monospace;margin:14px 0 5px";
   const detail = add("div", "Waiting for /watosim/state");
   detail.style.cssText = "color:#b9c5d2;margin-bottom:14px";
+  const conditions = add("div", "");
+  conditions.style.cssText = "color:#b9c5d2;margin-bottom:10px";
   const actions = add("div", "");
   actions.style.cssText = "display:flex;gap:5px;flex-wrap:wrap";
   const style =
@@ -48,6 +53,7 @@ function initPanel(ctx: PanelExtensionContext) {
   presets.setAttribute("aria-label", "Next scenario");
   for (const [k, v] of Object.entries({
     junction: "Signalized crossing",
+    dynamic: "Dynamic crossing",
     reactive: "Reactive traffic",
     merge: "Lane change",
     cycle: "Cyclist crossing",
@@ -58,6 +64,17 @@ function initPanel(ctx: PanelExtensionContext) {
     off: "No traffic",
   }))
     presets.add(new Option(v, k));
+  const weather = add("select", "");
+  weather.style.cssText = presets.style.cssText;
+  weather.setAttribute("aria-label", "Weather for next scenario");
+  for (const [k, v] of Object.entries({
+    "": "Keep weather",
+    clear: "Clear",
+    dusk: "Rain at dusk",
+    shower: "Shower",
+    fog: "Fog",
+  }))
+    weather.add(new Option(v, k));
   const buttons: HTMLButtonElement[] = [];
   let current: State | undefined,
     busy = false,
@@ -69,7 +86,7 @@ function initPanel(ctx: PanelExtensionContext) {
       b.disabled = locked;
       b.style.opacity = locked ? ".45" : "1";
     }
-    presets.disabled = locked;
+    presets.disabled = weather.disabled = locked;
   }
   function paint(s: State) {
     if (
@@ -93,6 +110,10 @@ function initPanel(ctx: PanelExtensionContext) {
       (s.end || (s.running ? s.reason : "paused")) +
       " · " +
       s.owner;
+    conditions.textContent =
+      s.rain != null && s.visibility_m != null && s.twilight != null
+        ? `${Math.round(s.rain * 100)}% rain · ${Math.round(s.visibility_m)} m visibility · ${Math.round(s.twilight * 100)}% twilight`
+        : "";
     enable();
   }
   function button(action: string, label: string, parent = actions) {
@@ -101,7 +122,7 @@ function initPanel(ctx: PanelExtensionContext) {
     buttons.push(b);
     b.onclick = async () => {
       if (!current || !ctx.callService || busy) return;
-      const key = action + (action === "scene" ? presets.value : "");
+      const key = action + (action === "scene" ? presets.value + "/" + weather.value : "");
       if (
         ["reset", "scene"].includes(action) &&
         current.tick > 0 &&
@@ -127,7 +148,9 @@ function initPanel(ctx: PanelExtensionContext) {
       try {
         const ans = await ctx.callService(
           "/watosim/control",
-          action === "scene" ? { action, scene: presets.value } : { action },
+          action === "scene"
+            ? { action, scene: presets.value, ...(weather.value ? { weather: weather.value } : {}) }
+            : { action },
         );
         paint(ans as State);
       } catch (e) {

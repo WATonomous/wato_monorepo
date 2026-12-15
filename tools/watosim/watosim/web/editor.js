@@ -100,15 +100,15 @@ export async function createEditor(api)
       input.type = kind;
       if (kind === 'number') input.step = 'any';
     }
-    input.value = obj[key];
+    input.value = obj[key] ?? (kind === 'number' ? 0 : '');
     input.name = key;
     input.onchange = () => {
       if (kind === 'number' && (input.value === '' || !Number.isFinite(+input.value))) {
-        input.value = obj[key];
+        input.value = obj[key] ?? 0;
         return;
       }
       mark();
-      obj[key] = typeof obj[key] === 'number' ? +input.value : input.value;
+      obj[key] = kind === 'number' || typeof obj[key] === 'number' ? +input.value : input.value;
       onchange?.();
       roster();
       api.redraw();
@@ -177,12 +177,26 @@ export async function createEditor(api)
       'removeActor',
     );
     const f = el('div', p, null, 'fields'), walk = models[a.model].kind === 'pedestrian';
+    const canApproach = a.motion === 'cross' && (walk || models[a.model].kind === 'cyclist');
+    const note = el('p', p, null, 'note');
+
+    function crossing()
+    {
+      if (!canApproach) return;
+      const x = a.x + (a.approach || 0);
+      const invalid = x < 8 || x > 134 || (!!a.approach && Math.abs(a.approach) < 2);
+      note.classList.toggle('bad', invalid);
+      note.textContent = invalid ?
+        'Use 0 or at least 2 m in either direction. Cross between x 8 and 134 m.' :
+        'Cross at x ' + x.toFixed(1) + ' m. Use 0 to cross here, or travel at least 2 m forward (+) or back (−) first.';
+    }
+
     field(f, 'Name', a, 'id', 'text', () => {
       selected = a.id;
       handles.replaceChildren();
     });
     field(f, 'Colour', a, 'color', 'color');
-    field(f, 'Road x (m)', a, 'x');
+    field(f, 'Road x (m)', a, 'x', 'number', crossing);
     field(f, 'Offset left (m)', a, 'offset', 'number', () => {
       if (a.motion === 'lane') a.target_offset = a.offset;
     });
@@ -193,6 +207,7 @@ export async function createEditor(api)
       'motion',
       walk ? ['cross'] : ['lane', 'merge', 'cross'],
       () => {
+        if (a.motion !== 'cross') delete a.approach;
         a.target_offset = a.motion === 'lane' ? a.offset :
           a.motion === 'merge'                ? Math.abs(a.offset) < 1 ? 3.7 : 0 :
           a.offset < 0                        ? 6.8 :
@@ -203,29 +218,106 @@ export async function createEditor(api)
     field(f, 'Spawn (s)', a, 'spawn');
     if (a.motion !== 'cross') field(f, 'Start (m/s)', a, 'speed');
     field(f, 'Desired (m/s)', a, 'desired');
+    if (canApproach) field(f, 'Approach (m)', a, 'approach', 'number', crossing);
     if (a.motion !== 'lane') {
       field(f, 'End offset (m)', a, 'target_offset');
-      field(f, 'Wait (s)', a, 'delay');
+      field(f, canApproach ? 'Cross after (s)' : 'Wait (s)', a, 'delay');
       if (a.motion === 'merge') field(f, 'Merge time (s)', a, 'duration');
     }
-    el(
-      'p',
-      p,
-      'Drag a name on the road to move the actor. Use a negative start speed to reverse direction.',
-      'note',
-    );
+    if (canApproach)
+      crossing();
+    else
+      note.textContent = 'Drag a name on the road to move the actor. Use a negative start speed to reverse direction.';
+  }
+
+  function atmosphere(p)
+  {
+    const env = draft.environment, target = env.transition;
+    const heading = header(p, 'Atmosphere');
+    check(heading, 'Transition', !!target, (on) => {
+      if (on) {
+        const {rain, visibility, exposure, twilight = 0} = env;
+        env.transition = {rain, visibility, exposure, twilight, start_s: 2, duration_s: 8};
+      } else
+        delete env.transition;
+    });
+
+    const fields = [
+      ['rain', 'Rain (0–1)', 0, 1],
+      ['visibility', 'Visibility (m)', 20, 2000],
+      ['twilight', 'Twilight (0–1)', 0, 1],
+      ['exposure', 'Exposure (EV)', -2, 2],
+    ];
+    const presets = el('div', p, null, 'weatherPresets');
+    const same = (a, b) => fields.every(([k]) => (a[k] ?? 0) === (b[k] ?? 0));
+    const buttons = [];
+    for (const [key, name] of Object.entries({clear: 'Clear', dusk: 'Rain at dusk', shower: 'Shower', fog: 'Fog'})) {
+      const profile = info.weather_presets?.[key];
+      if (!profile) continue;
+      const b = button(presets, name, () => {
+        if (b.getAttribute('aria-pressed') === 'true') return;
+        mark();
+        draft.environment = copy(profile);
+        world();
+      }, 'weather-' + key);
+      buttons.push([b, profile]);
+    }
+
+    function highlight()
+    {
+      for (const [button, profile] of buttons) {
+        const end = profile.transition;
+        const active = same(env, profile) && !!target === !!end &&
+          (!target || (same(target, end) && target.start_s === end.start_s && target.duration_s === end.duration_s));
+        button.setAttribute('aria-pressed', String(active));
+      }
+    }
+
+    highlight();
+
+    function input(container, object, key, label, min, max)
+    {
+      const timing = key === 'start_s' || key === 'duration_s';
+      const i = field(container, timing ? label : null, object, key, 'number', () => {
+        highlight();
+        if (i.validity.rangeOverflow || i.validity.rangeUnderflow)
+          say(label + ' must be between ' + min + ' and ' + max + '.', true);
+        else if (target && target.start_s + target.duration_s > 360)
+          say('The transition must finish by 360 s.', true);
+      });
+      i.min = min;
+      i.max = max;
+      if (!timing) {
+        if (object === target) i.name = 'target_' + key;
+        i.setAttribute('aria-label', (target ? object === target ? 'Target ' : 'Initial ' : '') + label);
+      }
+    }
+
+    if (target) {
+      const timing = el('div', p, null, 'fields');
+      input(timing, target, 'start_s', 'Start (s)', 0, 359);
+      input(timing, target, 'duration_s', 'Duration (s)', 0.1, 360);
+    }
+    const grid = el('div', p, null, target ? 'weatherGrid timed' : 'weatherGrid');
+    if (target) {
+      el('span', grid);
+      el('small', grid, 'Initial');
+      el('small', grid, 'Target');
+    }
+    for (const [key, label, min, max] of fields) {
+      el('span', grid, label);
+      input(grid, env, key, label, min, max);
+      if (target) input(grid, target, key, label, min, max);
+    }
   }
 
   function world()
   {
     const p = $('worldTab');
     p.replaceChildren();
-    header(p, 'Atmosphere');
-    let f = el('div', p, null, 'fields');
-    for (const [k, l] of [['rain', 'Rain (0–1)'], ['visibility', 'Visibility (m)'], ['exposure', 'Exposure (EV)'], ])
-      field(f, l, draft.environment, k);
+    atmosphere(p);
     header(p, 'Sensors');
-    f = el('div', p, null, 'fields');
+    let f = el('div', p, null, 'fields');
     field(f, 'LiDAR (Hz)', draft.sensors, 'lidar_hz', [5, 10, 15, 20]);
     field(f, 'Camera (Hz)', draft.sensors, 'camera_hz', [5, 10, 15, 20]);
     field(f, 'Range (m)', draft.sensors, 'range_m');
@@ -519,9 +611,9 @@ export async function createEditor(api)
         info.lane[Math.max(0, Math.min(info.lane.length - 1, Math.round((a.x - 8) * 5)))][2],
       );
       const yaw = heading +
-        (a.motion === 'cross' ? (Math.sign(a.target_offset - a.offset) * Math.PI) / 2 :
-           a.speed < 0        ? Math.PI :
-                                0);
+        (a.motion === 'cross' && !a.approach ? (Math.sign(a.target_offset - a.offset) * Math.PI) / 2 :
+           (a.approach || a.speed) < 0       ? Math.PI :
+                                               0);
       return {
         id: a.id,
         model: a.model,
@@ -625,7 +717,11 @@ export async function createEditor(api)
   };
   $('export').onclick = async () => {
     try {
-      const data = await json('/validate', draft.scene);
+      const data = await json('/validate', {
+        version: 2,
+        traffic: draft.scene,
+        environment: draft.environment,
+      });
       const url = URL.createObjectURL(
         new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'}),
       );
@@ -634,7 +730,7 @@ export async function createEditor(api)
       a.download = 'watosim-scene.json';
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
-      say('Saved actors and signal. Save run includes weather and sensors.');
+      say('Saved actors, signal and weather. Save run also includes sensors and commands.');
     } catch (e) {
       say(e.message, true);
     }
@@ -705,13 +801,20 @@ export async function createEditor(api)
       const doc = JSON.parse(await f.text());
       if (doc?.states) return await inspect(doc);
       if (f.size > 32768) throw Error('Choose a scene file under 32 KB.');
-      const scene = await json('/validate', doc);
+      const file = await json('/validate', doc);
       open(true);
       $('tabs').children[0].click();
       mark();
-      draft.scene = scene;
-      selected = scene.actors[0]?.id;
+      if (file.version === 2) {
+        draft.scene = file.traffic;
+        draft.environment = file.environment;
+      } else
+        draft.scene = file;
+      selected = draft.scene.actors[0]?.id;
       refresh();
+      say(
+        file.version === 2 ? 'Imported traffic and weather. Apply to restart.' :
+                             'Imported traffic. Current weather kept. Apply to restart.');
     } catch (e) {
       say(e.message, true);
     }

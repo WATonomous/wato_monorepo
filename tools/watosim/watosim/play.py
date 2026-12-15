@@ -55,17 +55,17 @@ def step(sim, packet, trace=None, notify=None):
             traffic = sim.traffic_source
         if not isinstance(traffic, dict) and traffic not in MODES:
             raise ValueError("Unknown scene")
-        from .conditions import sensors, weather
+        from .conditions import sensors, weather_profile
         from .reactive import validate
 
         if isinstance(traffic, dict):
             traffic = validate(traffic)
-        conditions = weather(packet.get("environment", sim.environment))
+        conditions = weather_profile(packet.get("environment", sim.weather_profile))
         instruments = sensors(packet.get("sensors", sim.sensors))
         use_mesh = packet.get("mesh_lidar", sim.lidar.mesh_actors)
         if type(use_mesh) is not bool:
             raise ValueError("Expected a boolean for mesh_lidar")
-        sim.environment = conditions
+        sim.weather_profile = conditions
         sim.sensors = instruments
         sim.lidar.mesh_actors = use_mesh
         sim.reset(traffic=traffic)
@@ -153,6 +153,9 @@ def server(sim, port, live_port=None, live_camera=False):
         "/actors.js": "actors.js",
         "/follow.js": "follow.js",
         "/app.js": "app.js",
+        "/foxglove.js": "foxglove.js",
+        "/foxglove-sdk.mjs": "foxglove-sdk.mjs",
+        "/foxglove-layout.json": "foxglove-layout.json",
         "/editor.js": "editor.js",
         "/placement.js": "placement.js",
         "/recording.js": "recording.js",
@@ -163,6 +166,8 @@ def server(sim, port, live_port=None, live_camera=False):
     types = {
         "html": "text/html; charset=utf-8",
         "js": "text/javascript",
+        "mjs": "text/javascript",
+        "json": "application/json",
         "css": "text/css",
         "jpg": "image/jpeg",
         "png": "image/png",
@@ -240,6 +245,12 @@ def server(sim, port, live_port=None, live_camera=False):
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            embed = ""
+            if live and urlsplit(self.path).path == "/":
+                embed = (
+                    "; frame-src https://embed.foxglove.dev"
+                    f"; connect-src 'self' ws://127.0.0.1:{live.ws.port}"
+                )
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'"
@@ -255,7 +266,8 @@ def server(sim, port, live_port=None, live_camera=False):
                     "/evidence",
                     "/parity",
                 )
-                else "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'",
+                else "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'"
+                + embed,
             )
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
@@ -271,7 +283,7 @@ def server(sim, port, live_port=None, live_camera=False):
                 with lock:
                     result = live.status()
                     if result["owner"] == "foxglove":
-                        result["state"] = snapshot(sim, True)
+                        result["state"] = snapshot(sim, urlsplit(self.path).query != "cloud=0")
                 return self.reply(result)
             if path in pages:
                 name = pages[path]
@@ -320,6 +332,7 @@ def server(sim, port, live_port=None, live_camera=False):
                     )
                 return self.reply(blob)
             if path == "/editor":
+                from .conditions import WEATHER_PRESETS
                 from .fleet import FLEET
                 from .reactive import PRESETS, preset
 
@@ -329,6 +342,7 @@ def server(sim, port, live_port=None, live_camera=False):
                         "survey": (sim.tile / "scenes.json").is_file(),
                         "models": FLEET,
                         "presets": {n: preset(n, sim.seed) for n in PRESETS},
+                        "weather_presets": WEATHER_PRESETS,
                         "lane": [
                             [float(x), float(sim.lane.spline(x)), float(sim.lane.spline(x, 1))]
                             for x in np.arange(8, 134.2, 0.2)
@@ -399,9 +413,9 @@ def server(sim, port, live_port=None, live_camera=False):
                 if not isinstance(packet, dict):
                     raise ValueError
                 if self.path == "/validate":
-                    from .reactive import validate
+                    from .reactive import validate_scene_file
 
-                    return self.reply(validate(packet))
+                    return self.reply(validate_scene_file(packet))
                 if self.path == "/lap-step":
                     return self.reply(lap_session.step(packet))
                 with lock:

@@ -22,16 +22,20 @@ export function createWorkspace(api)
     lidar: true,
     data: !narrow.matches,
     side: 28,
+    foxSide: 42,
     split: 55,
     page: 'values',
   });
-  let prefs = defaults();
+  let prefs = defaults(), docked = false;
   try {
     const d = JSON.parse(localStorage.getItem(storage));
     if (
       d && typeof d.lidar === 'boolean' && typeof d.data === 'boolean' && d.side >= 20 && d.side <= 54 &&
       d.split >= 28 && d.split <= 72 && ['values', 'graph', 'objects'].includes(d.page))
-      prefs = d;
+      prefs = {
+        ...d,
+        foxSide: Number.isFinite(d.foxSide) && d.foxSide >= 20 && d.foxSide <= 54 ? d.foxSide : prefs.foxSide
+      };
   } catch {
   }
   let menu = null, opener = null;
@@ -63,7 +67,7 @@ export function createWorkspace(api)
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         if (opener !== b) b.click();
-        menu.querySelector('button:enabled,a').focus();
+        menu.querySelector('button:enabled:not([hidden]),a:not([hidden])')?.focus();
       }
     };
   }
@@ -90,7 +94,8 @@ export function createWorkspace(api)
       const on = b.dataset.expand === name;
       icon(b.firstElementChild, on ? 'Minimize2' : 'Maximize2');
       b.title = on ? 'Restore layout (Esc)' :
-                     'Maximize ' + {points: 'LiDAR', reality: 'Reality View', data: 'vehicle data'}[b.dataset.expand];
+                     'Maximize ' +
+          {points: 'LiDAR', reality: 'Reality View', data: 'vehicle data', fox: 'Foxglove'}[b.dataset.expand];
       b.setAttribute('aria-label', b.title);
     }
     api.repaint();
@@ -98,16 +103,18 @@ export function createWorkspace(api)
 
   function layout(store = true)
   {
-    if (narrow.matches && prefs.data && prefs.lidar) prefs.data = false;
-    $('points').hidden = !prefs.lidar;
-    $('data').hidden = !prefs.data;
-    $('right').hidden = $('vSplit').hidden = !prefs.lidar && !prefs.data;
-    $('hSplit').hidden = !prefs.lidar || !prefs.data;
+    if (!docked && narrow.matches && prefs.data && prefs.lidar) prefs.data = false;
+    const side = docked ? prefs.foxSide : prefs.side;
+    $('foxDock').hidden = !docked;
+    $('points').hidden = docked || !prefs.lidar;
+    $('data').hidden = docked || !prefs.data;
+    $('right').hidden = $('vSplit').hidden = !docked && !prefs.lidar && !prefs.data;
+    $('hSplit').hidden = docked || !prefs.lidar || !prefs.data;
     for (const [id, key] of [['lidar', 'lidar'], ['showData', 'data'], ])
       $(id).setAttribute('aria-pressed', prefs[key]);
-    main.style.setProperty('--side', prefs.side + '%');
+    main.style.setProperty('--side', side + '%');
     main.style.setProperty('--split', prefs.split + '%');
-    $('vSplit').setAttribute('aria-valuenow', Math.round(prefs.side));
+    $('vSplit').setAttribute('aria-valuenow', Math.round(side));
     $('hSplit').setAttribute('aria-valuenow', Math.round(prefs.split));
     for (const b of $('dataTabs').children) {
       const active = b.dataset.page === prefs.page;
@@ -120,7 +127,7 @@ export function createWorkspace(api)
         localStorage.setItem(storage, JSON.stringify(prefs));
       } catch {
       }
-    api.lidar(prefs.lidar);
+    api.lidar(!docked && prefs.lidar);
     api.repaint();
   }
 
@@ -140,11 +147,15 @@ export function createWorkspace(api)
   $('lidar').onclick = $('closePoints').onclick = () => panel('lidar');
   $('showData').onclick = $('closeData').onclick = () => panel('data');
   $('restore').onclick = () => {
-    prefs = defaults();
+    if (docked)
+      prefs.foxSide = defaults().foxSide;
+    else
+      prefs = defaults();
     focus();
     layout();
   };
   $('solo').onclick = () => {
+    if (docked) return focus('reality');
     prefs.data = prefs.lidar = false;
     focus();
     layout();
@@ -183,10 +194,11 @@ export function createWorkspace(api)
     },
     true,
   );
-  for (const [id, key, min, max] of [['vSplit', 'side', 20, 54], ['hSplit', 'split', 28, 72], ]) {
+  for (const [id, axis, min, max] of [['vSplit', 'side', 20, 54], ['hSplit', 'split', 28, 72], ]) {
     const b = $(id);
+    const key = () => docked && axis === 'side' ? 'foxSide' : axis;
     const change = (v, store) => {
-      prefs[key] = Math.min(max, Math.max(min, v));
+      prefs[key()] = Math.min(max, Math.max(min, v));
       layout(store);
     };
     b.setAttribute('aria-valuemin', min);
@@ -200,7 +212,7 @@ export function createWorkspace(api)
       if (!b.hasPointerCapture(e.pointerId)) return;
       const r = main.getBoundingClientRect();
       change(
-        (key === 'side' ? (r.right - e.clientX) / r.width : (e.clientY - r.top) / r.height) * 100,
+        (axis === 'side' ? (r.right - e.clientX) / r.width : (e.clientY - r.top) / r.height) * 100,
         false,
       );
     };
@@ -209,13 +221,13 @@ export function createWorkspace(api)
       document.body.classList.remove('resizing');
       layout();
     };
-    b.ondblclick = () => change(defaults()[key], true);
+    b.ondblclick = () => change(defaults()[key()], true);
     b.onkeydown = (e) => {
       const delta = {ArrowLeft: 2, ArrowRight: -2, ArrowUp: -2, ArrowDown: 2}[e.key];
       if (delta) {
         e.preventDefault();
         e.stopPropagation();
-        change(prefs[key] + delta, true);
+        change(prefs[key()] + delta, true);
       }
     };
   }
@@ -242,17 +254,33 @@ export function createWorkspace(api)
     ['MoveHorizontal', 'Lane offset', 'm', (s) => s.error, -2, 2],
     ['CircleDot', 'Traffic light'],
     ['Navigation', 'Position'],
+    [
+      'CloudRain',
+      'Weather',
+      null,
+      ({rain, visibility}) => Math.round(rain * 100) + '% rain · ' + Math.round(visibility) + ' m visibility',
+    ],
+    [
+      'SunMedium',
+      'Lighting',
+      null,
+      ({twilight = 0, exposure}) => Math.round(twilight * 100) + '% twilight · ' + exposure.toFixed(2) + ' EV',
+    ],
   ].map(([glyph, name, unit, get, max, decimals], i) => {
     const row = document.createElement('div');
     row.className = 'datum';
     row.innerHTML = '<i data-icon="' + glyph + '"></i>' + name +
-      (get ? '<div class="scale' + (max < 0 ? ' signed' : '') + '"></div><output></output><em>' + unit + '</em>' :
-             '<strong></strong>');
+      (unit ? '<div class="scale' + (max < 0 ? ' signed' : '') + '"></div><output></output><em>' + unit + '</em>' :
+              '<strong></strong>');
     $('values').append(row);
-    if (!get)
+    if (!unit)
       return (s) => {
         const out = row.lastElementChild;
-        if (i === 6) {
+        if (get) {
+          out.textContent = s.environment ? get(s.environment) : '—';
+          return;
+        }
+        if (glyph === 'Navigation') {
           out.textContent = Array.isArray(s.fix) && s.fix.length >= 2 && s.fix.slice(0, 2).every(Number.isFinite) ?
             s.fix.slice(0, 2).map((x) => x.toFixed(5)).join(', ') :
             '—';
@@ -351,10 +379,21 @@ export function createWorkspace(api)
   layout(false);
   return {
     focus,
+    foxglove(enabled) {
+      docked = enabled;
+      $('foxEnable').hidden = docked;
+      $('predict').disabled = docked;
+      for (const id of ['lidar', 'showData']) $(id).hidden = $(id).disabled = docked;
+      if (docked && matchMedia('(max-width:950px)').matches && !$('drawer').hidden) $('dismiss').click();
+      focus();
+      layout(false);
+    },
     showCloud() {
+      if (docked) return;
       if (!prefs.lidar || (root.focus && root.focus !== 'points')) panel('lidar', true);
     },
     draw({state, cloud, forecast, planned, scanHz, timeline}) {
+      if (docked) return;
       const review = timeline.active;
       if (prefs.lidar) {
         const reconstructed = review && timeline.reconstructed;

@@ -24,13 +24,16 @@ from pathlib import Path
 
 import numpy as np
 
+from .conditions import WEATHER_PRESETS
 from .drive_ros import messages
 from .radar import Radar
 from .ros import COMMAND_TOPIC, _definition, _header, _ros_type
+from .tile_forecast import CELL
 from .tile_traffic import MODES
 
 SERVICE = "/watosim/control"
 STATUS = "/watosim/state"
+FORECAST = "/watosim/forecast_400ms"
 CAMERA = "/camera_pano_nn/image_rect_compressed"
 ACTIONS = ["play", "pause", "step", "reset", "scene", "status"]
 REQUEST = {
@@ -38,6 +41,7 @@ REQUEST = {
     "properties": {
         "action": {"type": "string", "enum": ACTIONS},
         "scene": {"type": "string", "enum": list(MODES)},
+        "weather": {"type": "string", "enum": list(WEATHER_PRESETS)},
     },
     "required": ["action"],
     "additionalProperties": False,
@@ -48,7 +52,17 @@ STATE = {
         **{k: {"type": "string"} for k in ("scene", "reason", "owner", "end", "camera_error")},
         **{
             k: {"type": "number"}
-            for k in ("speed_mps", "target_mps", "travel_m", "steering_rad", "lane_error_m")
+            for k in (
+                "speed_mps",
+                "target_mps",
+                "travel_m",
+                "steering_rad",
+                "lane_error_m",
+                "rain",
+                "twilight",
+                "visibility_m",
+                "exposure_ev",
+            )
         },
         **{
             k: {"type": "integer"}
@@ -84,6 +98,39 @@ def _schema(fg, name, fields):
         encoding="json",
         schema=fg.Schema(name=name, encoding="jsonschema", data=json.dumps(fields).encode()),
     )
+
+
+def _point_cloud(points, ns, frame_id, field):
+    points = np.asarray(points, dtype="<f4")
+    return {
+        "header": _header(ns, frame_id),
+        "height": 1,
+        "width": len(points),
+        "fields": [
+            {"name": k, "offset": i * 4, "datatype": 7, "count": 1}
+            for i, k in enumerate(("x", "y", "z", field))
+        ],
+        "point_step": 16,
+        "row_step": points.nbytes,
+        "data": points.tobytes(),
+        "is_bigendian": False,
+        "is_dense": True,
+    }
+
+
+def _forecast_cloud(sim, ns):
+    """Render the existing 400 ms overlay in map coordinates at its capture stamp."""
+    prediction = sim.forecast
+    if prediction and prediction["time_ns"] == ns and prediction["cells"]:
+        x, y, probability = np.asarray(prediction["cells"]).T
+        # Place each 0.5 m cube on the local surface. Omit cells beyond the tile.
+        z = sim.terrain.height(x, y) + CELL / 2
+        points = np.column_stack((x, y, z, probability))
+        points = points[np.isfinite(points).all(axis=1)]
+    else:
+        # Clear the previous capture during warm-up or gaps in scan history.
+        points = np.empty((0, 4), dtype=np.float32)
+    return _point_cloud(points, ns, "map", "probability")
 
 
 class CameraWorker:
@@ -180,6 +227,8 @@ class Live:
         self.channels = {}
         self.encoders = {}
         topics = dict(TOPICS)
+        if sim.forecast_enabled:
+            topics[FORECAST] = "sensor_msgs/PointCloud2"
         if camera:
             topics[CAMERA] = "sensor_msgs/CompressedImage"
             topics["/camera_pano_nn/camera_info"] = "sensor_msgs/CameraInfo"
@@ -238,6 +287,10 @@ class Live:
             "lane_error_m": s["error"],
             "steering_rad": s["steering"],
             "actors": len(s["actors"]),
+            "rain": s["environment"]["rain"],
+            "twilight": s["environment"].get("twilight", 0.0),
+            "visibility_m": s["environment"]["visibility"],
+            "exposure_ev": s["environment"]["exposure"],
             "contacts": len(s["contacts"]),
             "reason": s["reason"],
             "end": s["ended"],
@@ -252,9 +305,15 @@ class Live:
         if not isinstance(req, dict) or req.get("action") not in ACTIONS:
             raise ValueError("Unknown simulator action")
         action = req["action"]
+        reset = {"reset": True}
         if action == "scene":
-            if set(req) != {"action", "scene"} or req["scene"] not in MODES:
+            if req.keys() - REQUEST["properties"].keys() or req.get("scene") not in MODES:
                 raise ValueError("Select a built-in traffic scene")
+            reset["traffic"] = req["scene"]
+            if "weather" in req:
+                if not isinstance(req["weather"], str) or req["weather"] not in WEATHER_PRESETS:
+                    raise ValueError("Select a built-in weather preset")
+                reset["environment"] = WEATHER_PRESETS[req["weather"]]
         elif set(req) != {"action"}:
             raise ValueError("Unexpected fields")
         with self.lock:
@@ -263,11 +322,7 @@ class Live:
                 self.owner = "foxglove"
                 self.running = action == "play" and not self.sim.finished
                 if action in ("reset", "scene"):
-                    step(
-                        self.sim,
-                        {"reset": True, "traffic": req.get("scene", self.sim.traffic_source)},
-                        self.trace,
-                    )
+                    step(self.sim, reset, self.trace)
                     self.new_run()
                 if action == "step":
                     self._advance(1)
@@ -326,26 +381,16 @@ class Live:
             ns,
         )
         if frame.tick % 6 == 0 and self.channels["/watosim/radar"].has_sinks():
-            points = np.asarray(self.radar.capture(frame.ego, frame.bodies, ns), dtype="<f4")
+            points = self.radar.capture(frame.ego, frame.bodies, ns)
             self.emit(
                 "/watosim/radar",
                 "sensor_msgs/PointCloud2",
-                {
-                    "header": _header(ns, "base_footprint"),
-                    "height": 1,
-                    "width": len(points),
-                    "fields": [
-                        {"name": k, "offset": i * 4, "datatype": 7, "count": 1}
-                        for i, k in enumerate(("x", "y", "z", "radial_speed"))
-                    ],
-                    "point_step": 16,
-                    "row_step": points.nbytes,
-                    "data": points.tobytes(),
-                    "is_bigendian": False,
-                    "is_dense": True,
-                },
+                _point_cloud(points, ns, "base_footprint", "radial_speed"),
                 ns,
             )
+        if frame.scan is not None and s.forecast_enabled and self.channels[FORECAST].has_sinks():
+            capture = frame.scan.time_ns
+            self.emit(FORECAST, "sensor_msgs/PointCloud2", _forecast_cloud(s, capture), capture)
         if self.camera and (initial or frame.tick % s.camera_period == 0):
             self.camera.submit()
 

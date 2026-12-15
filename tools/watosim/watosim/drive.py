@@ -24,6 +24,7 @@ import numpy as np
 from scipy.interpolate import CubicSpline
 from scipy.ndimage import gaussian_filter1d
 
+from .conditions import weather_at, weather_profile
 from .dynamics import TICK_HZ, Vehicle, limit, stamp
 from .types import Body, Command, Frame, Imu, Plan, Pose, Scan
 
@@ -152,12 +153,11 @@ class TileDrive:
         self.terrain = self.lidar.terrain
         self.spawn = self.lane.pose(start, offset, initial_speed)
         from .conditions import sensors as validate_sensors
-        from .conditions import weather
 
         if type(seed) is not int or not 0 <= seed <= 2**32 - 1:
             raise ValueError("Seed outside the unsigned 32 bit range")
         self.start_offset = offset
-        self.environment = weather(environment)
+        self.weather_profile = weather_profile(environment)
         self.sensors = validate_sensors(sensors)
         self.seed = seed
         self.traffic_source = traffic
@@ -182,7 +182,7 @@ class TileDrive:
             "seed": self.seed,
             "traffic": self.traffic.world.spec if self.traffic.world else self.traffic_mode,
             "sensors": self.sensors,
-            "environment": self.environment,
+            "environment": self.weather_profile,
             "forecast": self.forecast_enabled,
             "barrier": self.barrier[0] if self.barrier else None,
             "mesh_lidar": self.lidar.mesh_actors,
@@ -230,6 +230,7 @@ class TileDrive:
         self.sample()
 
     def sample(self):
+        self.environment = weather_at(self.weather_profile, self.tick)
         p = self.vehicle.pose
         self.estimate = Pose(p.x, p.y, p.yaw, p.speed)
         self.z = float(self.terrain.height(p.x, p.y))

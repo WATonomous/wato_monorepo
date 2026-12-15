@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "content": {
+    "type": "split",
+    "direction": "column",
+    "items": [
+      {
+        "proportion": 62,
+        "content": {
+          "type": "panel",
+          "panelType": "ThreeDee",
+          "version": 1,
+          "title": "Roof LiDAR and radar",
+          "config": {
+            "followMode": "follow-heading",
+            "followTf": "base_footprint",
+            "fixedFrame": "map",
+            "cameraState": {
+              "perspective": true,
+              "distance": 38,
+              "phi": 54,
+              "thetaOffset": 0,
+              "targetOffset": [
+                7,
+                0,
+                0
+              ],
+              "fovy": 45,
+              "near": 0.1,
+              "far": 250
+            },
+            "scene": {
+              "backgroundColor": "#10161E",
+              "transforms": {
+                "showLabel": false
+              }
+            },
+            "topics": {
+              "/lidar_cc/velodyne_points": {
+                "visible": true,
+                "pointSize": 2,
+                "colorField": "z",
+                "colorMode": "colormap",
+                "colorMap": "turbo",
+                "minValue": -2.6,
+                "maxValue": 1.6
+              },
+              "/watosim/radar": {
+                "visible": true,
+                "pointSize": 7,
+                "pointShape": "circle",
+                "colorMode": "flat",
+                "flatColor": "#FFB444"
+              },
+              "/watosim/forecast_400ms": {
+                "visible": false,
+                "pointShape": "cube",
+                "cubeSize": 0.5,
+                "colorField": "probability",
+                "colorMode": "gradient",
+                "gradient": [
+                  "#724BAA",
+                  "#E5B2FF"
+                ],
+                "minValue": 0.5,
+                "maxValue": 1
+              }
+            }
+          }
+        }
+      },
+      {
+        "proportion": 38,
+        "content": {
+          "type": "tabs",
+          "selectedTabIndex": 0,
+          "tabs": [
+            {
+              "title": "Odometry",
+              "content": {
+                "type": "panel",
+                "panelType": "RawMessages",
+                "version": 1,
+                "config": {
+                  "topicPath": "/world_modeling/slam/odometry",
+                  "fontSize": 12,
+                  "defaultExpanded": false,
+                  "expansion": {
+                    "pose": "e",
+                    "pose~pose": "e",
+                    "position~pose~pose": "e"
+                  }
+                }
+              }
+            },
+            {
+              "title": "Speed",
+              "content": {
+                "type": "panel",
+                "panelType": "Plot",
+                "version": 1,
+                "title": "Longitudinal speed",
+                "config": {
+                  "xAxisVal": "timestamp",
+                  "xAxisDisplayMethod": "relative",
+                  "yAxisLabel": "m/s",
+                  "timeWindowMode": "sliding",
+                  "followingViewWidth": 15,
+                  "playbackBarPosition": "right",
+                  "showLegend": true,
+                  "legendDisplay": "floating",
+                  "showPlotValuesInLegend": true,
+                  "paths": [
+                    {
+                      "value": "/world_modeling/slam/odometry.twist.twist.linear.x",
+                      "label": "Measured",
+                      "color": "#53DCC2",
+                      "timestampMethod": "receiveTime",
+                      "enabled": true
+                    },
+                    {
+                      "value": "/vehicle/command/ackermann.drive.speed",
+                      "label": "Command",
+                      "color": "#F7B26D",
+                      "lineStyle": "dashed",
+                      "lineInterpolation": "step",
+                      "timestampMethod": "receiveTime",
+                      "enabled": true
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "title": "IMU",
+              "content": {
+                "type": "panel",
+                "panelType": "RawMessages",
+                "version": 1,
+                "config": {
+                  "topicPath": "/novatel/oem7/imu/data",
+                  "fontSize": 12,
+                  "defaultExpanded": false,
+                  "expansion": {
+                    "angular_velocity": "e",
+                    "linear_acceleration": "e"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

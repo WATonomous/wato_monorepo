@@ -17,6 +17,7 @@ import math
 
 import numpy as np
 
+from .dynamics import TICK_HZ
 from .types import Scan
 
 
@@ -34,15 +35,81 @@ def settings(value, fields):
     return result
 
 
+WEATHER_FIELDS = {
+    "rain": (0.0, 0.0, 1.0),
+    "visibility": (2000.0, 20.0, 2000.0),
+    "exposure": (0.0, -2.0, 2.0),
+    "twilight": (0.0, 0.0, 1.0),
+}
+
+
 def weather(value=None):
-    return settings(
-        value,
-        {
-            "rain": (0.0, 0.0, 1.0),
-            "visibility": (2000.0, 20.0, 2000.0),
-            "exposure": (0.0, -2.0, 2.0),
-        },
+    """Normalize a snapshot. Preserve the three-field layout of existing traces."""
+    result = settings(value, WEATHER_FIELDS)
+    if not value or "twilight" not in value:
+        del result["twilight"]
+    return {k: float(v) for k, v in result.items()}
+
+
+def weather_profile(value=None):
+    """Validate the starting conditions and an optional single timed transition."""
+    if value is None:
+        return weather()
+    if not isinstance(value, dict):
+        raise ValueError("Expected an environment object")
+    initial = value.copy()
+    target = initial.pop("transition", None)
+    start = weather(initial)
+    if target is None:
+        return start
+    if not isinstance(target, dict) or not {"start_s", "duration_s"} <= target.keys():
+        raise ValueError("A transition needs start_s and duration_s")
+    timing = settings(
+        {k: target[k] for k in ("start_s", "duration_s")},
+        {"start_s": (0.0, 0.0, 359.0), "duration_s": (1.0, 0.1, 360.0)},
     )
+    if timing["start_s"] + timing["duration_s"] > 360:
+        raise ValueError("Weather transition ends after 360 seconds")
+    start.setdefault("twilight", 0.0)
+    end = weather({**start, **{k: v for k, v in target.items() if k not in timing}})
+    return {**start, "transition": {**timing, **end}}
+
+
+def weather_at(profile, tick):
+    """Evaluate normalized conditions at a physics tick, independent of render FPS."""
+    end = profile.get("transition")
+    if end is None:
+        return profile.copy()
+    elapsed = tick / TICK_HZ - end["start_s"]
+    if elapsed <= 0:
+        return {k: profile[k] for k in WEATHER_FIELDS}
+    if elapsed >= end["duration_s"]:
+        return {k: end[k] for k in WEATHER_FIELDS}
+    u = elapsed / end["duration_s"]
+    weight = u * u * (3 - 2 * u)
+    result = {}
+    for k in WEATHER_FIELDS:
+        a, b = profile[k], end[k]
+        if a == b:
+            result[k] = a
+        elif k == "visibility":
+            # Both the fog shader and LiDAR attenuation depend on optical density.
+            result[k] = 1 / ((1 - weight) / a + weight / b)
+        else:
+            result[k] = (1 - weight) * a + weight * b
+    return result
+
+
+def _transition(start_s, duration_s, **target):
+    return weather_profile({"transition": {"start_s": start_s, "duration_s": duration_s, **target}})
+
+
+WEATHER_PRESETS = {
+    "clear": weather({"twilight": 0.0}),
+    "dusk": _transition(1, 11, rain=0.6, visibility=145, twilight=0.82),
+    "shower": _transition(2, 6, rain=0.9, visibility=110, exposure=-0.2),
+    "fog": _transition(1, 9, visibility=38),
+}
 
 
 def sensors(value=None):

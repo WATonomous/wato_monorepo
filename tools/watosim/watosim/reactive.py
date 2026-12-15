@@ -26,11 +26,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .conditions import weather_profile
 from .dynamics import TICK_HZ, limit
 from .fleet import FLEET
 
 MODELS = tuple(FLEET)
-PRESETS = ("reactive", "junction", "merge", "fleet", "cycle")
+PRESETS = ("reactive", "junction", "merge", "fleet", "cycle", "dynamic")
 DT = 1.0 / TICK_HZ
 
 
@@ -55,7 +56,10 @@ def _seed(seed):
 
 
 def _agent(item):
-    _fields(item, "id model x speed desired offset color motion delay target_offset duration spawn")
+    _fields(
+        item,
+        "id model x speed desired offset color motion delay target_offset duration spawn approach",
+    )
     name, model = item.get("id"), item.get("model")
     if not isinstance(name, str) or not re.fullmatch("[A-Za-z][A-Za-z0-9_-]{0,39}", name):
         raise ValueError("Expected a short alphanumeric actor ID")
@@ -86,10 +90,18 @@ def _agent(item):
         raise ValueError("A merge needs a moving vehicle and a different target offset")
     if motion == "lane" and aim != offset:
         raise ValueError("Use merge to change lanes")
+    x = _number(item, "x", None, 8, 134)
+    approach = _number(item, "approach", 0, -126, 126)
+    if approach:
+        if motion != "cross" or asset["kind"] not in ("pedestrian", "cyclist"):
+            raise ValueError("Only pedestrians and cyclists crossing the road can approach")
+        if abs(approach) < 2 or not 8 <= x + approach <= 134:
+            raise ValueError("Use at least 2 m of approach and keep the crossing on the tile")
     return {
+        **({"approach": approach} if approach else {}),
         "id": name,
         "model": model,
-        "x": _number(item, "x", None, 8, 134),
+        "x": x,
         "offset": offset,
         "color": color,
         "motion": motion,
@@ -116,7 +128,7 @@ def validate(spec):
 
     def dims(a):
         length, w, _ = FLEET[a["model"]]["size"]
-        return (w, length) if a["motion"] == "cross" else (length, w)
+        return (w, length) if a["motion"] == "cross" and not a.get("approach") else (length, w)
 
     for i, a in enumerate(actors):
         la, wa = dims(a)
@@ -139,6 +151,21 @@ def validate(spec):
             "offset": _number(lights, "offset", 0, 0, 360),
         }
     return {"version": 1, "seed": _seed(spec.get("seed", 0)), "actors": actors, "signal": lights}
+
+
+def validate_scene_file(spec):
+    """Accept legacy traffic files or a scene with a complete weather profile."""
+    if not isinstance(spec, dict) or spec.get("version") != 2:
+        return validate(spec)
+    if type(spec["version"]) is not int or spec.keys() != {"version", "traffic", "environment"}:
+        raise ValueError("Expected scene version 2 with traffic and environment")
+    if not isinstance(spec["environment"], dict):
+        raise ValueError("Expected an environment object")
+    return {
+        "version": 2,
+        "traffic": validate(spec["traffic"]),
+        "environment": weather_profile(spec["environment"]),
+    }
 
 
 def preset(name, seed=0):
@@ -165,6 +192,26 @@ def preset(name, seed=0):
             user("cyclist", 73, 3.2, motion="cross", offset=7, target_offset=-4, delay=vary(4.5)),
         ]
         signal = {"x": 70, "red": vary(11.5), "green": 16, "yellow": 3}
+    elif name == "dynamic":
+        # The first car is already through the junction. The two arriving
+        # vehicles queue and resume independently as the crossing clears.
+        actors = [
+            user("suv", 55, vary(-8.5)),
+            user("sedan", 116, vary(-7.3), color="#A64538"),
+            user("van", 133, vary(-8.4)),
+            user("commuter", 66, vary(1.52, 0.04), offset=-4.5, target_offset=7, approach=4),
+            user(
+                "cyclist",
+                83,
+                vary(3.5, 0.08),
+                motion="cross",
+                offset=7.8,
+                target_offset=-4.5,
+                approach=-11,
+                delay=5,
+            ),
+        ]
+        signal = {"x": 70, "red": vary(14.5), "green": 19, "yellow": 3}
     elif name == "merge":
         # Two lanes temporarily flow in the same direction for this manoeuvre.
         actors = [
@@ -241,6 +288,35 @@ class _Road:
         return xx, yy, self.height(xx, yy), heading
 
 
+class _Approach:
+    """Sidewalk tangent, quarter-circle turn and straight crossing in lane coordinates."""
+
+    accel = 2.4  # m/s² for both launch and braking
+
+    def __init__(self, spec):
+        dx = spec["approach"]
+        dy = spec["target_offset"] - spec["offset"]
+        self.forward = math.copysign(1, dx)
+        self.across = math.copysign(1, dy)
+        self.x = spec["x"] + dx
+        self.y = spec["offset"]
+        self.radius = min(1.75 if spec["model"] == "cyclist" else 0.65, abs(dy) / 2)
+        self.corner = abs(dx) - self.radius
+        self.arc = math.pi * self.radius / 2
+        self.length = self.corner + self.arc + abs(dy) - self.radius
+        self.turn_speed = min(spec["desired"], math.sqrt(2.2 * self.radius))
+        # Extra time compared to a straight crossing at cruise speed.
+        self.turn_delay = self.arc / self.turn_speed - self.radius / spec["desired"]
+
+    def pose(self, distance):
+        s = distance - self.corner
+        angle = limit(s / self.radius, 0, math.pi / 2)
+        x = self.x + self.forward * (min(0, s) + self.radius * (math.sin(angle) - 1))
+        y = self.y + self.across * (max(0, s - self.arc) + self.radius * (1 - math.cos(angle)))
+        yaw = math.atan2(self.across * math.sin(angle), self.forward * math.cos(angle))
+        return x, y, yaw
+
+
 @dataclass
 class _Agent:
     spec: dict
@@ -272,30 +348,67 @@ class _Agent:
             self.behavior = "waiting"
         else:
             self.direction = 1 if spec["speed"] >= 0 else -1
+        self.approach = _Approach(spec) if "approach" in spec else None
+        if self.approach:
+            self.behavior = "approaching"
         self.heavy = spec["model"] in ("truck", "bus")
 
     def footprint(self):
         # Local oriented dimensions expressed on the two road-aligned axes.
+        if self.approach:
+            _, _, yaw = self.approach.pose(self.distance)
+            c, s = abs(math.cos(yaw)), abs(math.sin(yaw))
+            length = c * self.length + s * self.width
+            width = s * self.length + c * self.width
+            return self, self.x, self.d, self.v * math.cos(yaw), length, width
         if self.cross:
             return self, self.x, self.d, 0.0, self.width, self.length
         return self, self.x, self.d, self.direction * self.v, self.length, self.width
 
-    def _gap_clear(self, traffic, signal):
+    def _shares_crossing(self, other, t):
+        """Reserve intersecting paths until the first user clears them."""
+        if not (self.approach or other.approach):
+            return False
+        here = self.approach.x if self.approach else self.x
+        there = other.approach.x if other.approach else other.x
+        if abs(here - there) > (self.width + other.width) / 2 + 0.25:
+            return False
+        if max(self.d, self.aim) + (self.length + other.length) / 2 < min(other.d, other.aim):
+            return False
+        if max(other.d, other.aim) + (self.length + other.length) / 2 < min(self.d, self.aim):
+            return False
+        if other.began is not None and other.began < t:
+            return True
+        # Simultaneous requests use stable IDs, independent of actor list order.
+        ready = not other.approach or other.distance >= other.approach.corner
+        return ready and t >= other.spec["delay"] and other.spec["id"] < self.spec["id"]
+
+    def _gap_clear(self, t, traffic, signal):
         # Look for a safe gap before leaving the kerb. Vehicles far enough
         # away to brake can yield. Vehicles already committed pass first.
-        if signal and abs(self.x - signal["cross_x"]) <= 5:
-            duration = abs(self.aim - self.d) / self.desired + 0.8
+        target = self.approach.x if self.approach else self.x
+        if signal and abs(target - signal["cross_x"]) <= 5:
+            duration = abs(self.aim - self.d) / self.desired
+            if self.approach:
+                # Allow for the turn, launch and braking at the far side.
+                duration += self.approach.turn_delay + self.desired / self.approach.accel + 0.35
+            else:
+                duration += 0.8
             if not signal["walk"] or signal["remaining"] < duration:
                 return False
         for a, x, d, v, length, width in traffic:
-            if a is self or (a is not None and a.cross):
+            if a is self:
+                continue
+            if a is not None and a.cross:
+                if self._shares_crossing(a, t):
+                    return False
                 continue
             if not min(self.d, self.aim) - width * 0.5 <= d <= max(self.d, self.aim) + width * 0.5:
                 continue
             sign = 1 if v >= 0 else -1
-            approach = sign * (self.x - x)
+            approach = sign * (target - x)
             gap = approach - (length + self.width) * 0.5
-            if abs(x - self.x) < (length + self.width) * 0.5 + 0.5:
+            if abs(x - target) < (length + self.width) * 0.5 + 0.5:
                 return False
             if approach < 0 or abs(v) < 0.1:
                 continue
@@ -306,6 +419,10 @@ class _Agent:
             if a is None:
                 before = max(0, abs(d - self.d) - width * 0.5 - self.length * 0.5)
                 visible_in = before / self.desired + 0.27
+                if self.approach:
+                    visible_in += self.approach.turn_delay + self.desired / (
+                        2 * self.approach.accel
+                    )
                 if gap < abs(v) * visible_in + v * v / 10 + 1.1:
                     return False
         return True
@@ -323,13 +440,51 @@ class _Agent:
                 return False
         return True
 
+    def _approach_demand(self, t, traffic, signal):
+        """Brake before turning, then accept a gap using the current road state."""
+        route = self.approach
+        if self.distance >= route.length:
+            return 0.0
+        remaining = route.corner - self.distance
+        speed = self.desired
+        if remaining > 0:
+            self.behavior = "approaching"
+            # Keep room behind other sidewalk users, including those still waiting.
+            for other, x, d, _, length, width in traffic:
+                if other is self or abs(d - self.d) > (width + self.width) / 2 + 0.15:
+                    continue
+                ahead = route.forward * (x - self.x)
+                gap = ahead - (length + self.length) / 2 - 0.45
+                if ahead > 0 and gap < remaining:
+                    remaining = max(0, gap)
+                    self.behavior = "yield"
+        else:
+            if self.began is None:
+                self.behavior = "waiting"
+                if t < self.spec["delay"] or not self._gap_clear(t, traffic, signal):
+                    return 0.0
+                self.began = t
+            self.behavior = "crossing"
+            remaining = route.length - self.distance
+            if self.distance < route.corner + route.arc:
+                # Limit lateral acceleration through the bend.
+                speed = route.turn_speed
+        # With trapezoidal integration reserve one tick of travel before
+        # braking at 2.4 m/s². This avoids a last-step velocity discontinuity.
+        a = route.accel
+        half = a * DT / 2
+        safe = math.sqrt(max(0, 2 * a * remaining - 2 * half * self.v + half**2)) - half
+        return limit((min(speed, max(0, safe)) - self.v) / DT, -a, a)
+
     def decide(self, t, traffic, signal):
+        if self.approach:
+            return self._approach_demand(t, traffic, signal)
         if self.cross:
             if self.d == self.aim:
                 self.behavior = "arrived"
                 return 0.0
             if self.began is None:
-                if t < self.spec["delay"] or not self._gap_clear(traffic, signal):
+                if t < self.spec["delay"] or not self._gap_clear(t, traffic, signal):
                     return 0.0
                 self.began = t
             self.behavior = "crossing"
@@ -400,7 +555,23 @@ class _Agent:
         if self.v == 0 and self.accel < 0:
             self.accel = 0.0
         distance = (old + self.v) * 0.5 * DT
-        if self.cross:
+        if self.approach:
+            route = self.approach
+            stop = route.corner if self.began is None else route.length
+            if self.distance + distance >= stop - 1e-7:
+                distance = stop - self.distance
+                self.v = self.accel = 0.0
+                self.behavior = "waiting" if self.began is None else "arrived"
+            self.x, self.d, _ = route.pose(self.distance + distance)
+            if self.asset["kind"] == "cyclist":
+                steer = 0.0
+                if self.began is not None and self.distance < route.corner + route.arc:
+                    curvature = route.forward * route.across / route.radius
+                    steer = limit(math.atan(curvature * self.asset["wheelbase"]), -0.54, 0.54)
+                self.steer += limit(steer - self.steer, -1.8 * DT, 1.8 * DT)
+            if self.behavior == "arrived":
+                self.d = self.aim
+        elif self.cross:
             distance = min(distance, abs(self.aim - self.d))
             self.d += self.direction * distance
             if abs(self.aim - self.d) < 1.0e-7:
@@ -450,7 +621,10 @@ class _Agent:
 
     def snapshot(self, road):
         x, y, z, heading = road.project(self.x, self.d)
-        if self.cross:
+        if self.approach:
+            _, _, turn = self.approach.pose(self.distance)
+            yaw = heading + turn
+        elif self.cross:
             yaw = heading + self.direction * math.pi / 2
         else:
             yaw = heading + (math.pi if self.direction < 0 else 0)
