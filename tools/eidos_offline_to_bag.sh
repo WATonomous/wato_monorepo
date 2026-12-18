@@ -1,4 +1,17 @@
 #!/usr/bin/env bash
+# Copyright (c) 2025-present WATonomous. All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 # Run eidos SLAM offline over a recorded bag and merge its output into a copy of the bag.
 #
 #   0. Recovers the input with `mcap recover` if it is truncated.
@@ -110,6 +123,7 @@ wm_exec() {  # wm_exec <bash command>, run in the world_modeling container with 
 }
 
 # The dev container mounts the sources but may not have world_modeling_bringup built
+# shellcheck disable=SC2016  # single quotes intended: expands inside the container
 EIDOS_CONFIG="$(wm_exec 'for f in "$(ros2 pkg prefix world_modeling_bringup 2>/dev/null)/share/world_modeling_bringup/config/eidos_slam.yaml" \
   /ws/src/world_modeling/world_modeling_bringup/config/eidos_slam.yaml; do [[ -f "$f" ]] && { echo "$f"; break; }; done' || true)"
 [[ -n "$EIDOS_CONFIG" ]] || { echo "eidos_slam.yaml not found in $WM"; exit 1; }
