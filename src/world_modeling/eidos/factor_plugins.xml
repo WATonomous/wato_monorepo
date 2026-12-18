@@ -14,4 +14,7 @@
   <class name="eidos::MotionModelFactor" type="eidos::MotionModelFactor" base_class_type="eidos::FactorPlugin">
     <description>Motion model between-factor via eidos_transform predict service</description>
   </class>
+  <class name="eidos::Scan2DFactor" type="eidos::Scan2DFactor" base_class_type="eidos::FactorPlugin">
+    <description>2D LaserScan SLAM front end (slam_toolbox / Karto correlative scan matching and loop closure)</description>
+  </class>
 </library>

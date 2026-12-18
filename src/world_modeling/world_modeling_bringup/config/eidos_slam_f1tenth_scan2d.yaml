@@ -1,0 +1,117 @@
+# Eidos SLAM on the F1TENTH car with the 2D LaserScan front end (eidos::Scan2DFactor, slam_toolbox-style).
+# Inputs: /hal/scan (LaserScan) and /eidos/ekf_odom (the car's EKF as nav_msgs/Odometry, used for prediction only).
+# Nothing in this repository publishes these two topics: set scan_topic, odom_topic and ekf_odom.topic to your robot's.
+# Needs the TF base_link <- laser frame. Launch (mapping; add use_sim_time:=false on a live robot):
+#   CFG=$(ros2 pkg prefix --share world_modeling_bringup)/config/eidos_slam_f1tenth_scan2d.yaml
+#   ros2 launch eidos_transform eidos_transform.launch.yaml config_file:=$CFG
+#   ros2 launch eidos eidos.launch.yaml eidos_config_file:=$CFG
+---
+/**/eidos_node:
+  ros__parameters:
+    frames: {base_link: base_link, odometry: odom, map: map}
+    slam_rate: 10.0
+    relocalization_timeout: 30.0
+    isam2: {update_iterations: 2, correction_iterations: 5, loop_closure_iterations: 5, relinearize_threshold: 0.01, relinearize_skip: 1}
+    prior:
+      pose_cov: [0.01, 0.01, 0.01, 0.01, 0.01, 0.01]
+    map: {load_path: '', save_path: ''}
+    topics:
+      pose: slam/pose
+      status: slam/status
+      odom: slam/odometry
+      odom_pose_cov: [0.001, 0.001, 0.001, 0.0001, 0.0001, 0.0001]
+      save_map_service: slam/save_map
+      load_map_service: slam/load_map
+    factor_plugins: [scan2d_factor]
+    visualization_plugins: [keyframe_map_visualization, factor_graph_visualization]
+    keyframe_map_visualization:
+      plugin: eidos::KeyframeMapVisualization
+      topic: slam/visualization/map
+      pointcloud_from: scan2d_factor/cloud
+      voxel_leaf_size: 0.05
+      publish_rate: 1.0
+      mode: accumulate
+      accumulate: {skip_factor: 2}
+      windowed: {radius: 20.0}
+    factor_graph_visualization:
+      plugin: 'eidos::FactorGraphVisualization'
+      topic: slam/visualization/factor_graph
+      state_scale: 0.2
+      line_width: 0.05
+      publish_rate: 1.0
+      mode: full
+      window_radius: 20.0
+    scan2d_factor:
+      plugin: 'eidos::Scan2DFactor'
+      scan_topic: /hal/scan
+      odom_topic: /eidos/ekf_odom
+      odom_frame: odom
+      laser_frame: ''
+      max_laser_range: 20.0
+      transform_timeout: 0.2
+      planar_sigma: 0.001
+      robust_kernel: none
+      robust_k: 1.0
+      max_queue: 400
+      minimum_time_interval: 0.5
+      minimum_travel_distance: 0.5
+      minimum_travel_heading: 0.5
+      scan_buffer_size: 10
+      scan_buffer_maximum_scan_distance: 10.0
+      link_match_minimum_response_fine: 0.1
+      link_scan_maximum_distance: 1.5
+      do_loop_closing: true
+      loop_search_maximum_distance: 3.0
+      loop_match_minimum_chain_size: 10
+      loop_match_maximum_variance_coarse: 3.0
+      loop_match_minimum_response_coarse: 0.35
+      loop_match_minimum_response_fine: 0.45
+      use_scan_barycenter: true
+      correlation_search_space_dimension: 0.5
+      correlation_search_space_resolution: 0.01
+      correlation_search_space_smear_deviation: 0.1
+      loop_search_space_dimension: 8.0
+      loop_search_space_resolution: 0.05
+      loop_search_space_smear_deviation: 0.03
+      distance_variance_penalty: 0.5
+      angle_variance_penalty: 1.0
+      fine_search_angle_offset: 0.00349
+      coarse_search_angle_offset: 0.349
+      coarse_angle_resolution: 0.0349
+      minimum_angle_penalty: 0.9
+      minimum_distance_penalty: 0.5
+      use_response_expansion: true
+/**/eidos_transform_node:
+  ros__parameters:
+    tick_rate: 200.0
+    history_window: 5.0
+    frames: {odom: odom, base_link: base_link, map: map, utm: utm}
+    topics: {odom: transform/odometry, utm_to_map: '', predict_service: transform/predict_relative}
+    ekf: {plugin: 'eidos_transform::HolonomicEKF', name: holonomic_ekf}
+    holonomic_ekf:
+      process_noise: [0.0001, 0.0001, 0.0001, 0.0001, 0.0001, 0.0001, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 1.0e-06, 1.0e-06, 1.0e-06]
+    holonomic_ekf_global:
+      process_noise: [0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 1.0e-06, 1.0e-06, 1.0e-06]
+    odom_sources: [ekf_odom]
+    map_sources: [scan2d_map, slam]
+    slam:
+      type: odom
+      topic: slam/odometry
+      pose_mask: [true, true, true, true, true, true]
+      twist_mask: [false, false, false, false, false, false]
+      pose_noise: [0.0001, 0.0001, 0.0001, 0.0001, 0.0001, 0.0001]
+      twist_noise: [0.01, 0.01, 0.01, 0.01, 0.01, 0.01]
+    ekf_odom:
+      type: odom
+      topic: /eidos/ekf_odom
+      pose_mask: [true, true, true, true, true, true]
+      twist_mask: [true, true, true, true, true, true]
+      pose_noise: [0.001, 0.001, 0.001, 0.001, 0.001, 0.001]
+      twist_noise: [0.05, 0.05, 0.05, 0.1, 0.03, 0.03]
+    scan2d_map:
+      type: odom
+      topic: scan2d_factor/odometry
+      pose_mask: [true, true, true, true, true, true]
+      twist_mask: [false, false, false, false, false, false]
+      pose_noise: [0.001, 0.001, 0.001, 0.001, 0.001, 0.001]
+      twist_noise: [0.001, 0.001, 0.001, 0.001, 0.001, 0.001]
