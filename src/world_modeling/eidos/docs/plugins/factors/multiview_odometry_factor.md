@@ -1,7 +1,7 @@
 # MultiViewOdometryFactor
 
 **Class:** `eidos::MultiViewOdometryFactor`
-**Type:** Factor (state-creating via `produceFactor`)
+**Type:** Factor: state-creating via `produceFactor` (`mode: create`), or latching via `latchFactor` with its own keyframes only while no other plugin makes any (`mode: latch`)
 **XML:** `factor_plugins.xml`
 
 Keyframes and odometry from camera images alone. The motion between keyframes is measured by a multi-view model (MapAnything, served by `src/perception/map_anything`) from the images of all configured cameras, which also returns each keyframe's dense coloured point cloud. It needs no lidar: with `ImuFactor` and `GpsFactor` it makes a camera + IMU + GPS graph.
@@ -50,10 +50,34 @@ With `add_factors: false` (shadow mode) every keyframe becomes a state without a
 
 States are created about one pose-service call after their time. `GpsFactor` and `ImuFactor` match states by their timestamp, so this delay does not change what they attach.
 
+## Latch mode
+
+With `mode: latch` the keyframes are the states another plugin creates, e.g. `LisoFactor`'s, and the plugin adds camera factors between them:
+
+1. **Queue.** `latchFactor()` queues every new state of another plugin.
+2. **Measure.** The worker takes the images nearest to the state's time (once every camera has delivered a later image, or has been silent for `max_frame_wait`) and measures the motion from the previous keyframe's images, with lidar depth if enabled.
+3. **Move to the states' times.** The images are not taken at the states' times. Both ends of the measurement are moved from the images' times to the states' times at constant velocity along the neighbouring keyframes (`motionSinceKeyframe()`, as `VisualLoopClosureFactor` does).
+4. **Deliver.** The checked measurement becomes a `BetweenFactor` (or `BiasedRelativePoseFactor`) between the two states, added on a later `latchFactor()` call. It arrives one or more states late, because a measurement takes about a second.
+
+**Own keyframes when nobody else makes states.** When no plugin has created a state while the GPS shows `fallback_distance` of travel (e.g. the lidar is out and LISO makes none), the plugin creates keyframes itself, as in create mode. It measures the first from the last state of the chain, then makes one every `keyframe_distance` or `keyframe_max_interval`. As soon as another plugin creates a state again, it is measured from the last own keyframe. One chain of keyframes, and one bias chain, runs through both kinds.
+
+An own keyframe is measured before it becomes a state. If another plugin created a newer state while it was being measured, the SLAM loop drops it, and that state is measured instead, so states stay in time order. With `create_without_measurement`, an own keyframe whose measurement failed is still created; `ImuFactor` must then constrain it.
+
+While parked, LISO creates no states but the GPS shows no travel either, so the plugin adds nothing. Without a `gps_topic` it never creates states.
+
+**Lidar outages.** The camera worker waits for the lidar to fire past each image's time only while the lidar keeps up; a lidar more than 0.5 s behind the images is taken to be out. Images then go without depth instead of holding up every measurement for 2 s.
+
+**LISO after the outage** needs `liso_factor.reacquire.gap`; see [LisoFactor](liso_factor.md).
+
+On the July 7 2026 drive, see `tools/eidos_regression/README.md` for the configurations it is tested in.
+
 ## Parameters
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
+| `mode` | string | `"create"` | `create`: the plugin makes the keyframes. `latch`: camera factors between other plugins' states, own keyframes only while there are none (see Latch mode). |
+| `fallback_distance` | double | `10.0` | Latch mode: GPS travel without any new state before the plugin makes keyframes itself (m). `0`: never. With LISO making one every 5 m, 10 m means two are missing. |
+| `max_frame_wait` | double | `0.5` | Latch mode: a camera silent this long (s) after a state no longer delays measuring it. |
 | `cameras` | string[] | `[]` | Camera names. A keyframe's time is its first camera's image stamp. |
 | `image_topic` | string | `"/{camera}/image_rect_compressed"` | `sensor_msgs/CompressedImage` per camera; `header.frame_id` must be the camera's optical frame. |
 | `frame_tolerance` | double | `0.06` | Largest time between a keyframe and each camera's image (s). |
@@ -63,8 +87,8 @@ States are created about one pose-service call after their time. `GpsFactor` and
 | `send_image_refs` | bool | `false` | Send camera + stamp only, and the images only if the server answers `need_images`. Needs the C++ map_anything node with live frames (`ros2 launch map_anything map_anything.launch.yaml container:=perception_container`); saves the JPEG transfer and decode (about 50 ms per request). |
 | `time_offset` | double | `0.0` | An image was taken at its stamp + this (s). States are created at that time, and lidar depth is moved to it. |
 | `gps_topic` | string | `"/novatel/oem7/fix"` | `sensor_msgs/NavSatFix` timing the keyframes. Empty: by time only. |
-| `keyframe_distance` | double | `5.0` | GPS travel between keyframes (m). |
-| `keyframe_max_interval` | double | `1.0` | Longest time between keyframes (s), e.g. when stopped. `0`: none (needs `gps_topic`). |
+| `keyframe_distance` | double | `5.0` | GPS travel between keyframes (m); in latch mode, between own keyframes. |
+| `keyframe_max_interval` | double | `1.0` | Longest time between keyframes (s), e.g. when stopped; in latch mode, between own keyframes. `0`: none (needs `gps_topic`). |
 | `add_factors` | bool | `true` | `false` = shadow mode: create the states, measure and publish, add no factors. |
 | `create_without_measurement` | bool | `false` | Create the state when its measurement failed or was rejected. Only safe if another plugin constrains every state. |
 | `cloud.enabled` | bool | `true` | Ask for and store each keyframe's dense points. |
@@ -90,7 +114,7 @@ States are created about one pose-service call after their time. `GpsFactor` and
 | `bias.prior_sigma` | double[3] | `[0.1, 0.002, 0.1]` | First state's bias prior: translation scale, yaw per metre (rad/m), rotation scale. |
 | `bias.random_walk` | double[3] | `[0.002, 2e-5, 0.002]` | Bias change per √s between states, same order. |
 | `robust_k` | double | `1.345` | Robust kernel parameter. |
-| `max_queue` | int | `30` | Measured keyframes waiting for the SLAM loop before the worker pauses. |
+| `max_queue` | int | `30` | Create mode: measured keyframes waiting for the SLAM loop before the worker pauses. Latch mode: states waiting to be measured before the oldest is skipped (the next measurement then spans it). |
 
 Reads the global `frames.base_link`; the pose service is asked for the motion of that frame, so TF must connect it to the camera frames.
 
@@ -125,4 +149,28 @@ multiview_odometry_factor:
 
 keyframe_map_visualization:
   pointcloud_from: "multiview_odometry_factor/cloud"
+```
+
+Latch mode, on LISO's states, with IMU and GPS:
+
+```yaml
+factor_plugins: ["liso_factor", "imu_factor", "gps_factor", "multiview_odometry_factor"]
+
+liso_factor:
+  reacquire:
+    gap: 1.0                     # start a new chain after a lidar outage
+
+multiview_odometry_factor:
+  plugin: "eidos::MultiViewOdometryFactor"
+  mode: "latch"
+  fallback_distance: 10.0        # own keyframes while LISO makes none
+  create_without_measurement: true
+  cameras: ["camera_pano_nn", "camera_pano_ne", "camera_pano_ee", "camera_pano_se",
+            "camera_pano_ss", "camera_pano_sw", "camera_pano_ww", "camera_pano_nw"]
+  depth:
+    enabled: true
+  bias:
+    enabled: true
+  cloud:
+    enabled: false
 ```

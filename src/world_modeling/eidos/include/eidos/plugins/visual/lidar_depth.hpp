@@ -77,6 +77,9 @@ public:
   /// @brief Whether scans up to `window` past t have arrived, so every point near t is known.
   bool covers(double t);
 
+  /// @brief Stamp of the newest scan, or nullopt before the first one.
+  std::optional<double> newestScan();
+
   /**
    * @brief One cloud per image of the set, in that image's camera frame at its time.
    * @param set Frame set.

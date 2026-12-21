@@ -16,6 +16,7 @@
 
 #include <gtsam/inference/Symbol.h>
 #include <gtsam/nonlinear/PriorFactor.h>
+#include <gtsam/slam/BetweenFactor.h>
 #include <tf2_ros/buffer.h>
 
 #include <algorithm>
@@ -88,6 +89,7 @@ void ImuFactor::onInitialize()
   node_->declare_parameter(prefix + ".prior.velocity_sigma_moving", velocity_sigma_moving_);
   node_->declare_parameter(prefix + ".prior.acc_bias_sigma", acc_bias_sigma_);
   node_->declare_parameter(prefix + ".prior.gyr_bias_sigma", gyr_bias_sigma_);
+  node_->declare_parameter(prefix + ".max_data_gap", max_data_gap_);
 
   bool add_factors = true;
   std::string odom_topic;
@@ -108,6 +110,7 @@ void ImuFactor::onInitialize()
   node_->get_parameter(prefix + ".prior.velocity_sigma_moving", velocity_sigma_moving_);
   node_->get_parameter(prefix + ".prior.acc_bias_sigma", acc_bias_sigma_);
   node_->get_parameter(prefix + ".prior.gyr_bias_sigma", gyr_bias_sigma_);
+  node_->get_parameter(prefix + ".max_data_gap", max_data_gap_);
   node_->get_parameter("frames.odometry", odom_frame_);
   node_->get_parameter("frames.base_link", base_link_frame_);
   add_factors_ = add_factors;
@@ -229,9 +232,12 @@ StampedFactorResult ImuFactor::latchFactor(gtsam::Key key, double timestamp)
   }
 
   gtsam::PreintegratedCombinedMeasurements pim(params_, last_bias_);
+  double hole = 0.0;
+  bool still = false;
   {
     std::lock_guard<std::mutex> lock(imu_mtx_);
-    integrate(pim, last_key_time_, timestamp, true);
+    still = stationaryBefore(timestamp, kStationaryWindow);
+    hole = integrate(pim, last_key_time_, timestamp, true);
   }
   if (pim.deltaTij() <= 0.0) {
     RCLCPP_WARN(
@@ -241,6 +247,42 @@ StampedFactorResult ImuFactor::latchFactor(gtsam::Key key, double timestamp)
       last_key_time_,
       timestamp,
       gtsam::DefaultKeyFormatter(key).c_str());
+    return result;
+  }
+
+  if (hole > max_data_gap_) {
+    // The samples do not cover the interval (an IMU dropout, or states further apart than the
+    // buffer holds). A factor from them would assert the motion of the samples it has as the whole
+    // motion, with the tight rotation of a gyro integration. Start a new chain at this state instead:
+    // velocity prior as on the first state, bias tied to the previous one by its random walk.
+    const double dt = timestamp - last_key_time_;
+    const double v_sigma = still ? velocity_sigma_stationary_ : velocity_sigma_moving_;
+    gtsam::Vector6 bias_sigmas;
+    for (int i = 0; i < 3; ++i) {
+      bias_sigmas(i) = std::sqrt(acc_bias_cov_[i] * dt);
+      bias_sigmas(i + 3) = std::sqrt(gyr_bias_cov_[i] * dt);
+    }
+    result.values.insert(v_key, gtsam::Vector3(gtsam::Vector3::Zero()));
+    result.values.insert(b_key, last_bias_);
+    result.factors.push_back(gtsam::make_shared<gtsam::PriorFactor<gtsam::Vector3>>(
+      v_key, gtsam::Vector3::Zero(), gtsam::noiseModel::Isotropic::Sigma(3, v_sigma)));
+    result.factors.push_back(gtsam::make_shared<gtsam::BetweenFactor<gtsam::imuBias::ConstantBias>>(
+      biasKey(last_key_), b_key, gtsam::imuBias::ConstantBias(), gtsam::noiseModel::Diagonal::Sigmas(bias_sigmas)));
+    RCLCPP_WARN(
+      node_->get_logger(),
+      "[%s] %.2f s hole in the IMU data between %s and %s (%.2f s apart, max_data_gap %.2f s): no IMU factor, "
+      "new chain at %s (velocity prior %.2f m/s)",
+      name_.c_str(),
+      hole,
+      gtsam::DefaultKeyFormatter(last_key_).c_str(),
+      gtsam::DefaultKeyFormatter(key).c_str(),
+      dt,
+      max_data_gap_,
+      gtsam::DefaultKeyFormatter(key).c_str(),
+      v_sigma);
+    last_state_ = gtsam::NavState(last_state_.pose(), gtsam::Vector3::Zero());  // until the optimizer has the state
+    last_key_ = key;
+    last_key_time_ = timestamp;
     return result;
   }
 
@@ -433,10 +475,11 @@ bool ImuFactor::stationaryBefore(double t, double window) const
   return any;
 }
 
-void ImuFactor::integrate(gtsam::PreintegratedCombinedMeasurements & pim, double from, double to, bool drain)
+double ImuFactor::integrate(gtsam::PreintegratedCombinedMeasurements & pim, double from, double to, bool drain)
 {
   // Each sample holds over the interval that ends at its stamp.
   double prev = from;
+  double longest = 0.0;
   bool gap_warned = false;
   for (const auto & s : buffer_) {
     if (s.t <= from) continue;
@@ -448,6 +491,7 @@ void ImuFactor::integrate(gtsam::PreintegratedCombinedMeasurements & pim, double
         gap_warned = true;
       }
       pim.integrateMeasurement(s.acc, s.gyr, dt);
+      longest = std::max(longest, dt);
       prev = end;
     }
     if (s.t >= to) break;
@@ -455,10 +499,12 @@ void ImuFactor::integrate(gtsam::PreintegratedCombinedMeasurements & pim, double
   if (prev < to && !buffer_.empty() && buffer_.back().t > from) {
     // No sample after `to` yet: hold the newest one to the end.
     pim.integrateMeasurement(buffer_.back().acc, buffer_.back().gyr, to - prev);
+    longest = std::max(longest, to - prev);
   }
   if (drain) {
     while (!buffer_.empty() && buffer_.front().t <= to) buffer_.pop_front();
   }
+  return longest;
 }
 
 void ImuFactor::resetOdometry()

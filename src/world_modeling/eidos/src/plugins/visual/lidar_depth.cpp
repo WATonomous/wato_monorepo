@@ -185,6 +185,13 @@ bool LidarDepth::covers(double t)
   return !scans_.empty() && scans_.back().first >= t + window_;
 }
 
+std::optional<double> LidarDepth::newestScan()
+{
+  std::lock_guard<std::mutex> lock(mtx_);
+  if (scans_.empty()) return std::nullopt;
+  return scans_.back().first;
+}
+
 std::optional<Eigen::Isometry3d> LidarDepth::lookup(const std::string & target, const std::string & source)
 {
   const auto key = std::make_pair(target, source);

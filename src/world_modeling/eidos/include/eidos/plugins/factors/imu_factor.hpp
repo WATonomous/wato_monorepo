@@ -129,7 +129,9 @@ private:
   bool stationaryBefore(double t, double window) const;
 
   /// @brief Integrate the buffered samples in (from, to] into pim; drops samples up to `to` if drain.
-  void integrate(gtsam::PreintegratedCombinedMeasurements & pim, double from, double to, bool drain);
+  /// @return The longest span one sample was held over (s): the largest hole in the data, counting
+  ///         one at the start (samples already trimmed from the buffer) and at the end.
+  double integrate(gtsam::PreintegratedCombinedMeasurements & pim, double from, double to, bool drain);
 
   /// @brief Re-integrate the live odometry from the newest graph state over the buffered samples.
   void resetOdometry();
@@ -191,6 +193,7 @@ private:
   double velocity_sigma_moving_ = 10.0;
   double acc_bias_sigma_ = 0.1;
   double gyr_bias_sigma_ = 0.002;
+  double max_data_gap_ = 1.0;
   std::atomic<bool> active_{false};
   std::atomic<bool> add_factors_{true};
 

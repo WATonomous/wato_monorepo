@@ -67,6 +67,7 @@ INDEX_MASK = (1 << 56) - 1  # gtsam::Symbol: character in the top byte, index be
 
 REVISIT_GAP_S = 60.0  # keyframes this far apart in time are different passes
 REVISIT_DIST_M = 10.0  # ... and a revisit if the INS puts them this close
+CARRY_S = 1.0  # the held pose of the ablation metrics is carried this long at constant velocity
 
 
 # ---- geometry ---------------------------------------------------------------------------------------
@@ -756,9 +757,10 @@ def describe_graph(run: Run) -> str:
                 )
                 if on
             ]
-            parts.append("cam" + (f"({','.join(opts)})" if opts else ""))
+            mode = "latch:" if cfg.get("mode") == "latch" else ""
+            parts.append("cam" + (f"({mode}{','.join(opts)})" if opts or mode else ""))
         elif plugin == "liso_factor":
-            parts.append("liso")
+            parts.append("liso" + ("(outage)" if cfg.get("lidar_topic") == "/eval/lidar_points" else ""))
         elif plugin == "imu_factor":
             parts.append("imu")
         elif plugin == "gps_factor":
@@ -821,6 +823,24 @@ def ablation_metrics(run: Run, windows=(), spans=(100.0, 1000.0)):
         out["live_max"] = float(ate_live.max())
     origin = run.ins.t[0]  # the INS starts with the bag
     kf_t = np.array([t for t, _ in kf])
+    gaps = np.diff(kf_t)
+    out["max_state_gap_s"] = float(gaps.max()) if len(gaps) else float("nan")
+
+    # The position a consumer of slam/odometry can hold at every instant: the newest state's live
+    # position, carried at the velocity of the two newest states for up to CARRY_S, then held. Sampled
+    # at 10 Hz, so a stretch without states (e.g. the lidar out with only LISO making them) counts for
+    # as long as it lasts, unlike the live errors at the keyframes.
+    stale_t = stale = None
+    if len(live) > 2:
+        grid = np.arange(live_t[1], min(live_t[-1] + 30.0, run.ins.t[-1] - run.ins.shift), 0.1)
+        idx = np.searchsorted(live_t, grid, side="right") - 1
+        velocity = (est_live[idx] - est_live[idx - 1]) / np.maximum(live_t[idx] - live_t[idx - 1], 1e-3)[:, None]
+        carried = est_live[idx] + velocity * np.minimum(grid - live_t[idx], CARRY_S)[:, None]
+        held = carried @ align[:3, :3].T + align[:3, 3]
+        stale = np.linalg.norm(held - np.array([run.ins.at(t)[:3, 3] for t in grid]), axis=1)
+        stale_t = grid
+        out["stale_median"] = float(np.median(stale))
+        out["stale_max"] = float(stale.max())
     for a, b in windows:
         inside = (live_t >= origin + a) & (live_t < origin + b) if live else np.zeros(0, bool)
         key = f"outage_{a:.0f}_{b:.0f}"
@@ -828,12 +848,41 @@ def ablation_metrics(run: Run, windows=(), spans=(100.0, 1000.0)):
             out[f"{key}_live_max"] = float(ate_live[inside].max())
             out[f"{key}_live_end"] = float(ate_live[np.flatnonzero(inside)[-1]])
         kin = (kf_t >= origin + a) & (kf_t < origin + b)
+        out[f"{key}_states"] = int(kin.sum())
         if kin.any():
             out[f"{key}_final_max"] = float(ate[kin].max())
+        # longest stretch without a state from the window's start to the first state after its end
+        around = kf_t[(kf_t >= origin + a - 30.0) & (kf_t <= origin + b + 30.0)]
+        if len(around) > 1:
+            out[f"{key}_max_gap_s"] = float(np.diff(around).max())
+        if stale is not None:
+            # the window and 20 s after it: the recovery counts
+            sin = (stale_t >= origin + a) & (stale_t < origin + b + 20.0)
+            if sin.any():
+                out[f"{key}_stale_max"] = float(stale[sin].max())
+                after = (stale_t >= origin + b + 10.0) & (stale_t < origin + b + 20.0)
+                if after.any():
+                    out[f"{key}_stale_after"] = float(np.median(stale[after]))
+    out.update(log_counters(run.path / "eidos.log"))
     out["live_series"] = (
         [(float(t - origin), float(e)) for t, e in zip(live_t, ate_live)] if live else []
     )
     out["final_series"] = [(float(t - origin), float(e)) for t, e in zip(kf_t, ate)]
+    return out
+
+
+def log_counters(log: Path) -> dict:
+    """LISO re-acquisitions and a latched camera plugin's own keyframes, from a run's eidos log."""
+    import re
+
+    out = {}
+    if not log.exists():
+        return out
+    text = log.read_text(errors="replace")
+    out["reacquisitions"] = len(re.findall(r"\[liso_factor\] no match for [0-9.]+ s: re-acquiring", text))
+    own = re.findall(r"\[multiview_odometry_factor\] keyframes=.* own=(\d+) own_dropped=(\d+)", text)
+    if own:
+        out["camera_own_keyframes"] = int(own[-1][0])
     return out
 
 
@@ -874,7 +923,7 @@ def ablation_report(runs, windows, json_path=None):
             "final ATE m (RMSE / max)",
             "live m (median / p95 / max)",
         ]
-        + [f"live in GPS outage {a:.0f}-{b:.0f} s (max / at end)" for a, b in windows],
+        + [f"live in outage {a:.0f}-{b:.0f} s (max / at end)" for a, b in windows],
         rows,
     )
     if json_path:
@@ -999,7 +1048,7 @@ def main(argv=None) -> int:
     abl.add_argument(
         "--outage",
         default="",
-        help="GPS outage windows of the runs, 'start:end[,start:end]' in s after the bag start",
+        help="sensor outage windows of the runs, 'start:end[,start:end]' in s after the bag start",
     )
     abl.add_argument("--json", type=Path, help="also write the metrics and error series here")
     abl.add_argument("runs", type=Path, nargs="+")

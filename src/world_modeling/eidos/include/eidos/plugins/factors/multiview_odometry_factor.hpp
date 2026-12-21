@@ -47,15 +47,17 @@ namespace eidos
 {
 
 /**
- * @brief Keyframes and odometry from camera images alone, through a multi-view model service.
+ * @brief Keyframes and odometry from camera images, through a multi-view model service.
  *
- * A state-creating plugin that needs no lidar. A worker thread picks keyframes at camera frame
- * times: the first once tracking begins, then whenever the GPS shows keyframe_distance of travel
- * since the previous one, or keyframe_max_interval has passed. The pose service (perception's
- * map_anything server) measures the rig's motion from the previous keyframe's images to the new
- * one's, and returns the new keyframe's dense coloured points. produceFactor() then creates the
- * state, at the images' time, with a BetweenFactor<Pose3> from the previous one and the measured
- * motion as its initial value. The points are stored under `<name>/cloud` for
+ * Two modes (`mode`):
+ *
+ * **create** (default): a state-creating plugin that needs no lidar. A worker thread picks
+ * keyframes at camera frame times: the first once tracking begins, then whenever the GPS shows
+ * keyframe_distance of travel since the previous one, or keyframe_max_interval has passed. The pose
+ * service (perception's map_anything server) measures the rig's motion from the previous keyframe's
+ * images to the new one's, and returns the new keyframe's dense coloured points. produceFactor()
+ * then creates the state, at the images' time, with a BetweenFactor<Pose3> from the previous one
+ * and the measured motion as its initial value. The points are stored under `<name>/cloud` for
  * KeyframeMapVisualization.
  *
  * A measurement that fails or is rejected (too few cameras, cameras disagreeing) is not used: with
@@ -64,13 +66,24 @@ namespace eidos
  * With add_factors false (shadow mode) every keyframe becomes a state and no visual factor is
  * added, so other plugins can be compared on the same keyframes.
  *
+ * **latch**: the keyframes are the states other plugins create (e.g. LisoFactor's). Every new
+ * state is queued in latchFactor(); the worker takes the images nearest to its time, measures the
+ * motion from the previous keyframe's images, moves both ends from the images' times to the states'
+ * times (constant velocity along the neighbouring keyframes, motionSinceKeyframe()), and the
+ * BetweenFactor between the two states is delivered on a later latchFactor() call. When no other
+ * plugin creates a state while the GPS shows fallback_distance of travel (e.g. the lidar is out),
+ * the plugin creates keyframes itself as in create mode, measured from the previous keyframe of
+ * whichever kind, until another plugin creates a state again. One chain of keyframes runs through
+ * both kinds.
+ *
  * Every measurement is published on `<name>/measurement` (candidate_source "consecutive"), with the
  * graph's relative pose of the same two states once optimized.
  *
- * With bias.enabled, every state also gets a bias vector C(i) = gtsam::Symbol('c', i): translation
- * scale, yaw per metre and rotation scale of the measurements (BiasedRelativePoseFactor). The first
- * has a zero-mean prior, each later one a random walk from the previous. Other plugins (IMU, GPS)
- * make it observable; its estimate is published on `<name>/bias`.
+ * With bias.enabled, every measured keyframe also gets a bias vector C(i) = gtsam::Symbol('c', i):
+ * translation scale, yaw per metre and rotation scale of the measurements
+ * (BiasedRelativePoseFactor). The first has a zero-mean prior, each later one a random walk from the
+ * previous. Other plugins (IMU, GPS, lidar) make it observable; its estimate is published on
+ * `<name>/bias`.
  */
 class MultiViewOdometryFactor : public FactorPlugin
 {
@@ -87,8 +100,12 @@ public:
   /// @brief Stop the worker and drop pending keyframes.
   void deactivate() override;
 
-  /// @brief Create the next measured keyframe as a state, if one is ready.
+  /// @brief Create the next measured keyframe as a state, if one is ready (create mode, and
+  /// fallback keyframes in latch mode).
   StampedFactorResult produceFactor(gtsam::Key key, double timestamp) override;
+
+  /// @brief Latch mode: queue the new state for measuring and deliver the finished measurements.
+  StampedFactorResult latchFactor(gtsam::Key key, double timestamp) override;
 
   /// @brief Start choosing keyframes.
   void onTrackingBegin(const gtsam::Pose3 & pose) override;
@@ -100,6 +117,12 @@ public:
   static gtsam::Key biasKey(gtsam::Key state);
 
 private:
+  enum class Mode
+  {
+    kCreate,
+    kLatch
+  };
+
   /// A keyframe that has been measured and waits to become a state.
   struct Keyframe
   {
@@ -109,35 +132,104 @@ private:
     pcl::PointCloud<pcl::PointXYZRGB>::Ptr cloud;
   };
 
-  /// A measurement waiting for both of its states to be optimized, to be published.
+  /// A measurement between two states: waiting for delivery (latch mode), then for both states to
+  /// be optimized, to be published.
   struct Pending
   {
     gtsam::Key from;
     gtsam::Key to;
     double from_stamp;
     double to_stamp;
-    Keyframe keyframe;
-    bool added;
+    VisualPoseEstimate estimate;  ///< a_from_b between the two states' times
+    std::string reject;
+    bool added = false;
+  };
+
+  /// Latch mode: a state created by another plugin, waiting to be measured.
+  struct LatchedState
+  {
+    gtsam::Key key;
+    double stamp;
+    std::chrono::steady_clock::time_point queued;
+  };
+
+  /// Latch mode: a keyframe the worker proposes to create because no other plugin creates states.
+  struct Fallback
+  {
+    Keyframe keyframe;  ///< estimate: motion from the anchor's state time to this keyframe's
+    gtsam::Key anchor;
+    double anchor_stamp;
+  };
+
+  /// Latch mode: what the SLAM loop did with the proposed fallback keyframe.
+  enum class Verdict
+  {
+    kNone,
+    kCreated,
+    kDropped
   };
 
   void gpsCallback(const sensor_msgs::msg::NavSatFix::SharedPtr msg);
 
-  /// @brief Choose, measure and queue keyframes until stopped.
+  /// @brief Create mode: choose, measure and queue keyframes until stopped.
   void workLoop();
+
+  /// @brief Latch mode: measure the states of other plugins, fill in when there are none.
+  void latchLoop();
 
   /**
    * @brief Time of the next keyframe after the previous one at `after`.
    *
-   * The first GPS fix at least keyframe_distance from where the vehicle was at `after`, or
-   * keyframe_max_interval after it, whichever comes first, and not before `not_before`.
-   * nullopt while neither is known yet.
+   * The first GPS fix at least `distance` from where the vehicle was at `after`, or `max_interval`
+   * after it (0: never), whichever comes first, and not before `not_before`. nullopt while neither
+   * is known yet.
    */
-  std::optional<double> nextKeyframeTime(double after, double not_before) const;
+  std::optional<double> nextKeyframeTime(double after, double not_before, double distance, double max_interval) const;
+
+  /// @brief Lidar depth for a frame set, once the lidar has fired past its images (empty without
+  /// depth.enabled; images get no points while the lidar is silent).
+  std::vector<sensor_msgs::msg::PointCloud2> depthFor(const VisualFrameSet & frames);
+
+  /**
+   * @brief Measure the rig motion from a to b and check it.
+   * @param reject Set to why the estimate is not to be used (empty if it is).
+   * @param cloud_out Set to b's dense points if they were asked for and the estimate is used.
+   * @return The estimate (also when rejected), or nullopt if the service failed.
+   */
+  std::optional<VisualPoseEstimate> measure(
+    const VisualFrameSet & a,
+    const std::vector<sensor_msgs::msg::PointCloud2> & depth_a,
+    const VisualFrameSet & b,
+    const std::vector<sensor_msgs::msg::PointCloud2> & depth_b,
+    const VisualCloudRequest & cloud,
+    std::string & reject,
+    pcl::PointCloud<pcl::PointXYZRGB>::Ptr & cloud_out);
 
   /// @brief Whether the estimate passes the quality checks; sets reason otherwise.
   bool check(const VisualPoseEstimate & estimate, std::string & reason) const;
 
   gtsam::SharedNoiseModel noiseFor(double distance) const;
+
+  /// @brief Bias value of state key and its prior (first) or random walk from the previous bias.
+  void addBias(StampedFactorResult & result, gtsam::Key key, double stamp);
+
+  /// @brief The (biased) between factor of a measurement; returns the initial value of `to` if
+  /// `from_pose` is given.
+  std::optional<gtsam::Pose3> addMeasurement(
+    StampedFactorResult & result,
+    gtsam::Key from,
+    gtsam::Key to,
+    double to_stamp,
+    const gtsam::Pose3 & motion,
+    const std::optional<gtsam::Pose3> & from_pose);
+
+  /// @brief Optimized pose of a keyframe from the map, if it is there.
+  std::optional<gtsam::Pose3> keyframePose(gtsam::Key key) const;
+
+  StampedFactorResult produceFallback(gtsam::Key key);
+
+  /// @brief Latch mode: add the finished measurements (in chain order) to a result.
+  void deliverMeasured(StampedFactorResult & result);
 
   void publish(const Pending & pending, const gtsam::Values & values);
 
@@ -160,16 +252,28 @@ private:
   std::atomic<bool> restart_{false};  ///< tracking began again: the worker forgets its anchor
   std::optional<VisualFrameSet> anchor_;  ///< worker thread only: the previous keyframe's images
   std::vector<sensor_msgs::msg::PointCloud2> anchor_depth_;  ///< worker thread only: and their lidar depth
+  std::optional<gtsam::Key> anchor_key_;  ///< worker thread only (latch mode): the previous keyframe's state
+  double anchor_stamp_ = 0.0;  ///< worker thread only (latch mode): its time
+  bool anchor_own_ = false;  ///< worker thread only (latch mode): a fallback keyframe of this plugin
   std::unique_ptr<LidarDepth> depth_;  ///< null unless depth.enabled
 
-  // ---- Measured keyframes waiting for produceFactor (guarded by ready_mtx_) ----
+  // ---- Shared between the worker and the SLAM loop (guarded by ready_mtx_) ----
   std::mutex ready_mtx_;
-  std::deque<Keyframe> ready_;
+  std::deque<Keyframe> ready_;  ///< create mode: measured keyframes waiting for produceFactor
+  std::deque<LatchedState> latched_;  ///< latch mode: states waiting to be measured
+  std::deque<Pending> measured_;  ///< latch mode: measurements waiting for delivery
+  std::optional<Fallback> fallback_;  ///< latch mode: proposed keyframe waiting for produceFactor
+  Verdict verdict_ = Verdict::kNone;
+  gtsam::Key verdict_key_ = 0;
+  double newest_state_stamp_ = -1.0;  ///< latch mode: newest state of any plugin (-1: none yet)
 
   // ---- SLAM thread ----
-  std::optional<gtsam::Key> prev_key_;
+  std::optional<gtsam::Key> prev_key_;  ///< create mode: previous keyframe's state
   double prev_stamp_ = 0.0;
   std::optional<gtsam::Pose3> prev_pose_;  ///< optimized pose of prev_key_, once known
+  std::optional<gtsam::Key> own_key_;  ///< latch mode: newest state this plugin created
+  std::optional<gtsam::Key> last_bias_key_;  ///< state whose bias is the newest (bias.enabled)
+  double last_bias_stamp_ = 0.0;
   gtsam::Vector3 bias_ = gtsam::Vector3::Zero();  ///< newest bias estimate (bias.enabled)
   std::deque<Pending> pending_;
 
@@ -178,15 +282,19 @@ private:
   {
     std::atomic<std::size_t> keyframes{0}, measured{0}, failed{0}, rejected{0}, dropped{0}, no_images{0};
     std::atomic<std::size_t> depth_points{0}, depth_sets{0}, not_deskewed{0};
+    std::atomic<std::size_t> latched{0}, fallback{0}, fallback_dropped{0};
   } counters_;
   std::chrono::steady_clock::time_point last_log_{};
 
   // ---- Parameters ----
+  Mode mode_ = Mode::kCreate;
   std::string cloud_key_;
   std::string base_link_frame_;
   double time_offset_ = 0.0;  ///< s: an image was taken at its stamp + time_offset
   double keyframe_distance_ = 5.0;
   double keyframe_max_interval_ = 1.0;
+  double fallback_distance_ = 10.0;  ///< latch mode: GPS travel without states before creating (0: never)
+  double max_frame_wait_ = 0.5;  ///< latch mode: s a silent camera may delay measuring a state
   bool add_factors_ = true;
   bool create_without_measurement_ = false;
   VisualCloudRequest cloud_request_;

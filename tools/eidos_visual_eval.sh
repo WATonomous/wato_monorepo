@@ -42,8 +42,10 @@
 #   TF_STATIC=""             static TF set (tools/tf_static_override.py extract) published instead of
 #                            the bag's /tf_static, e.g. with corrected extrinsics
 #   GPS_OUTAGE=""            GNSS outage windows "start:end[,start:end]" in s after the bag start:
-#                            tools/gps_outage_relay.py republishes /novatel/oem7/fix on /eval/gps_fix
+#                            tools/outage_relay.py republishes /novatel/oem7/fix on /eval/gps_fix
 #                            without them. Point gps_factor.gps_topic at /eval/gps_fix in PARAMS.
+#   LIDAR_OUTAGE=""          Same for the lidar: /lidar_cc/velodyne_points -> /eval/lidar_points. Point
+#                            liso_factor.lidar_topic (and a camera plugin's depth.lidar_topic) at it.
 #
 # Prereqs: ./watod -m world_modeling:dev -m perception:dev up, with eidos, eidos_transform and
 #          wato_lifecycle_manager built in world_modeling and map_anything built in perception.
@@ -103,7 +105,7 @@ stop_eidos() {
 cleanup() {
   docker stop "$PLAYER" >/dev/null 2>&1 || true
   docker exec "$WM" pkill -INT -f "tf_static_override.py publish" 2>/dev/null || true
-  docker exec "$WM" pkill -INT -f "gps_outage_relay.py" 2>/dev/null || true
+  docker exec "$WM" pkill -INT -f "outage_relay.py" 2>/dev/null || true
   docker exec "$WM" pkill -INT -f "bag record -o $OUT_WM/out" 2>/dev/null || true
   stop_eidos
 }
@@ -225,7 +227,7 @@ if [[ -n "${TF_STATIC:-}" ]]; then
   sleep 3
 fi
 
-if [[ -n "${GPS_OUTAGE:-}" ]]; then
+if [[ -n "${GPS_OUTAGE:-}" || -n "${LIDAR_OUTAGE:-}" ]]; then
   ORIGIN="$(python3 - "$BAG" <<'PY'
 import sys
 from pathlib import Path
@@ -236,14 +238,19 @@ with AnyReader([Path(sys.argv[1])]) as reader:
     print(f"{reader.start_time / 1e9:.6f}")
 PY
 )"
-  echo "==> GPS outage $GPS_OUTAGE s after the bag start ($ORIGIN): /novatel/oem7/fix -> /eval/gps_fix"
-  docker exec "$WM" pkill -INT -f "gps_outage_relay.py" 2>/dev/null || true
-  docker exec -i "$WM" bash -c 'cat > /tmp/eidos_visual_eval/gps_outage_relay.py' <"$MONO_DIR/tools/gps_outage_relay.py"
-  echo "$GPS_OUTAGE" >"$OUT_HOST/gps_outage.txt"
-  wm_exec "exec python3 /tmp/eidos_visual_eval/gps_outage_relay.py --origin $ORIGIN --windows $GPS_OUTAGE" \
-    >"$OUT_HOST/gps_outage.log" 2>&1 &
-  sleep 2
+  docker exec "$WM" pkill -INT -f "outage_relay.py" 2>/dev/null || true
+  docker exec -i "$WM" bash -c 'cat > /tmp/eidos_visual_eval/outage_relay.py' <"$MONO_DIR/tools/outage_relay.py"
 fi
+start_relay() {  # start_relay <name> <windows> <input> <output> <type>
+  echo "==> $1 outage $2 s after the bag start ($ORIGIN): $3 -> $4"
+  echo "$2" >"$OUT_HOST/$1_outage.txt"
+  wm_exec "exec python3 /tmp/eidos_visual_eval/outage_relay.py --origin $ORIGIN --windows $2 --input $3 --output $4 --type $5" \
+    >"$OUT_HOST/$1_outage.log" 2>&1 &
+}
+[[ -z "${GPS_OUTAGE:-}" ]] || start_relay gps "$GPS_OUTAGE" /novatel/oem7/fix /eval/gps_fix sensor_msgs/msg/NavSatFix
+[[ -z "${LIDAR_OUTAGE:-}" ]] ||
+  start_relay lidar "$LIDAR_OUTAGE" /lidar_cc/velodyne_points /eval/lidar_points sensor_msgs/msg/PointCloud2
+[[ -z "${GPS_OUTAGE:-}${LIDAR_OUTAGE:-}" ]] || sleep 2
 
 # ---- 3. Record ----
 RECORD_TOPICS=(
