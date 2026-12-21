@@ -28,7 +28,7 @@ setup(
         ("share/" + package_name + "/launch", glob("launch/*.yaml")),
     ],
     install_requires=["setuptools"],
-    tests_require=["pytest"],
+    extras_require={"test": ["pytest"]},
     zip_safe=True,
     maintainer="WATonomous",
     maintainer_email="hello@watonomous.ca",
