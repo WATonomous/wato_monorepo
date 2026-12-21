@@ -192,7 +192,7 @@ Each plugin is configured under its own YAML namespace. Full parameter documenta
 - [EuclideanDistanceLoopClosureFactor](docs/plugins/factors/loop_closure_factor.md) -- nearest-keyframe search + GICP loop closure (SLAM only)
 - [MotionModelFactor](docs/plugins/factors/motion_model_factor.md) -- BetweenFactor from the motion eidos_transform estimated
 - [OdometryFactor](docs/plugins/factors/odometry_factor.md) -- BetweenFactors from an external `nav_msgs/Odometry` source
-- [Scan2DFactor](../eidos_scan2d/docs/scan2d_factor.md) -- 2D LaserScan SLAM front end modelled on slam_toolbox (separate package `eidos_scan2d`, LGPL-3.0-or-later)
+- [Scan2DFactor](../eidos_scan2d/docs/scan2d_factor.md) -- 2D LaserScan SLAM front end modelled on slam_toolbox (separate package `eidos_scan2d`)
 
 **Relocalization Plugins:**
 - [GpsIcpRelocalization](docs/plugins/relocalization/gps_icp_relocalization.md) -- GPS coarse + GICP fine alignment against prior map
@@ -313,5 +313,5 @@ Expect about 0.4 m RMS against the INS on EVE. The recorded EVE GPS fix is the I
 
 - **[eidos_transform](../eidos_transform/README.md)** -- EKF-based multi-source odometry fusion and TF broadcasting. Subscribes to the factor plugins' odometry topics, not to `slam/pose`. Owns the `map->odom->base_link` TF tree.
 - **[eidos_msgs](../eidos_msgs/)** -- Shared message/service definitions (`SlamStatus`, `SaveMap`, `LoadMap`, `PredictRelativeTransform`).
-- **[eidos_scan2d](../eidos_scan2d/README.md)** -- `Scan2DFactor`, SLAM on 2D laser scans. It has another licence than the rest of Eidos: LGPL-3.0-or-later, because it follows Karto / slam_toolbox.
+- **[eidos_scan2d](../eidos_scan2d/README.md)** -- `Scan2DFactor`, SLAM on 2D laser scans.
 - **[eidos_tools](../eidos_tools/README.md)** -- CLI (`eidos`) for inspecting and exporting `.map` files. Inspect metadata, dump poses, build combined PCD maps, view graph edges.

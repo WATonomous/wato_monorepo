@@ -1,17 +1,16 @@
 // Copyright (c) 2025-present WATonomous. All rights reserved.
 //
-// This file is part of eidos_scan2d.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
 //
-// eidos_scan2d is free software: you can redistribute it and/or modify it under the terms of the GNU Lesser General
-// Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option)
-// any later version.
+//     http://www.apache.org/licenses/LICENSE-2.0
 //
-// eidos_scan2d is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
-// warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public License for more
-// details.
-//
-// You should have received a copy of the GNU Lesser General Public License along with eidos_scan2d (COPYING.LESSER).
-// If not, see <https://www.gnu.org/licenses/>.
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 #pragma once
 
@@ -49,7 +48,7 @@ namespace eidos
 /**
  * @brief 2D lidar SLAM factor plugin that takes sensor_msgs/LaserScan directly.
  *
- * The slam_toolbox / Karto mapping front end (scan2d::ScanGraph2D) on top of the Eidos pose graph:
+ * A slam_toolbox-style mapping front end (scan2d::ScanGraph2D) on top of the Eidos pose graph:
  *  - scans become keyframes (Eidos states) by odometric travel and time;
  *  - a keyframe's pose is predicted with the odometry and corrected by a correlative match against the recent
  *    keyframes;
@@ -202,6 +201,7 @@ private:
   std::optional<double> newest_scan_time_;  ///< newest stamp of a scan used in this session
   bool scan_time_back_ = false;  ///< the scan stamps went back, and no scan was used since
   bool late_scan_ = false;  ///< the last scan was > 1 s behind the newest used one: late, or a step back began
+  bool graph_failed_ = false;  ///< processing failed after the scan graph took a keyframe: idle until the next session
 
   // ---- Session start (SLAM thread -> worker) ----
   std::mutex session_mtx_;
@@ -230,7 +230,7 @@ private:
   // ---- Stats ----
   std::atomic<std::size_t> n_scans_{0}, n_keyframes_{0}, n_loops_{0}, n_near_links_{0}, n_dropped_{0}, n_no_odom_{0},
     n_sync_timeouts_{0}, n_unlinked_loops_{0}, n_seq_fallbacks_{0}, n_seq_researches_{0}, n_odom_jumps_{0},
-    n_odom_non_finite_{0};
+    n_odom_non_finite_{0}, n_failed_{0};
   std::atomic<double> last_response_{0.0}, last_ms_{0.0}, max_ms_{0.0};
   rclcpp::Time last_log_time_{0, 0, RCL_ROS_TIME};
 };

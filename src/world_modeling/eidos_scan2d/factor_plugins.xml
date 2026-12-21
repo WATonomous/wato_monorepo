@@ -1,5 +1,5 @@
 <library path="eidos_scan2d">
   <class name="eidos::Scan2DFactor" type="eidos::Scan2DFactor" base_class_type="eidos::FactorPlugin">
-    <description>2D LaserScan SLAM front end (slam_toolbox / Karto correlative scan matching and loop closure)</description>
+    <description>2D LaserScan SLAM front end (correlative scan matching and loop closure)</description>
   </class>
 </library>

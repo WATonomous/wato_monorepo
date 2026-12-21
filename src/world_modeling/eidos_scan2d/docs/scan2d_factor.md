@@ -2,16 +2,16 @@
 
 **Class:** `eidos::Scan2DFactor`
 **Type:** Factor (state-creating via `produceFactor`; `createsStates()` is true, so configure fails with a second state creator unless `allow_multiple_state_creators` is set)
-**Package:** `eidos_scan2d` (LGPL-3.0-or-later)
+**Package:** `eidos_scan2d`
 **XML:** `factor_plugins.xml`
 
 A 2D lidar SLAM front end that takes `sensor_msgs/LaserScan` directly. It needs odometry, but no point-cloud conversion and no IMU.
 
 Use it for robots whose only range sensor is a planar 2D lidar, such as the F1TENTH car. `LisoFactor` is built for 3D lidar and slides along featureless corridors with a 2D scan.
 
-## Origin and licence
+## Origin
 
-The front end follows the mapping algorithm of [slam_toolbox](https://github.com/SteveMacenski/slam_toolbox), which is Karto's scan matcher and mapper (`Mapper.cpp`, Copyright 2010 SRI International, GNU LGPL version 3 or later). It is written for Eidos with ISAM2 as the back end, but `scan_matcher_2d.cpp` and `scan_graph_2d.cpp` follow Karto's functions and constants closely; `findValidPoints()` is a port. This package is therefore under the LGPL version 3 or later, see its [README](../README.md#licence). The parameters keep slam_toolbox's names and defaults, so a `mapper_params_*.yaml` can be carried over line by line.
+The front end does what the mapping algorithm of [slam_toolbox](https://github.com/SteveMacenski/slam_toolbox) does, with ISAM2 as the back end. The matcher and the scan graph are a clean-room implementation written from a behaviour spec (see the [README](../README.md#licence) and [cleanroom_quirks.md](cleanroom_quirks.md)). The parameters keep slam_toolbox's names and defaults, so a `mapper_params_*.yaml` can be carried over line by line.
 
 ## How it works
 
@@ -25,7 +25,7 @@ Matching runs on a worker thread. The scan callback only queues messages, and th
    - The keyframes are drawn into a grid, each hit blurred with a Gaussian. Surfaces facing away from the new viewpoint are left out.
    - Every pose of a window around the prediction is scored, with a penalty for moving away from it. The heading of the best pose is then refined.
    - The covariance comes from the spread of the near-best scores.
-   - If the best pose lies on the border of the window and matches poorly (`sequential_research_maximum_response`), the scan is matched once more around it. If nothing matches (`sequential_match_minimum_response`), the keyframe keeps the prediction. A match that stays on the border, or none, gets a covariance at least as wide as the window.
+   - If the best pose lies on the border of the window and matches poorly (`sequential_research_maximum_response`), the scan is matched once more around it. If nothing matches (`sequential_match_minimum_response`), the keyframe keeps the prediction. A match that stays on the border, or none, gets a position covariance at least as wide as the window, on both axes.
 4. **Link.** The keyframe gets `BetweenFactor<Pose3>` links to the previous keyframe, to the closest recent one within `link_scan_maximum_distance`, and to nearby earlier passes ("near chains"). z, roll and pitch get `planar_sigma`.
 5. **Close loops.** The plugin looks for a chain of at least `loop_match_minimum_chain_size` consecutive earlier keyframes within `loop_search_maximum_distance` that the graph does not already connect to the new one nearby. It matches the scan against the chain in a wide, coarse window and then in a fine one. The loop edge is added if the coarse response and variance and the fine response pass the `loop_match_*` gates and a chain keyframe is within `link_scan_maximum_distance`. ISAM2 then runs `isam2.loop_closure_iterations` extra iterations.
 6. **Feed back.** After every ISAM2 update the optimised poses go back to the matcher. The worker waits up to `graph_sync_timeout` for the last keyframe's optimised pose before it matches the next scan. With the node's `tick_mode: on_data` a bag replay therefore gives the same keyframes at any playback rate.
@@ -45,7 +45,7 @@ A smaller `loop_match_minimum_chain_size` weakens the protection against look-al
 
 All are off by default, as in slam_toolbox. The F1TENTH YAML sets the first two.
 
-- **`loop_match_anti_aliasing`.** The coarse search steps 10 cm and 2°, but the loop grid is blurred by only 3 cm, so the score depends on where the drift falls between two steps. This option removes that dependence. The response then saturates near 1 and only the variance gate still rejects.
+- **`loop_match_anti_aliasing`.** The coarse search steps 10 cm and 2°, but the loop grid is blurred by only 3 cm, so the score depends on where the drift falls between two steps. This option removes that dependence: the match is scored on the grid max-filtered over 3 × 3 cells, the heading is refined, and the position covariance is taken from a second coarse search whose headings are centred on the refined heading (a coarse heading half a step off makes far points miss, and the spread of the scores is then wrong). The response then saturates near 1 and only the variance gate still rejects.
 - **`loop_edge_coarse_covariance`.** The fine match sees only a small window, so along a corridor its variance is far too small. This option widens it to the variance of the coarse match. Corridor closures then constrain mostly the cross-track position and the heading.
 - **`loop_by_sensor_position`.** Finds revisits driven in the opposite direction. Not recommended in corridors: such matches slide along the corridor with high responses.
 
@@ -54,7 +54,7 @@ Do not turn anti-aliasing on without the coarse covariance and with a 9 m² gate
 ### Bad or missing input
 
 - **Odometry jump.** A step that the recent motion does not explain is replaced by the expected motion, with a WARN. A source that restarts elsewhere, close enough to be explained by acceleration during a gap, is taken as motion. With TF odometry only steps between scans at most 0.5 s apart are checked.
-- **Odometry gap.** Scans between two odometry samples more than 0.25 s apart are skipped, so `odom_topic` must run at 4 Hz or more.
+- **Odometry gap.** Scans between two odometry samples more than 0.25 s apart are skipped, so `odom_topic` must run at 4 Hz or more. A scan whose odometry has not arrived after `transform_timeout` is skipped too; the newest older sample is never used in its place.
 - **Covered or broken lidar.** A scan with fewer than `sequential_match_minimum_points` usable readings is skipped.
 - **Tracking lost.** When for `tracking_lost.timeout` seconds no scan arrived, no odometry arrived (`odom_topic` only) or no scan could be used, the plugin reports tracking lost: EidosNode withholds `slam/pose` and `slam/odometry` and sets `tracking_lost` on `slam/status`. It ends once the pose is current again.
 - **Time going backwards.** A scan that is not newer than the newest used one is never matched. After a clock step back, mapping goes on when the stamps pass that scan. It stays off for the rest of the session if the odometry jumped as well during a replay (looped bag), or if the odometry comes from TF, where such a jump cannot be seen. Deactivate and activate the node to start a new session at once.
@@ -75,12 +75,14 @@ Do not turn anti-aliasing on without the coarse covariance and with a 9 m² gate
 
 ## Results
 
-Map error on two F1TENTH bags against the building's prior map. slam_toolbox: best of 10 tuned runs. Scan2DFactor: median / worst of 12 offline replays of the matcher and the graph that start at different scans, with `eidos_slam_f1tenth_scan2d.yaml`.
+Map error on two F1TENTH bags against the building's prior map, with `eidos_slam_f1tenth_scan2d.yaml`. slam_toolbox: best of 10 tuned runs. Scan2DFactor, multi_loop_closure: median / worst of 45 offline replays of the matcher and the graph that start at different scans; double_loop_test: three replays of the node from different start scans.
 
 | Bag | Scan2DFactor | slam_toolbox |
 |---|---|---|
-| double_loop_test (235 s) | 0.100 / 0.177 m | 0.101 m |
-| multi_loop_closure (482 s) | 0.138 / 0.156 m | 0.112 m |
+| double_loop_test (235 s) | 0.099 - 0.103 m | 0.101 m |
+| multi_loop_closure (482 s) | 0.140 / 0.216 m | 0.112 m |
+
+On multi_loop_closure the result depends mostly on one loop closure at the last keyframes of the bag: runs that make it score about 0.12-0.15 m, runs that miss it 0.15-0.22 m.
 
 Settings of that YAML that differ from the defaults, and why:
 
@@ -99,8 +101,8 @@ Parameters are under `<plugin name>.` (e.g. `scan2d_factor.scan_topic`). Default
 | `odom_topic` | string | `""` | `nav_msgs/Odometry` used for prediction (child frame must be `frames.base_link`). Empty = use TF. |
 | `odom_frame` | string | `odom` | TF odometry frame when `odom_topic` is empty. |
 | `laser_frame` | string | `""` | Laser frame for the base ← laser TF lookup. Empty = the scan's `header.frame_id`. |
-| `max_laser_range` | double | 20.0 | Longest reading used (m); clamped to the scan's `range_max`. |
-| `transform_timeout` | double | 0.2 | How long to wait for odometry covering a scan (s, wall clock). |
+| `max_laser_range` | double | 20.0 | Longest reading used (m); clipped into the scan's [`range_min`, `range_max`]. |
+| `transform_timeout` | double | 0.2 | How long to wait for odometry covering a scan (s, wall clock); then the scan is skipped. |
 | `minimum_time_interval` | double | 0.5 | Minimum time between keyframes (s). |
 | `minimum_travel_distance` | double | 0.5 | Keyframe distance (m); see step 1 for the actual spacing. |
 | `minimum_travel_heading` | double | 0.5 | Keyframe heading change (rad). Only `two_stage` uses it, as an alternative to `minimum_travel_distance`. |

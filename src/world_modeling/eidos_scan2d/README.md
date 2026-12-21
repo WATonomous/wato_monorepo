@@ -8,9 +8,6 @@ Eidos finds the plugin by its name, `eidos::Scan2DFactor`, as soon as this packa
 
 ## Licence
 
-**This package is under the GNU Lesser General Public License, version 3 or later** ([COPYING.LESSER](COPYING.LESSER), [COPYING](COPYING)). The rest of Eidos, and this repository where nothing else is stated, is under the Apache License 2.0.
+Apache License 2.0, like the rest of Eidos.
 
-The reason is its origin. The scan matcher and the scan graph follow Karto's `Mapper.cpp` (Copyright 2010 SRI International, LGPL version 3 or later), as shipped in [slam_toolbox](https://github.com/SteveMacenski/slam_toolbox). `findValidPoints()` is a port of Karto's function.
-
-- Eidos loads the plugin at run time as a separate shared library and contains none of this code.
-- Keep code that comes from Karto or slam_toolbox in this package. Do not copy it into `eidos`.
+The scan matcher and the scan graph (`scan_matcher_2d.cpp`, `scan_graph_2d.cpp`) are a clean-room implementation. One group wrote a behaviour spec of slam_toolbox's mapping front end; a second group, which never saw slam_toolbox, Karto or an earlier version of this package, wrote the code from that spec. The spec's odd behaviours and what the code does with each are in [docs/cleanroom_quirks.md](docs/cleanroom_quirks.md). The parameters keep slam_toolbox's names and defaults.

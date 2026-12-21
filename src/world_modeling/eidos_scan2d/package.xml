@@ -3,9 +3,9 @@
 <package format="3">
   <name>eidos_scan2d</name>
   <version>0.1.0</version>
-  <description>Scan2DFactor, a 2D LaserScan SLAM front end for Eidos that follows Karto / slam_toolbox</description>
+  <description>Scan2DFactor, a 2D LaserScan SLAM front end for Eidos with slam_toolbox-style parameters</description>
   <maintainer email="infra@watonomous.ca">WATonomous</maintainer>
-  <license file="COPYING.LESSER">LGPL-3.0-or-later</license>
+  <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 

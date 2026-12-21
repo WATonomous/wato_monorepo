@@ -1,17 +1,16 @@
 // Copyright (c) 2025-present WATonomous. All rights reserved.
 //
-// This file is part of eidos_scan2d.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
 //
-// eidos_scan2d is free software: you can redistribute it and/or modify it under the terms of the GNU Lesser General
-// Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option)
-// any later version.
+//     http://www.apache.org/licenses/LICENSE-2.0
 //
-// eidos_scan2d is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
-// warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public License for more
-// details.
-//
-// You should have received a copy of the GNU Lesser General Public License along with eidos_scan2d (COPYING.LESSER).
-// If not, see <https://www.gnu.org/licenses/>.
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 #include "eidos_scan2d/scan2d_factor.hpp"
 
@@ -262,6 +261,18 @@ void Scan2DFactor::declareGraphParameters()
   require_positive("loop_search_space_resolution", l.search_space_resolution);
   require_positive("coarse_angle_resolution", s.coarse_angle_resolution);
   require_positive("fine_search_angle_offset", s.fine_search_angle_offset);
+  require_positive("max_laser_range", max_laser_range_);
+  // Grid sizes, smear limits and window / resolution ratios (the range is clamped to range_max later).
+  {
+    auto check = g;
+    check.sequential.range_threshold = max_laser_range_;
+    check.loop.range_threshold = max_laser_range_;
+    try {
+      scan2d::validateGraphConfig(check);
+    } catch (const std::invalid_argument & e) {
+      throw std::invalid_argument("[" + name_ + "] " + e.what());
+    }
+  }
 
   if (keyframe_gate == "two_stage") {
     g.keyframe_gate = scan2d::KeyframeGate::kTwoStage;
@@ -425,6 +436,7 @@ void Scan2DFactor::onCleanup()
 void Scan2DFactor::resetScanGraph()
 {
   graph_.reset();  // rebuilt, with the extrinsic resolved again, from the next scan
+  graph_failed_ = false;
   last_emitted_id_ = -1;
   last_optimized_id_ = -1;
   keyframe_meter_.reset();
@@ -648,8 +660,8 @@ std::optional<gtsam::Pose2> Scan2DFactor::odometryAt(double t)
     if (std::chrono::steady_clock::now() > deadline) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
-  std::lock_guard<std::mutex> lock(odom_mtx_);
-  if (!odom_samples_.empty() && t - odom_samples_.back().first < transform_timeout_) return odom_samples_.back().second;
+  // The odometry never reached the scan time: where the vehicle was then is unknown, as in a gap. The newest sample
+  // is older than the scan by an unknown part of the motion, so it is not used in its place.
   return std::nullopt;
 }
 
@@ -679,10 +691,17 @@ bool Scan2DFactor::resolveExtrinsic(const sensor_msgs::msg::LaserScan & msg)
   scan_frame_ = frame;
 
   auto cfg = graph_cfg_;
-  const double range = std::min(max_laser_range_, static_cast<double>(msg.range_max));
+  const double range = scan2d::rangeThreshold(max_laser_range_, msg.range_min, msg.range_max);
   cfg.sequential.range_threshold = range;
   cfg.loop.range_threshold = range;
-  graph_ = std::make_unique<scan2d::ScanGraph2D>(cfg, base_to_sensor_);
+  try {
+    graph_ = std::make_unique<scan2d::ScanGraph2D>(cfg, base_to_sensor_);
+  } catch (const std::exception & ex) {
+    // E.g. a scan with range_max <= 0: no grid can be built for it. Also a grid that cannot be allocated.
+    RCLCPP_ERROR_THROTTLE(
+      node_->get_logger(), *node_->get_clock(), 10000, "[%s] cannot match these scans: %s", name_.c_str(), ex.what());
+    return false;
+  }
   RCLCPP_INFO(
     node_->get_logger(),
     "[%s] %s <- %s: (%.3f, %.3f, %.1f deg)%s%s, range threshold %.1f m",
@@ -715,7 +734,26 @@ void Scan2DFactor::workerLoop()
       queue_.pop_front();
     }
     if (state_->load() != SlamState::TRACKING) continue;
-    processScan(*msg);
+    try {
+      processScan(*msg);
+    } catch (const std::exception & ex) {
+      // E.g. std::bad_alloc while matching, or a stamp rclcpp::Time cannot hold. An exception that leaves this thread
+      // would end the whole node: the scan is dropped instead. If the scan graph took the scan as a keyframe that
+      // was never handed to the SLAM loop, later keyframes would link to a state that does not exist, so mapping
+      // stops for this session (and tracking lost is reported).
+      ++n_failed_;
+      graph_failed_ = graph_ && static_cast<int>(graph_->scans().size()) != last_emitted_id_ + 1;
+      RCLCPP_ERROR_THROTTLE(
+        node_->get_logger(),
+        *node_->get_clock(),
+        10000,
+        "[%s] scan dropped, processing failed: %s (%zu so far)%s",
+        name_.c_str(),
+        ex.what(),
+        n_failed_.load(),
+        graph_failed_ ? "; the scan graph is incomplete, no scan is used until the next session" : "");
+      scanSkipped("processing failed");
+    }
     logStats(false);
   }
 }
@@ -778,7 +816,9 @@ std::shared_ptr<scan2d::Scan> Scan2DFactor::convertScan(
   auto scan = std::make_shared<scan2d::Scan>();
   scan->time = toSec(msg.header.stamp);
   scan->odom_pose = odom;
-  const double threshold = std::min(max_laser_range_, static_cast<double>(msg.range_max));
+  // The keyframe gate compares integer nanoseconds; scan->time has lost the last ~240 of them.
+  scan->stamp_ns = static_cast<std::int64_t>(msg.header.stamp.sec) * 1000000000LL + msg.header.stamp.nanosec;
+  const double threshold = scan2d::rangeThreshold(max_laser_range_, msg.range_min, msg.range_max);
   if (laser_frame_.empty() && msg.header.frame_id != scan_frame_) {
     RCLCPP_WARN_THROTTLE(
       node_->get_logger(),
@@ -880,6 +920,10 @@ void Scan2DFactor::processScan(const sensor_msgs::msg::LaserScan & msg)
       "[%s] idle: a prior map is loaded and Scan2DFactor cannot use it (clear map.load_path)",
       name_.c_str());
     scanSkipped("a prior map is loaded");
+    return;
+  }
+  if (graph_failed_) {
+    scanSkipped("processing failed");
     return;
   }
   const double t = toSec(msg.header.stamp);
@@ -1013,7 +1057,8 @@ gtsam::SharedNoiseModel Scan2DFactor::noiseFor(const scan2d::Edge & e) const
   const double s = std::sin(e.measurement.theta());
   Eigen::Matrix3d J;
   J << c, s, 0, -s, c, 0, 0, 0, 1;
-  const Eigen::Matrix3d C = J * e.covariance * J.transpose();
+  // Gaussian::Covariance() inverts the matrix: a singular or non-finite one must not reach it.
+  const Eigen::Matrix3d C = scan2d::conditionedCovariance(J * e.covariance * J.transpose());
   gtsam::Matrix6 S = gtsam::Matrix6::Zero();
   const double v = planar_sigma_ * planar_sigma_;
   S(0, 0) = v;
@@ -1194,7 +1239,7 @@ void Scan2DFactor::logStats(bool force)
     node_->get_logger(),
     "[%s] scans %zu, keyframes %zu, loop closures %zu, near-chain links %zu, no odometry %zu, dropped %zu, "
     "unlinked loop matches %zu, sequential fallbacks %zu, border re-searches %zu, last response %.2f, match %.1f "
-    "ms (max %.1f), graph-sync timeouts %zu, odometry jumps %zu, non-finite odometry %zu",
+    "ms (max %.1f), graph-sync timeouts %zu, odometry jumps %zu, non-finite odometry %zu, failed %zu",
     name_.c_str(),
     n_scans_.load(),
     n_keyframes_.load(),
@@ -1210,7 +1255,8 @@ void Scan2DFactor::logStats(bool force)
     max_ms_.load(),
     n_sync_timeouts_.load(),
     n_odom_jumps_.load(),
-    n_odom_non_finite_.load());
+    n_odom_non_finite_.load(),
+    n_failed_.load());
 }
 
 }  // namespace eidos

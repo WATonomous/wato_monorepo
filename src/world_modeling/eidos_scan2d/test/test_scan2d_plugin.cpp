@@ -1,17 +1,16 @@
 // Copyright (c) 2025-present WATonomous. All rights reserved.
 //
-// This file is part of eidos_scan2d.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
 //
-// eidos_scan2d is free software: you can redistribute it and/or modify it under the terms of the GNU Lesser General
-// Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option)
-// any later version.
+//     http://www.apache.org/licenses/LICENSE-2.0
 //
-// eidos_scan2d is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
-// warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public License for more
-// details.
-//
-// You should have received a copy of the GNU Lesser General Public License along with eidos_scan2d (COPYING.LESSER).
-// If not, see <https://www.gnu.org/licenses/>.
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 // Plugin-level tests of Scan2DFactor: session start, time going back, odometry outage, scans without readings.
 
@@ -461,6 +460,21 @@ TEST_F(Scan2DPlugin, AnOdometryGapIsNeitherInterpolatedNorAJump)
   for (const auto & kf : rig.keyframes) {
     EXPECT_NEAR(kf.x, x(static_cast<int>(std::lround((kf.time - 100.0) * 10.0))), 0.1) << kf.time;
   }
+}
+
+// The odometry is late: its newest sample is 0.1 s older than the scan when the wait (transform_timeout) ends. The
+// vehicle has moved on since that sample, so the scan is skipped, not placed with the older pose.
+TEST_F(Scan2DPlugin, AScanAheadOfTheOdometryIsNotPlacedWithAnOlderSample)
+{
+  Rig rig(0.0);
+  for (int i = 0; i <= 10; ++i) EXPECT_TRUE(rig.step(100.0 + 0.1 * i, 0.1 * i, 0.1 * i, 2.0)) << i;
+  rig.scan(101.1, 1.1);  // newest odometry: 101.0
+  EXPECT_FALSE(Rig::waitUntil([&] { return rig.newestStamp() > 101.05; }, 0.6));
+  EXPECT_NEAR(rig.newestStamp(), 101.0, 1e-6);
+  // Once the odometry covers the scans again they are used, at the right place.
+  for (int i = 12; i <= 30; ++i) EXPECT_TRUE(rig.step(100.0 + 0.1 * i, 0.1 * i, 0.1 * i, 2.0)) << i;
+  EXPECT_GE(rig.keyframes.size(), 4u);
+  for (const auto & kf : rig.keyframes) EXPECT_NEAR(kf.x, kf.time - 100.0, 0.1) << kf.time;
 }
 
 // The clock is set back by less than 1 s while the vehicle drives on. No scan is matched until the stamps

@@ -103,8 +103,6 @@ repos:
       - id: insert-license
         types_or: [python, cmake, shell]
         name: Copyright headers for Python/CMake
-        # eidos_scan2d is LGPL-3.0-or-later and has its own headers
-        exclude: ^src/world_modeling/eidos_scan2d/
         args:
           [
             --license-filepath,
@@ -117,6 +115,4 @@ repos:
       - id: insert-license
         types_or: [c++, c]
         name: Copyright headers for C/C++
-        # eidos_scan2d is LGPL-3.0-or-later and has its own headers
-        exclude: ^src/world_modeling/eidos_scan2d/
         args: [--license-filepath, .config/copyright.txt, --comment-style, "//", --allow-past-years]

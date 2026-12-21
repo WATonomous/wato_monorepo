@@ -66,7 +66,7 @@ slot (`LockFreePose`) internally. In localization the node publishes the stamped
 - [ImuFactor](docs/plugins/factors/imu_factor.md) -- IMU preintegration with velocity and bias states
 - [MotionModelFactor](docs/plugins/factors/motion_model_factor.md) -- BetweenFactor from the motion `eidos_transform` estimated between consecutive states
 - [OdometryFactor](docs/plugins/factors/odometry_factor.md) -- BetweenFactors from an external `nav_msgs/Odometry` source
-- [Scan2DFactor](../eidos_scan2d/docs/scan2d_factor.md) -- 2D LaserScan SLAM front end modelled on slam_toolbox (separate package `eidos_scan2d`, LGPL-3.0-or-later)
+- [Scan2DFactor](../eidos_scan2d/docs/scan2d_factor.md) -- 2D LaserScan SLAM front end modelled on slam_toolbox (separate package `eidos_scan2d`)
 
 ### [Relocalization Plugins](docs/plugins/relocalization/README.md)
 
