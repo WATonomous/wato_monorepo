@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 # Copyright (c) 2025-present WATonomous. All rights reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -254,6 +255,12 @@ class MapAnythingServer(Node):
             cameras_b = [image.header.frame_id for image in request.images_b]
             if not cameras_a or not cameras_b:
                 raise RequestError("both instants need at least one image")
+            # This server keeps no frames of its own: images sent without data must be resent.
+            if any(not image.data for image in [*request.images_a, *request.images_b]):
+                response.success = False
+                response.need_images = True
+                response.message = "this server keeps no images: send them with data"
+                return response
             rig_frame = request.rig_frame or self.extrinsics_rig_frame
             extrinsics_a = [self._rig_from_camera(rig_frame, c) for c in cameras_a]
             extrinsics_b = [self._rig_from_camera(rig_frame, c) for c in cameras_b]

@@ -1,11 +1,19 @@
 # map_anything
 
-[MapAnything](https://github.com/facebookresearch/map-anything) (Meta, feed-forward metric multi-view 3D) served over ROS for eidos' visual plugins:
+[MapAnything](https://github.com/facebookresearch/map-anything) (Meta, feed-forward metric multi-view 3D) served over ROS for eidos' visual plugins.
 
-- `~/estimate_relative_pose` (`eidos_msgs/srv/EstimateRelativePose`): the camera rig's motion between two sets of images, from one MapAnything pass over all of them. With `return_cloud` it also returns the second set's dense coloured points in the rig frame (`map_anything/cloud.py`), about 3× slower.
-- `~/compute_place_descriptors` (`eidos_msgs/srv/ComputePlaceDescriptors`): one [MegaLoc](https://github.com/gmberton/MegaLoc) place-recognition descriptor (MIT) per image.
+Two servers share the service names and the `perception/map_anything` node name; the launch file starts one of them (`server:=cpp`, the default, or `server:=python`):
 
-Its clients are `eidos::VisualLoopClosureFactor`, `eidos::VisualRelocalization` and `eidos::MultiViewOdometryFactor` (`src/world_modeling/eidos/docs/plugins/`). They stay free of GPU and image libraries and send the images still compressed.
+| | C++ / TensorRT (`map_anything_node`) | Python / PyTorch (`server_node`, old) |
+|---|---|---|
+| `~/estimate_relative_pose` (`eidos_msgs/srv/EstimateRelativePose`): the camera rig's motion between two sets of images, from one MapAnything pass over all of them | yes, 0.19 s for 2 × 8 cameras (0.175 s with [live frames](#live-frames-zero-copy)) | yes, about 0.9 s |
+| optional lidar depth (`depth_a` / `depth_b`) | yes | yes |
+| `return_cloud`: the second set's dense coloured points in the rig frame (`map_anything/cloud.py`) | not yet (replies with an empty cloud) | yes, about 3× slower |
+| `~/compute_place_descriptors` (`eidos_msgs/srv/ComputePlaceDescriptors`): one [MegaLoc](https://github.com/gmberton/MegaLoc) place-recognition descriptor (MIT) per image | not yet | yes |
+
+The Python server goes away once the C++ node has the dense cloud and the descriptors. The Python package `map_anything` stays, for the offline scripts (export, evaluation).
+
+Its clients are `eidos::VisualLoopClosureFactor`, `eidos::VisualRelocalization` and `eidos::MultiViewOdometryFactor` (`src/world_modeling/eidos/docs/plugins/`). They stay free of GPU and image libraries and send the images still compressed, or, with `send_image_refs`, only camera and stamp of frames the C++ node already holds on the GPU ([Live frames](#live-frames-zero-copy)).
 
 This is an **experiment**. Read [Results](#results) before adding its factors to a graph.
 
@@ -29,13 +37,20 @@ eidos visual plugin ── images of instant a + images of instant b (compressed
 ## Usage
 
 ```bash
-# perception (GPU) container
-ros2 launch map_anything map_anything.launch.yaml              # Apache-2.0 checkpoint
-ros2 launch map_anything map_anything.launch.yaml checkpoint:=facebook/map-anything   # CC-BY-NC, more accurate
+# perception (GPU) container, once per checkpoint / input size / precision: export the graphs
+# (and calibrate FP8 on a bag with the cameras and lidar_cc)
+python3 src/perception/map_anything/scripts/export_onnx.py --checkpoint facebook/map-anything \
+  --out /opt/watonomous/models/map_anything/onnx \
+  --calib-bag <bag.mcap> --lidar-topic /lidar_cc/velodyne_points    # without --calib-bag: bf16
+
+ros2 launch map_anything map_anything.launch.yaml                  # C++ / TensorRT node
+ros2 launch map_anything map_anything.launch.yaml container:=perception_container  # same, in perception's container, live frames
+ros2 launch map_anything map_anything.launch.yaml server:=python   # old Python server
 ```
 
-- **Weights.** About 4.6 GB per checkpoint, plus MegaLoc. They download on first start into `cache_dir`, which defaults to the mounted `/opt/watonomous/models/map_anything`. The services appear once the models are loaded, about 30 s with a warm cache.
-- **Enabling the plugins.** Add `visual_loop_closure_factor` to `factor_plugins` in `eidos_slam.yaml`, and `visual_relocalization` to `relocalization_plugins` in `eidos_localization.yaml`. Both config blocks are already there.
+- **C++ node.** It reads `rays.onnx`, `encoder.onnx`, `core.onnx` and `export.json` from `model_dir`. On first start on a GPU it builds TensorRT engines from them into `engine_cache_dir`, about 90 s on a 4090, and loads them in about 6 s after that. An engine file's name holds the GPU, the TensorRT version and a hash of the graphs, so a re-export or another GPU builds new ones. The service appears once the engines are loaded.
+- **Python server weights.** About 4.6 GB per checkpoint, plus MegaLoc. They download on first start into `cache_dir`, which defaults to the mounted `/opt/watonomous/models/map_anything`. The services appear once the models are loaded, about 30 s with a warm cache.
+- **Enabling the plugins.** Add `visual_loop_closure_factor` to `factor_plugins` in `eidos_slam.yaml`, and `visual_relocalization` to `relocalization_plugins` in `eidos_localization.yaml`. Both config blocks are already there. Both need place descriptors, so they need the Python server for now.
 - **Prior map.** `visual_relocalization` needs a prior map saved while `visual_loop_closure_factor` was loaded. That plugin stores every keyframe's images and descriptors, about 1.2 MB per keyframe with three cameras.
 
 ### Evaluating
@@ -53,17 +68,75 @@ ros2 launch map_anything map_anything.launch.yaml checkpoint:=facebook/map-anyth
 
 ## Parameters
 
+C++ node (`config/map_anything.yaml`):
+
+| Parameter | Default | Description |
+|---|---|---|
+| `model_dir` | `/opt/watonomous/models/map_anything/onnx` | Graphs from `scripts/export_onnx.py`. The checkpoint, input size and precision are those of the export (`export.json`). |
+| `engine_cache_dir` | `/opt/watonomous/models/map_anything/engines` | TensorRT engines built from them. |
+| `camera_info_topic` | `/{camera}/camera_info` | `P` gives the intrinsics (the images are rectified). |
+| `cameras` | the 8 pano cameras | Subscribed at start-up; others on first use. |
+| `extrinsics_file` | `""` | Optional `visual_odometry` calibration overriding TF. |
+| `extrinsics_rig_frame` | `base_link` | Frame `extrinsics_file` is expressed in. |
+| `crop_bottom` | `110` | Rows of roof rack at the bottom of every image. |
+| `fit` | `per_camera` | `per_camera` or `joint` (see above). |
+| `encoder_cache_views` | `32` | Encoded images kept on the GPU (5.5 MB each), so the frame set shared by consecutive requests is encoded once. |
+| `frame_topic` | `""` (`/{camera}/image_rect` with `container:=`) | Live frames: every camera's rectified image (NITROS), kept on the GPU at model size. `""` = off. |
+| `frame_buffer_size` | `30` | Live frames kept per camera (1.0 MB each): 1.5 s at 20 Hz. |
+| `stamp_tolerance` | `0.001` | s between a request's stamp and a kept frame's or a cached encoding's. |
+
+Python server (`config/server.yaml`): the same calibration, crop and fit parameters, and:
+
 | Parameter | Default | Description |
 |---|---|---|
 | `checkpoint` | `facebook/map-anything-apache` | Hugging Face checkpoint. `facebook/map-anything` (CC-BY-NC 4.0) roughly halved translation error in our tests. |
 | `device` | `cuda` | |
 | `cache_dir` | `/opt/watonomous/models/map_anything` | Hugging Face and torch hub caches. |
-| `camera_info_topic` | `/{camera}/camera_info` | `P` gives the intrinsics (the images are rectified). |
-| `cameras` | the 8 pano cameras | Subscribed at start-up; others on first use. |
-| `extrinsics_file` | `""` | Optional `visual_odometry` calibration overriding TF. |
-| `crop_bottom` | `110` | Rows of roof rack at the bottom of every image. |
-| `fit` | `per_camera` | `per_camera` or `joint` (see above). |
 | `place_recognition` | `true` | Also serve MegaLoc descriptors. |
+
+## C++ / TensorRT node
+
+```text
+request ─ nvJPEG decode (CPU Huffman phase of each image in its own thread, the rest on the GPU)
+        ─ CUDA: crop box centred on the principal point, antialiased bicubic resize, normalize
+        ─ encoder engine (DINOv2), only for images not in the encoder cache
+        ─ + ray encoding of each camera (rays engine, once per camera) + lidar depth (CPU projection)
+        ─ core engine: multi-view transformer, pose and scale heads ─► metric pose per image
+        ─ rig fit (rig_fit.cpp, as rig.py)
+```
+
+- **Offline export** (`scripts/export_onnx.py`, `map_anything/export.py`, `map_anything/quantize.py`) splits the model into three graphs. `CoreGraph` is a batched rewrite of upstream's fusion, transformer and pose / scale heads: every view is one batch item, so one engine serves 2 to `max_views` images. It omits the dense head. Upstream's bf16 autocast regions are kept (fp32 residual stream, norms and softmax). The rewritten core matches upstream exactly in fp32.
+- **FP8.** With `--calib-bag`, the encoder's and core's linear layers and the core's attention products run in FP8 (e4m3) with per-tensor scales calibrated on that bag. One outlier layer (`blocks.0.mlp.w3`) stays bf16.
+- **Preprocessing matches export.py.** The crop box, resize weights, ray directions and lidar depth are unit-tested against values from `export.py` and torch (`test/test_preprocess.cpp`). On the GPU the resize kernel matches torch's to 4e-7.
+
+**Speed and accuracy** (RTX 4090, July 7 drive, 8 pano cameras, consecutive frame sets 5 m apart, LISO as reference; FP8 calibrated on another part of the drive):
+
+| Server | Request (2 × 8 cameras) | Translation error | Rotation error |
+|---|---|---|---|
+| Python, upstream inference | about 870 ms | – | – |
+| C++, FP8 | **186 ms** (decode + preprocess 8, encoder 54 for the 8 new images, core 120) | 6.96 % | 0.32° |
+| Python reference of the same FP8 graphs | 209 ms (no ROS) | 6.95 % | 0.31° |
+| Python reference, bf16 graphs | 324 ms (no ROS) | 6.93 % | 0.33° |
+
+The request time includes ROS transport of 16 JPEGs in one process. Errors are medians over 60 held-out pairs.
+
+- **The C++ node and the Python reference agree.** With bf16 graphs and identical decoded pixels they agree within 0.2–1.9 cm on 15–20 m steps, with and without lidar depth (which moved the result by 0.05–3.7 m). That is the bf16 graphs' own sensitivity to tiny input changes.
+- **FP8 graphs have more per-request jitter.** A change of 1e-6 in the input images moves the FP8 result by 5–27 cm on those steps, against 1–3 cm for bf16. Different JPEG decoders (nvJPEG against libjpeg: 0.3 grey levels on average) cause the same amount. The median errors above are unchanged, so the jitter is small next to the model's own error.
+
+### Live frames (zero-copy)
+
+With `frame_topic` set, the node subscribes to every camera's rectified image as an Isaac ROS `NitrosImage` and preprocesses each frame on arrival (crop, resize, normalize) into a per-camera ring of `frame_buffer_size` GPU buffers. A request can then send an image with empty `data`: camera (`frame_id`) and `header.stamp` only. The node uses its own copy of that frame. If it has none (the frame is older than the ring, or the node was started without `frame_topic`), it fails the request before any GPU work with `need_images: true`, and the client sends it again with the images. eidos' visual plugins do this with `send_image_refs: true`. The Python server always answers `need_images`.
+
+- **Zero-copy.** Loaded into `perception_container` (`container:=perception_container`, a lifecycle manager configures and activates it), the node gets the RectifyNodes' output buffers by intra-process comms: no copy, no JPEG. In its own process it still works; ROS then sends each frame as a `sensor_msgs/Image` and NITROS uploads it, about 4 MB per frame and camera at 20 Hz.
+- **Same pixels.** The JPEG path decodes `image_rect_compressed`. Live frames are `image_rect` before compression, so results differ by about the FP8 jitter above.
+
+| Path (2 × 8 cameras, 8 new) | Request | Preprocess | Translation error | Rotation error |
+|---|---|---|---|---|
+| JPEG in the request | 186 ms | 7.5 ms (49 ms if all 16 are new) | 6.96 % | 0.32° |
+| Live frames, own process (uploaded) | 176 ms | 1.9 ms | 6.94 % | 0.318° |
+| Live frames, zero-copy from RectifyNode (`container:=`) | 175 ms | 1.9 ms | 6.94 % | 0.318° |
+
+The same 60 pairs as above; frames were published as raw images (zero-copy: through 8 RectifyNodes in one container, test scripts under `/mnt/data/bags/ma_work/rt_bench/`). The remaining time is the encoder (54 ms) and the core (120 ms).
 
 ## Results
 

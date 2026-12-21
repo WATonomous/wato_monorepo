@@ -12,7 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# MapAnything service node (pose between two camera frame sets, place descriptors) for eidos.
+# Old Python MapAnything server (server_node, launch with server:=python): the only one that
+# still serves place descriptors and dense clouds, until the C++ node has them.
 /**:
   ros__parameters:
     # facebook/map-anything-apache (Apache 2.0) or facebook/map-anything (CC-BY-NC 4.0, about half

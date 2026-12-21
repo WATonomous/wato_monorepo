@@ -3,17 +3,33 @@
 <package format="3">
   <name>map_anything</name>
   <version>0.0.0</version>
-  <description>MapAnything (feed-forward metric multi-view model) as a GPU service: relative rig poses and place descriptors from camera images, for the eidos visual plugins</description>
+  <description>MapAnything (feed-forward metric multi-view model) on TensorRT as a service for the eidos visual plugins: relative rig poses from camera images (C++), plus the offline export and evaluation library (Python)</description>
   <maintainer email="hello@watonomous.ca">WATonomous</maintainer>
   <license>Apache-2.0</license>
 
-  <buildtool_depend>ament_python</buildtool_depend>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
 
+  <!-- C++ node; TensorRT, CUDA (nvJPEG) come with the perception image -->
+  <depend>ament_index_cpp</depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_components</depend>
+  <depend>rclcpp_lifecycle</depend>
+  <depend>lifecycle_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>eidos_msgs</depend>
+  <depend>tf2_ros</depend>
+  <depend>tf2_eigen</depend>
+  <depend>eigen3_cmake_module</depend>
+  <depend>libopencv-dev</depend>
+  <depend>yaml_cpp_vendor</depend>
+  <depend>isaac_ros_nitros_image_type</depend>
+  <exec_depend>wato_lifecycle_manager</exec_depend>
+
+  <!-- Python library for the offline scripts and the old Python server (server_node) -->
   <exec_depend>rclpy</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
-  <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
-  <exec_depend>eidos_msgs</exec_depend>
   <exec_depend>tf2_ros_py</exec_depend>
   <exec_depend>visual_odometry</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
@@ -23,9 +39,11 @@
   <!-- torch, mapanything and their Python dependencies have no rosdep keys; they are
        pip-installed in docker/perception.Dockerfile -->
 
+  <test_depend>wato_test</test_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
   <test_depend>python3-pytest</test_depend>
 
   <export>
-    <build_type>ament_python</build_type>
+    <build_type>ament_cmake</build_type>
   </export>
 </package>

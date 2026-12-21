@@ -1,0 +1,60 @@
+# Copyright (c) 2025-present WATonomous. All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# MapAnything relative-pose service for eidos (C++ / TensorRT node, map_anything_node).
+/**:
+  ros__parameters:
+    # Graphs exported once with scripts/export_onnx.py (rays.onnx, encoder.onnx, core.onnx,
+    # export.json). The checkpoint, input size and precision are fixed at export time.
+    model_dir: "/opt/watonomous/models/map_anything/onnx"
+    # TensorRT engines built from those graphs on first start (about 90 s on a 4090), one set per
+    # GPU and TensorRT version.
+    engine_cache_dir: "/opt/watonomous/models/map_anything/engines"
+
+    # Calibration is looked up by each image's frame_id: CameraInfo.P on this topic, extrinsics
+    # from TF (rig frame <- camera frame).
+    camera_info_topic: "/{camera}/camera_info"
+    # Cameras to subscribe to at start-up; others are subscribed to on first use (their first
+    # request then fails with "no CameraInfo yet").
+    cameras: ["camera_pano_nn", "camera_pano_ne", "camera_pano_ee", "camera_pano_se",
+              "camera_pano_ss", "camera_pano_sw", "camera_pano_ww", "camera_pano_nw"]
+    # Self-calibrated camera rotations from visual_odometry (calibrate_pairs), relative to that
+    # package's config directory. "" = TF only.
+    extrinsics_file: ""
+    extrinsics_rig_frame: "base_link"   # frame extrinsics_file is expressed in
+
+    # Rows at the bottom of every image that show the car's own roof rack. Images are always
+    # cropped so that the principal point is centred (MapAnything's poses assume it is).
+    crop_bottom: 110
+
+    # per_camera: average each camera's own motion (cameras must be the same at both instants;
+    #             needs the vehicle to face roughly the same way at both).
+    # joint:      average the rig pose of each instant over its cameras, then difference
+    #             (needs cameras that overlap, or a surround rig, at each instant).
+    fit: "per_camera"
+
+    # Encoded images kept on the GPU (5.5 MB each): the frame set shared by consecutive requests
+    # is encoded once.
+    encoder_cache_views: 32
+
+    # Live frames: subscribe to every camera's rectified image (NITROS; zero-copy when this node
+    # shares a component container with the RectifyNodes, otherwise uploaded) and keep the last
+    # frame_buffer_size frames of each on the GPU (1.0 MB each, model size, fp16). Requests may
+    # then send images without data (camera + stamp only); a request for a frame no longer kept
+    # fails with need_images and the client resends it with data. "" = off (every request carries
+    # JPEG data).
+    frame_topic: ""
+    frame_buffer_size: 30
+    # s, how far a request's stamp may be from a kept frame's (and from a cached encoding's)
+    stamp_tolerance: 0.001
