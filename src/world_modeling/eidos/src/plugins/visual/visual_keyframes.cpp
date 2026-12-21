@@ -58,6 +58,7 @@ VisualKeyframes::VisualKeyframes(
   node_->declare_parameter(
     prefix + ".descriptor_service", std::string("/perception/map_anything/compute_place_descriptors"));
   node_->declare_parameter(prefix + ".service_timeout", service_timeout_);
+  node_->declare_parameter(prefix + ".send_image_refs", send_image_refs_);
 
   node_->get_parameter(prefix + ".cameras", cameras_);
   node_->get_parameter(prefix + ".image_topic", image_topic);
@@ -66,6 +67,7 @@ VisualKeyframes::VisualKeyframes(
   node_->get_parameter(prefix + ".pose_service", pose_service);
   node_->get_parameter(prefix + ".descriptor_service", descriptor_service);
   node_->get_parameter(prefix + ".service_timeout", service_timeout_);
+  node_->get_parameter(prefix + ".send_image_refs", send_image_refs_);
   node_->get_parameter("frames.base_link", rig_frame_);
 
   if (cameras_.empty()) {
@@ -97,11 +99,12 @@ VisualKeyframes::VisualKeyframes(
 
   RCLCPP_INFO(
     node_->get_logger(),
-    "[%s] %zu cameras on %s, pose service %s",
+    "[%s] %zu cameras on %s, pose service %s%s",
     name_.c_str(),
     cameras_.size(),
     image_topic.c_str(),
-    pose_service.c_str());
+    pose_service.c_str(),
+    send_image_refs_ ? " (camera + stamp first, images on need_images)" : "");
 }
 
 void VisualKeyframes::activate()
@@ -122,6 +125,7 @@ void VisualKeyframes::imageCallback(std::size_t camera, const sensor_msgs::msg::
   auto frame = std::make_shared<VisualFrame>();
   frame->frame_id = msg->header.frame_id.empty() ? cameras_[camera] : msg->header.frame_id;
   frame->stamp = toSec(msg->header.stamp);
+  frame->stamp_ns = rclcpp::Time(msg->header.stamp).nanoseconds();
   frame->format = msg->format;
   frame->data = msg->data;
 
@@ -164,15 +168,20 @@ bool VisualKeyframes::servicesReady(bool need_descriptors) const
   return pose_client_->service_is_ready() && (!need_descriptors || descriptor_client_->service_is_ready());
 }
 
-void VisualKeyframes::fill(std::vector<sensor_msgs::msg::CompressedImage> & out, const VisualFrameSet & set)
+void VisualKeyframes::fill(
+  std::vector<sensor_msgs::msg::CompressedImage> & out, const VisualFrameSet & set, bool with_data)
 {
+  out.clear();
   out.reserve(set.frames.size());
   for (const auto & frame : set.frames) {
     sensor_msgs::msg::CompressedImage img;
     img.header.frame_id = frame->frame_id;
-    img.header.stamp = rclcpp::Time(static_cast<int64_t>(frame->stamp * 1e9), RCL_ROS_TIME);
-    img.format = frame->format;
-    img.data = frame->data;
+    const int64_t ns = frame->stamp_ns != 0 ? frame->stamp_ns : std::llround(frame->stamp * 1e9);
+    img.header.stamp = rclcpp::Time(ns, RCL_ROS_TIME);
+    if (with_data) {
+      img.format = frame->format;
+      img.data = frame->data;
+    }
     out.push_back(std::move(img));
   }
 }
@@ -189,8 +198,11 @@ std::optional<VisualPoseEstimate> VisualKeyframes::estimateRelativePose(
     return std::nullopt;
   }
   auto request = std::make_shared<eidos_msgs::srv::EstimateRelativePose::Request>();
-  fill(request->images_a, a);
-  fill(request->images_b, b);
+  // With send_image_refs the server is asked for its own GPU copies of the frames first (no JPEG
+  // over the wire, no decode); frames it no longer has are answered with need_images, and the
+  // request is sent again with the images.
+  fill(request->images_a, a, !send_image_refs_);
+  fill(request->images_b, b, !send_image_refs_);
   request->rig_frame = rig_frame_;
   request->depth_a = depth.a;
   request->depth_b = depth.b;
@@ -199,13 +211,24 @@ std::optional<VisualPoseEstimate> VisualKeyframes::estimateRelativePose(
   request->cloud_max_range = cloud.max_range;
 
   const auto start = std::chrono::steady_clock::now();
-  auto future = pose_client_->async_send_request(request);
-  if (future.wait_for(std::chrono::duration<double>(service_timeout_)) != std::future_status::ready) {
-    pose_client_->remove_pending_request(future);
+  auto send = [&]() -> eidos_msgs::srv::EstimateRelativePose::Response::SharedPtr {
+    auto future = pose_client_->async_send_request(request);
+    if (future.wait_for(std::chrono::duration<double>(service_timeout_)) != std::future_status::ready) {
+      pose_client_->remove_pending_request(future);
+      return nullptr;
+    }
+    return future.get();
+  };
+  auto response = send();
+  if (response && !response->success && response->need_images && send_image_refs_) {
+    fill(request->images_a, a, true);
+    fill(request->images_b, b, true);
+    response = send();
+  }
+  if (!response) {
     error = "pose service timed out";
     return std::nullopt;
   }
-  const auto response = future.get();
   if (!response->success) {
     error = response->message;
     return std::nullopt;
@@ -233,7 +256,7 @@ std::optional<std::vector<float>> VisualKeyframes::describe(
     return std::nullopt;
   }
   auto request = std::make_shared<eidos_msgs::srv::ComputePlaceDescriptors::Request>();
-  fill(request->images, set);
+  fill(request->images, set, true);
   auto future = descriptor_client_->async_send_request(request);
   if (future.wait_for(std::chrono::duration<double>(service_timeout_)) != std::future_status::ready) {
     descriptor_client_->remove_pending_request(future);

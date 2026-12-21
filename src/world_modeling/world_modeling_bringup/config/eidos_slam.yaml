@@ -155,6 +155,7 @@
       pose_service: "/perception/map_anything/estimate_relative_pose"
       descriptor_service: "/perception/map_anything/compute_place_descriptors"
       service_timeout: 10.0
+      send_image_refs: false       # true with map_anything in perception_container (live GPU frames)
 
       add_factors: true            # false = shadow mode: only publish visual_loop_closure_factor/measurement
       shadow_odometry: false       # also measure every consecutive keyframe pair (published, never added)
@@ -192,6 +193,7 @@
       image_topic: "/{camera}/image_rect_compressed"
       buffer_duration: 4.0         # s of images; must cover one pose request (0.7 s, 3.5 s with points)
       service_timeout: 20.0
+      send_image_refs: false       # true with map_anything in perception_container (live GPU frames)
       gps_topic: "/novatel/oem7/fix"
       keyframe_distance: 5.0       # m of GPS travel between keyframes
       keyframe_max_interval: 1.0   # s, also while stopped

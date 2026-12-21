@@ -34,6 +34,7 @@ struct VisualFrame
 {
   std::string frame_id;  ///< Camera optical frame
   double stamp = 0.0;  ///< s
+  int64_t stamp_ns = 0;  ///< Exact header stamp (ns) when known (0 for frames loaded from a map)
   std::string format;  ///< As in sensor_msgs/CompressedImage, e.g. "bgr8; jpeg compressed bgr8"
   std::vector<uint8_t> data;
 };

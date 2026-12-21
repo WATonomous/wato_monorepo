@@ -150,7 +150,8 @@ public:
 private:
   void imageCallback(std::size_t camera, const sensor_msgs::msg::CompressedImage::SharedPtr msg);
 
-  static void fill(std::vector<sensor_msgs::msg::CompressedImage> & out, const VisualFrameSet & set);
+  /// @param with_data false: header only, which refers to the server's own copy of the image
+  static void fill(std::vector<sensor_msgs::msg::CompressedImage> & out, const VisualFrameSet & set, bool with_data);
 
   rclcpp_lifecycle::LifecycleNode::SharedPtr node_;
   std::string name_;
@@ -158,6 +159,7 @@ private:
   std::vector<std::string> cameras_;
   double frame_tolerance_ = 0.06;
   double service_timeout_ = 10.0;
+  bool send_image_refs_ = false;
 
   std::mutex mtx_;
   std::optional<VisualFrameBuffer> buffer_;

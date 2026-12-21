@@ -4,6 +4,11 @@
 # header.frame_id of every image is its camera's optical frame; the server looks up that camera's
 # intrinsics and its pose on the rig by it. Send the same cameras in the same order for both
 # instants so the server can also compare each camera with itself.
+#
+# An image with empty data refers to the server's own copy of that camera's image at header.stamp
+# (a server that receives the camera streams itself keeps recent images on the GPU and remembers
+# the ones it has already seen). If it does not have one, it fails with need_images set: send the
+# request again with the images.
 
 sensor_msgs/CompressedImage[] images_a
 sensor_msgs/CompressedImage[] images_b
@@ -16,6 +21,7 @@ float32 cloud_max_range             # m from its camera, farther points are drop
 ---
 bool success
 string message                      # why not, when success is false
+bool need_images                    # failed because images were sent without data that the server does not have
 geometry_msgs/Pose relative_pose    # T_rig(a)^-1 * T_rig(b), each at its images' stamps
 float64 trans_spread                # m, disagreement between the per-camera estimates (RMS)
 float64 rot_spread                  # rad

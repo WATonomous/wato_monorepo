@@ -25,7 +25,7 @@ Every accepted estimate is published on `<name>/estimate`, stamped with the time
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `cameras`, `image_topic`, `frame_tolerance`, `buffer_duration`, `pose_service`, `descriptor_service`, `service_timeout` | | | As for [VisualLoopClosureFactor](../factors/visual_loop_closure_factor.md). The cameras must be the ones the prior map was recorded with. |
+| `cameras`, `image_topic`, `frame_tolerance`, `buffer_duration`, `pose_service`, `descriptor_service`, `service_timeout`, `send_image_refs` | | | As for [VisualLoopClosureFactor](../factors/visual_loop_closure_factor.md). The cameras must be the ones the prior map was recorded with. |
 | `keyframes_from` | string | `"visual_loop_closure_factor"` | Plugin instance whose `frames` and `descriptors` the prior map holds. |
 | `top_k` | int | `3` | Prior keyframes measured against per attempt. |
 | `min_similarity` | double | `0.5` | Cosine similarity a prior keyframe needs to be a candidate. |

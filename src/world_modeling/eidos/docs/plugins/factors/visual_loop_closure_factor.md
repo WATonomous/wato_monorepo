@@ -40,6 +40,7 @@ The pose service takes roughly 0.3 s for two sets of three images on an RTX 4090
 | `pose_service` | string | `"/perception/map_anything/estimate_relative_pose"` | `eidos_msgs/srv/EstimateRelativePose`. |
 | `descriptor_service` | string | `"/perception/map_anything/compute_place_descriptors"` | `eidos_msgs/srv/ComputePlaceDescriptors`. |
 | `service_timeout` | double | `10.0` | Seconds to wait for a service response. |
+| `send_image_refs` | bool | `false` | Send camera + stamp only, and the images only if the server answers `need_images`. Needs the C++ map_anything node with live frames (`ros2 launch map_anything map_anything.launch.yaml container:=perception_container`); saves the JPEG transfer and decode (about 50 ms per request). |
 | `add_factors` | bool | `true` | `false` = shadow mode: measure and publish, but add no factors. |
 | `shadow_odometry` | bool | `false` | Also measure every consecutive keyframe pair, for publishing only. |
 | `candidate_mode` | string | `"distance"` | `distance`, `place_recognition` or `both`. |

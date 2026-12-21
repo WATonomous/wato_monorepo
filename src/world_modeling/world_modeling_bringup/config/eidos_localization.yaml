@@ -129,6 +129,7 @@
       pose_service: "/perception/map_anything/estimate_relative_pose"
       descriptor_service: "/perception/map_anything/compute_place_descriptors"
       service_timeout: 10.0
+      send_image_refs: false       # true with map_anything in perception_container (live GPU frames)
 
       keyframes_from: "visual_loop_closure_factor"   # plugin whose keyframes are in the prior map
       top_k: 3                     # prior keyframes measured against per attempt

@@ -60,6 +60,7 @@ States are created about one pose-service call after their time. `GpsFactor` and
 | `buffer_duration` | double | `2.0` | Seconds of images kept per camera. Must cover the time one measurement takes. |
 | `pose_service` | string | `"/perception/map_anything/estimate_relative_pose"` | `eidos_msgs/srv/EstimateRelativePose`. |
 | `service_timeout` | double | `10.0` | Seconds to wait for a response. |
+| `send_image_refs` | bool | `false` | Send camera + stamp only, and the images only if the server answers `need_images`. Needs the C++ map_anything node with live frames (`ros2 launch map_anything map_anything.launch.yaml container:=perception_container`); saves the JPEG transfer and decode (about 50 ms per request). |
 | `time_offset` | double | `0.0` | An image was taken at its stamp + this (s). States are created at that time, and lidar depth is moved to it. |
 | `gps_topic` | string | `"/novatel/oem7/fix"` | `sensor_msgs/NavSatFix` timing the keyframes. Empty: by time only. |
 | `keyframe_distance` | double | `5.0` | GPS travel between keyframes (m). |
