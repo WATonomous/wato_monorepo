@@ -23,7 +23,7 @@ It grew out of the Nov 2026 factor ablation (`/mnt/data/bags/ma_work/ablation`, 
 ## The drive and the configurations
 
 - **The drive:** July 7 2026, `bags/jul7_2026_07_07/sensors_2026_07_07-23_01_24_2_with_eidos.mcap`. It is 306 s and 3.1 km, parked for the first 31 s, with 8 panorama cameras, the Velodyne `lidar_cc` and the Novatel INS.
-- **Extrinsics:** every run replays the corrected static TF `/mnt/data/bags/ma_work/tf/jul7_fixed.yaml` (`TF_STATIC`) instead of the bag's.
+- **Extrinsics:** every run replays the corrected static TF `tf/jul7_fixed.yaml` (`TF_STATIC`; the bag's static TF with the overrides in `tf/jul7_overrides.yaml`) instead of the bag's.
 - **Reference:** the INS (`/novatel/oem7/odom`). It is single-point GNSS blended with the INS, so about 1 m absolute and much better over seconds.
 
 There are two keyframe sources. A configuration is a keyframe source plus a set of plugins:

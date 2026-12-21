@@ -23,7 +23,7 @@
 #   STAND_INS=abl_                 older run prefixes the check falls back to for configurations
 #                                  without a PREFIX run (empty: only this suite's runs count)
 #   SUITE_DIR=bags/eidos_regression   where suite.py wrote params/, runs.tsv and suite.json
-#   TF_STATIC=/mnt/data/bags/ma_work/tf/jul7_fixed.yaml   corrected extrinsics (see README)
+#   TF_STATIC=tools/eidos_regression/tf/jul7_fixed.yaml   corrected extrinsics (see README)
 #   CHECKPOINT=facebook/map-anything                       the model the server is started with
 #   MAX_LOAD=14                    wait while the 1-min load average is above this
 #
@@ -38,7 +38,7 @@ MONO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PREFIX="${PREFIX:-reg_}"
 SUITE_DIR="$(realpath "${SUITE_DIR:-$MONO/bags/eidos_regression}")"
 BAG="$MONO/bags/jul7_2026_07_07/sensors_2026_07_07-23_01_24_2_with_eidos.mcap"
-TF="${TF_STATIC:-/mnt/data/bags/ma_work/tf/jul7_fixed.yaml}"
+TF="${TF_STATIC:-$MONO/tools/eidos_regression/tf/jul7_fixed.yaml}"
 CHECKPOINT="${CHECKPOINT:-facebook/map-anything}"
 MAX_LOAD="${MAX_LOAD:-14}"
 SHM_CLEANUP="${SHM_CLEANUP:-/mnt/data/bags/ma_work/shm_cleanup.sh}"
