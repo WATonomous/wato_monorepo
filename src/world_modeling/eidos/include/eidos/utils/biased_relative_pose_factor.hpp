@@ -68,7 +68,11 @@ public:
   using Base = gtsam::NoiseModelFactorN<gtsam::Pose3, gtsam::Pose3, gtsam::Vector3>;
 
   BiasedRelativePoseFactor(
-    gtsam::Key from, gtsam::Key to, gtsam::Key bias, const gtsam::Pose3 & measured, const gtsam::SharedNoiseModel & noise)
+    gtsam::Key from,
+    gtsam::Key to,
+    gtsam::Key bias,
+    const gtsam::Pose3 & measured,
+    const gtsam::SharedNoiseModel & noise)
   : Base(noise, from, to, bias)
   , measured_(measured)
   {}
@@ -83,9 +87,15 @@ public:
   {
     const std::function<gtsam::Vector6(const gtsam::Pose3 &, const gtsam::Pose3 &, const gtsam::Vector3 &)> error =
       [this](const gtsam::Pose3 & a, const gtsam::Pose3 & b, const gtsam::Vector3 & c) { return residual(a, b, c); };
-    if (H1) *H1 = gtsam::numericalDerivative31<gtsam::Vector6, gtsam::Pose3, gtsam::Pose3, gtsam::Vector3>(error, x1, x2, bias);
-    if (H2) *H2 = gtsam::numericalDerivative32<gtsam::Vector6, gtsam::Pose3, gtsam::Pose3, gtsam::Vector3>(error, x1, x2, bias);
-    if (H3) *H3 = gtsam::numericalDerivative33<gtsam::Vector6, gtsam::Pose3, gtsam::Pose3, gtsam::Vector3>(error, x1, x2, bias);
+    if (H1)
+      *H1 =
+        gtsam::numericalDerivative31<gtsam::Vector6, gtsam::Pose3, gtsam::Pose3, gtsam::Vector3>(error, x1, x2, bias);
+    if (H2)
+      *H2 =
+        gtsam::numericalDerivative32<gtsam::Vector6, gtsam::Pose3, gtsam::Pose3, gtsam::Vector3>(error, x1, x2, bias);
+    if (H3)
+      *H3 =
+        gtsam::numericalDerivative33<gtsam::Vector6, gtsam::Pose3, gtsam::Pose3, gtsam::Vector3>(error, x1, x2, bias);
     return residual(x1, x2, bias);
   }
 

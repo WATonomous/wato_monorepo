@@ -248,6 +248,7 @@ private:
     Eigen::Vector3d gyro;  ///< base frame (rad/s)
     double accel_x;  ///< base_link +x specific force (m/s^2)
   };
+
   std::deque<ImuSample> imu_buffer_;  ///< time-ordered, kImuBufferSeconds long
   mutable std::mutex imu_mtx_;
   rclcpp::CallbackGroup::SharedPtr imu_callback_group_;

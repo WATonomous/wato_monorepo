@@ -312,7 +312,8 @@ void ImuFactor::onOptimizationComplete(const gtsam::Values & optimized_values, b
   if (!optimized_values.exists(last_key_) || !optimized_values.exists(v_key) || !optimized_values.exists(b_key)) {
     return;
   }
-  last_state_ = gtsam::NavState(optimized_values.at<gtsam::Pose3>(last_key_), optimized_values.at<gtsam::Vector3>(v_key));
+  last_state_ =
+    gtsam::NavState(optimized_values.at<gtsam::Pose3>(last_key_), optimized_values.at<gtsam::Vector3>(v_key));
   last_bias_ = optimized_values.at<gtsam::imuBias::ConstantBias>(b_key);
   resetOdometry();
 }
@@ -347,8 +348,10 @@ void ImuFactor::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
 
   std::lock_guard<std::mutex> lock(imu_mtx_);
   if (!buffer_.empty() && sample.t <= buffer_.back().t) {
-    if (sample.t < buffer_.back().t - 1.0) buffer_.clear();  // the clock restarted (bag replayed)
-    else return;  // duplicate or out of order
+    if (sample.t < buffer_.back().t - 1.0)
+      buffer_.clear();  // the clock restarted (bag replayed)
+    else
+      return;  // duplicate or out of order
   }
   buffer_.push_back(sample);
   while (buffer_.size() > kMaxImuBuffer) buffer_.pop_front();

@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <string>
@@ -157,8 +158,10 @@ void LidarDepth::lidarCallback(const sensor_msgs::msg::PointCloud2::ConstSharedP
   std::lock_guard<std::mutex> lock(mtx_);
   if (!active_) return;
   if (!scans_.empty() && t <= scans_.back().first) {
-    if (t < scans_.back().first - 1.0) scans_.clear();  // the clock restarted (bag replayed)
-    else return;
+    if (t < scans_.back().first - 1.0)
+      scans_.clear();  // the clock restarted (bag replayed)
+    else
+      return;
   }
   scans_.emplace_back(t, msg);
   while (scans_.size() > 1 && t - scans_.front().first > buffer_duration_) scans_.pop_front();
@@ -172,8 +175,10 @@ void LidarDepth::odometryCallback(const nav_msgs::msg::Odometry::ConstSharedPtr 
   std::lock_guard<std::mutex> lock(mtx_);
   if (!active_) return;
   if (!twists_.empty() && t <= twists_.back().t) {
-    if (t < twists_.back().t - 1.0) twists_.clear();
-    else return;
+    if (t < twists_.back().t - 1.0)
+      twists_.clear();
+    else
+      return;
   }
   twists_.push_back({t, Eigen::Vector3d(l.x, l.y, l.z), Eigen::Vector3d(a.x, a.y, a.z)});
   while (twists_.size() > 1 && t - twists_.front().t > buffer_duration_) twists_.pop_front();
@@ -208,8 +213,14 @@ std::optional<Eigen::Isometry3d> LidarDepth::lookup(const std::string & target, 
     return t;
   } catch (const tf2::TransformException & e) {
     RCLCPP_WARN_THROTTLE(
-      node_->get_logger(), *node_->get_clock(), 5000, "[%s] no transform %s <- %s: %s", name_.c_str(),
-      target.c_str(), source.c_str(), e.what());
+      node_->get_logger(),
+      *node_->get_clock(),
+      5000,
+      "[%s] no transform %s <- %s: %s",
+      name_.c_str(),
+      target.c_str(),
+      source.c_str(),
+      e.what());
     return std::nullopt;
   }
 }
@@ -257,7 +268,8 @@ std::vector<sensor_msgs::msg::PointCloud2> LidarDepth::clouds(
         if (std::abs(t - tau) >= window_) continue;
         for (std::size_t col = 0; col < cloud->width; ++col) {
           const uint8_t * p = cloud->data.data() + row * cloud->row_step + col * cloud->point_step;
-          const Eigen::Vector3d lidar(readFloat(p + (*offsets)[0]), readFloat(p + (*offsets)[1]), readFloat(p + (*offsets)[2]));
+          const Eigen::Vector3d lidar(
+            readFloat(p + (*offsets)[0]), readFloat(p + (*offsets)[1]), readFloat(p + (*offsets)[2]));
           if (!lidar.allFinite()) continue;
           const double range = lidar.norm();
           if (range < min_range_ || range > max_range_) continue;

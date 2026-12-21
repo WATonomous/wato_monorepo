@@ -83,7 +83,9 @@ def extract(bag: Path, override: Path, out: Path) -> int:
         + " with overrides from "
         + override.name
         + "\n"
-        + yaml.safe_dump(list(transforms.values()), default_flow_style=None, sort_keys=False)
+        + yaml.safe_dump(
+            list(transforms.values()), default_flow_style=None, sort_keys=False
+        )
     )
     print(f"wrote {len(transforms)} transforms to {out}")
     return 0
@@ -120,9 +122,11 @@ def _publish(path, rclpy, TransformStamped, QoSProfile, DurabilityPolicy, TFMess
         tr.header.stamp = stamp
         tr.header.frame_id = e["parent"]
         tr.child_frame_id = e["child"]
-        tr.transform.translation.x, tr.transform.translation.y, tr.transform.translation.z = (
-            float(v) for v in e["xyz"]
-        )
+        (
+            tr.transform.translation.x,
+            tr.transform.translation.y,
+            tr.transform.translation.z,
+        ) = (float(v) for v in e["xyz"])
         q = _quaternion([float(v) for v in e["rpy"]])
         (
             tr.transform.rotation.x,
@@ -132,7 +136,9 @@ def _publish(path, rclpy, TransformStamped, QoSProfile, DurabilityPolicy, TFMess
         ) = q
         msg.transforms.append(tr)
     pub.publish(msg)
-    node.get_logger().info(f"published {len(msg.transforms)} static transforms from {path}")
+    node.get_logger().info(
+        f"published {len(msg.transforms)} static transforms from {path}"
+    )
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
@@ -162,7 +168,9 @@ def main(argv=None) -> int:
     from rclpy.qos import DurabilityPolicy, QoSProfile
     from tf2_msgs.msg import TFMessage
 
-    return _publish(args.yaml, rclpy, TransformStamped, QoSProfile, DurabilityPolicy, TFMessage)
+    return _publish(
+        args.yaml, rclpy, TransformStamped, QoSProfile, DurabilityPolicy, TFMessage
+    )
 
 
 if __name__ == "__main__":

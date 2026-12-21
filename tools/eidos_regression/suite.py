@@ -46,8 +46,14 @@ import yaml
 HERE = Path(__file__).resolve().parent
 OUTAGE = "130:200"  # s after the bag start: 700 m, an 80 deg turn, slowing to a crawl
 CAMERAS = [
-    "camera_pano_nn", "camera_pano_ne", "camera_pano_ee", "camera_pano_se",
-    "camera_pano_ss", "camera_pano_sw", "camera_pano_ww", "camera_pano_nw",
+    "camera_pano_nn",
+    "camera_pano_ne",
+    "camera_pano_ee",
+    "camera_pano_se",
+    "camera_pano_ss",
+    "camera_pano_sw",
+    "camera_pano_ww",
+    "camera_pano_nw",
 ]
 
 MULTIVIEW = {
@@ -148,7 +154,9 @@ def camera_params(cam, imu, gps, variant, outage):
     if outage == "lidar":
         mv["depth"]["lidar_topic"] = "/eval/lidar_points"
     params = {
-        "factor_plugins": ["multiview_odometry_factor"] + (["imu_factor"] if imu else []) + (["gps_factor"] if gps else []),
+        "factor_plugins": ["multiview_odometry_factor"]
+        + (["imu_factor"] if imu else [])
+        + (["gps_factor"] if gps else []),
         "visualization_plugins": ["factor_graph_visualization"],
         "multiview_odometry_factor": mv,
     }
@@ -171,8 +179,12 @@ def liso_params(cam, imu, gps, variant, outage):
     if cam:
         mv = copy.deepcopy(MULTIVIEW)
         mv["mode"] = "latch"
-        mv["fallback_distance"] = 10.0  # LISO makes a state every 5 m: two missing ones mean it is out
-        mv["create_without_measurement"] = imu  # the IMU constrains an own keyframe that was not measured
+        mv["fallback_distance"] = (
+            10.0  # LISO makes a state every 5 m: two missing ones mean it is out
+        )
+        mv["create_without_measurement"] = (
+            imu  # the IMU constrains an own keyframe that was not measured
+        )
         if not imu:
             mv["bias"]["enabled"] = False
             mv["depth"]["odometry_topic"] = "liso/odometry"
@@ -192,7 +204,9 @@ def config(keyframes, plugins, rate, variant="", outage=""):
     base = "_".join((["liso"] if keyframes == "liso" else []) + plugins)
     name = prefix + base + (f"_{variant}" if variant else "")
     build = liso_params if keyframes == "liso" else camera_params
-    params = build("cam" in plugins, "imu" in plugins, "gps" in plugins, variant, outage)
+    params = build(
+        "cam" in plugins, "imu" in plugins, "gps" in plugins, variant, outage
+    )
     if "gps" in plugins:
         params["gps_factor"] = copy.deepcopy(GPS)
         if outage == "gps":
@@ -261,7 +275,11 @@ def variant_pairs(configs):
         if not b.variant:
             continue
         for a in configs:
-            if (a.keyframes, a.outage, a.plugins) == (b.keyframes, b.outage, b.plugins) and not a.variant:
+            if (a.keyframes, a.outage, a.plugins) == (
+                b.keyframes,
+                b.outage,
+                b.plugins,
+            ) and not a.variant:
                 out.append((a.name, b.name, b.variant))
     return out
 
@@ -271,7 +289,9 @@ def write(out: Path):
     for c in CONFIGS:
         doc = {"/**/eidos_node": {"ros__parameters": c.params}}
         with open(out / "params" / f"{c.name}.yaml", "w") as f:
-            f.write(f"# {c.name}: eidos regression suite, July 7 2026 drive (tools/eidos_regression/suite.py)\n")
+            f.write(
+                f"# {c.name}: eidos regression suite, July 7 2026 drive (tools/eidos_regression/suite.py)\n"
+            )
             yaml.safe_dump(doc, f, sort_keys=False, default_flow_style=None, width=120)
     with open(out / "runs.tsv", "w") as tsv:
         for c in CONFIGS:
@@ -283,7 +303,9 @@ def write(out: Path):
     suite = {
         "bag": "bags/jul7_2026_07_07/sensors_2026_07_07-23_01_24_2_with_eidos.mcap",
         "outage_window": OUTAGE,
-        "configs": [{k: v for k, v in asdict(c).items() if k != "params"} for c in CONFIGS],
+        "configs": [
+            {k: v for k, v in asdict(c).items() if k != "params"} for c in CONFIGS
+        ],
         "edges": edges(CONFIGS),
         "variants": variant_pairs(CONFIGS),
     }
@@ -293,17 +315,23 @@ def write(out: Path):
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     w = sub.add_parser("write")
-    w.add_argument("--out", type=Path, default=HERE.parents[1] / "bags" / "eidos_regression")
+    w.add_argument(
+        "--out", type=Path, default=HERE.parents[1] / "bags" / "eidos_regression"
+    )
     sub.add_parser("list")
     args = parser.parse_args(argv)
     if args.command == "write":
         write(args.out)
         return 0
     for c in CONFIGS:
-        print(f"{c.name:34s} {c.keyframes:7s} {'+'.join(c.plugins) or '-':14s} rate {c.rate}")
+        print(
+            f"{c.name:34s} {c.keyframes:7s} {'+'.join(c.plugins) or '-':14s} rate {c.rate}"
+        )
     print()
     for a, b, p in edges(CONFIGS):
         print(f"  {a:30s} + {p:4s} -> {b}")

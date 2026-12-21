@@ -311,7 +311,7 @@ StampedFactorResult LisoFactor::produceFactor(gtsam::Key key, double /*timestamp
     node_->get_logger(),
     "\033[36m[%s] %s at (%c,%lu) pos=(%.2f,%.2f,%.2f) inliers=%zu\033[0m",
     name_.c_str(),
-    reacquired              ? "RE-ACQUIRED (dead-reckoned BetweenFactor)"
+    reacquired               ? "RE-ACQUIRED (dead-reckoned BetweenFactor)"
     : result.factors.empty() ? "origin"
                              : "BetweenFactor",
     sym.chr(),
@@ -634,8 +634,7 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
   if (since_match > 0.0) {
     const gtsam::Rot3 mid = gtsam::Rot3::Expmap(0.5 * gtsam::Rot3::Logmap(motion.delta.rotation()));
     const Eigen::Vector3d forward = mid.matrix().col(0);
-    const Eigen::Vector3d offset =
-      last_matched_pose_.between(matched_pose).translation() - motion.delta.translation();
+    const Eigen::Vector3d offset = last_matched_pose_.between(matched_pose).translation() - motion.delta.translation();
     const double tau = use_accel_.load(std::memory_order_relaxed) ? kSpeedTimeConstantWithAccel : kSpeedTimeConstant;
     const double gain = has_forward_speed_ ? 1.0 - std::exp(-since_match / tau) : 1.0;
     forward_speed_ = motion.speed + gain * offset.dot(forward) / since_match;
@@ -771,8 +770,7 @@ void LisoFactor::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
   }
 
   const Eigen::Vector3d gyro_imu(msg->angular_velocity.x, msg->angular_velocity.y, msg->angular_velocity.z);
-  const Eigen::Vector3d accel_imu(
-    msg->linear_acceleration.x, msg->linear_acceleration.y, msg->linear_acceleration.z);
+  const Eigen::Vector3d accel_imu(msg->linear_acceleration.x, msg->linear_acceleration.y, msg->linear_acceleration.z);
   {
     std::lock_guard lock(imu_mtx_);
     if (imu_buffer_.empty() || current_time > imu_buffer_.back().t) {

@@ -148,7 +148,9 @@ def transform_cloud(msg, t: np.ndarray, frame: str):
     if (offsets.get("x"), offsets.get("y"), offsets.get("z")) != (0, 4, 8):
         raise ValueError("expected float32 x, y, z at offsets 0, 4, 8")
     n = msg.width * msg.height
-    data = np.frombuffer(bytes(msg.data), dtype=np.uint8).reshape(n, msg.point_step).copy()
+    data = (
+        np.frombuffer(bytes(msg.data), dtype=np.uint8).reshape(n, msg.point_step).copy()
+    )
     xyz = data[:, :12].copy().view("<f4").reshape(n, 3).astype(np.float64)
     data[:, :12] = (
         (xyz @ t[:3, :3].T + t[:3, 3]).astype("<f4").view(np.uint8).reshape(n, 12)

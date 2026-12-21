@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -299,8 +300,10 @@ void MultiViewOdometryFactor::gpsCallback(const sensor_msgs::msg::NavSatFix::Sha
   const double t = toSec(msg->header.stamp);
   std::lock_guard<std::mutex> lock(gps_mtx_);
   if (!gps_.empty() && t <= gps_.back().first) {
-    if (t < gps_.back().first - 1.0) gps_.clear();  // the clock restarted (bag replayed)
-    else return;
+    if (t < gps_.back().first - 1.0)
+      gps_.clear();  // the clock restarted (bag replayed)
+    else
+      return;
   }
   gps_.emplace_back(t, Eigen::Vector2d(utm.easting, utm.northing));
   while (gps_.size() > 2 && gps_.back().first - gps_.front().first > kGpsHistorySec) gps_.pop_front();
@@ -892,10 +895,11 @@ void MultiViewOdometryFactor::logCounters()
     std::lock_guard<std::mutex> lock(ready_mtx_);
     waiting = mode_ == Mode::kCreate ? ready_.size() : latched_.size();
   }
-  const std::string latch = mode_ == Mode::kLatch ? " | latched=" + std::to_string(counters_.latched.load()) +
-                                                      " own=" + std::to_string(counters_.fallback.load()) +
-                                                      " own_dropped=" + std::to_string(counters_.fallback_dropped.load())
-                                                  : std::string();
+  const std::string latch = mode_ == Mode::kLatch
+                              ? " | latched=" + std::to_string(counters_.latched.load()) +
+                                  " own=" + std::to_string(counters_.fallback.load()) +
+                                  " own_dropped=" + std::to_string(counters_.fallback_dropped.load())
+                              : std::string();
   RCLCPP_INFO(
     node_->get_logger(),
     "[%s] keyframes=%zu waiting=%zu | measured=%zu failed=%zu rejected=%zu dropped=%zu no_images=%zu (%s) | "

@@ -19,6 +19,7 @@
 #include <gtsam/nonlinear/PriorFactor.h>
 #include <gtsam/slam/BetweenFactor.h>
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -34,6 +35,7 @@ gtsam::Key X(std::size_t i)
 {
   return gtsam::Symbol('x', i);
 }
+
 gtsam::Key C(std::size_t i)
 {
   return gtsam::Symbol('c', i);
@@ -84,11 +86,14 @@ TEST(BiasedRelativePoseFactor, GyroAndGpsRecoverTheBias)
   const gtsam::Vector3 bias(-0.035, 4.7e-4, -0.04);
   gtsam::NonlinearFactorGraph graph;
   gtsam::Values initial;
-  const auto camera = gtsam::noiseModel::Diagonal::Sigmas((gtsam::Vector6() << 0.005, 0.005, 0.005, 0.2, 0.2, 0.2).finished());
-  const auto gyro = gtsam::noiseModel::Diagonal::Sigmas((gtsam::Vector6() << 2e-4, 2e-4, 2e-4, 1e3, 1e3, 1e3).finished());
+  const auto camera =
+    gtsam::noiseModel::Diagonal::Sigmas((gtsam::Vector6() << 0.005, 0.005, 0.005, 0.2, 0.2, 0.2).finished());
+  const auto gyro =
+    gtsam::noiseModel::Diagonal::Sigmas((gtsam::Vector6() << 2e-4, 2e-4, 2e-4, 1e3, 1e3, 1e3).finished());
   const auto gps = gtsam::noiseModel::Isotropic::Sigma(3, 0.3);
   graph.addPrior(X(0), truth[0], gtsam::noiseModel::Isotropic::Sigma(6, 1e-4));
-  graph.addPrior(C(0), gtsam::Vector3(gtsam::Vector3::Zero()), gtsam::noiseModel::Diagonal::Sigmas(gtsam::Vector3(0.1, 1e-3, 0.1)));
+  graph.addPrior(
+    C(0), gtsam::Vector3(gtsam::Vector3::Zero()), gtsam::noiseModel::Diagonal::Sigmas(gtsam::Vector3(0.1, 1e-3, 0.1)));
   initial.insert(X(0), truth[0]);
   initial.insert(C(0), gtsam::Vector3(gtsam::Vector3::Zero()));
   for (std::size_t i = 1; i < truth.size(); ++i) {

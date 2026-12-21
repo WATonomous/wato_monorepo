@@ -45,7 +45,10 @@ sys.path.insert(0, str(HERE.parent))
 
 import eidos_visual_eval as ev  # noqa: E402
 
-DEFAULT_TOLERANCE = {"live_median": 0.2, "final_ate_rmse": 0.2}  # m; twin runs, Nov 2026
+DEFAULT_TOLERANCE = {
+    "live_median": 0.2,
+    "final_ate_rmse": 0.2,
+}  # m; twin runs, Nov 2026
 COMPLETE_FRACTION = 0.95  # of the longest drive any run covered
 SHOWN = ["live_p95", "live_max", "drift_1000m_pct", "stale_max"]
 
@@ -81,11 +84,23 @@ def fmt(v, f="%.2f"):
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--suite", type=Path, default=MONO / "bags" / "eidos_regression" / "suite.json")
-    parser.add_argument("--runs-dir", type=Path, default=MONO / "bags" / "eidos_visual_eval")
-    parser.add_argument("--prefix", action="append", help="run name prefixes, in order (default: reg_, abl_)")
-    parser.add_argument("--tolerance", type=parse_tolerance, default=dict(DEFAULT_TOLERANCE))
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--suite", type=Path, default=MONO / "bags" / "eidos_regression" / "suite.json"
+    )
+    parser.add_argument(
+        "--runs-dir", type=Path, default=MONO / "bags" / "eidos_visual_eval"
+    )
+    parser.add_argument(
+        "--prefix",
+        action="append",
+        help="run name prefixes, in order (default: reg_, abl_)",
+    )
+    parser.add_argument(
+        "--tolerance", type=parse_tolerance, default=dict(DEFAULT_TOLERANCE)
+    )
     parser.add_argument("--json", type=Path, help="write the metrics and verdicts here")
     args = parser.parse_args(argv)
     prefixes = args.prefix or ["reg_", "abl_"]
@@ -112,11 +127,23 @@ def main(argv=None) -> int:
         if m["driven_m"] < COMPLETE_FRACTION * longest:
             status[name] = "incomplete"
 
-    print(f"Runs ({args.runs_dir}, prefixes {', '.join(prefixes)}); errors in m against the INS")
+    print(
+        f"Runs ({args.runs_dir}, prefixes {', '.join(prefixes)}); errors in m against the INS"
+    )
     ev.table(
         "Configurations",
-        ["config", "run", "status", "km", "live median", "final ATE", "live p95 / max", "1 km drift %",
-         f"outage {a:.0f}-{b:.0f} s: states / max gap s / stale max", "LISO re-acq / own cam kf"],
+        [
+            "config",
+            "run",
+            "status",
+            "km",
+            "live median",
+            "final ATE",
+            "live p95 / max",
+            "1 km drift %",
+            f"outage {a:.0f}-{b:.0f} s: states / max gap s / stale max",
+            "LISO re-acq / own cam kf",
+        ],
         [
             [
                 c["name"],
@@ -125,7 +152,9 @@ def main(argv=None) -> int:
                 fmt(metrics.get(c["name"], {}).get("driven_m", float("nan")) / 1000.0),
                 fmt(metrics.get(c["name"], {}).get("live_median")),
                 fmt(metrics.get(c["name"], {}).get("final_ate_rmse")),
-                fmt(metrics.get(c["name"], {}).get("live_p95")) + " / " + fmt(metrics.get(c["name"], {}).get("live_max")),
+                fmt(metrics.get(c["name"], {}).get("live_p95"))
+                + " / "
+                + fmt(metrics.get(c["name"], {}).get("live_max")),
                 fmt(metrics.get(c["name"], {}).get("drift_1000m_pct")),
                 (
                     f"{metrics[c['name']].get(key + '_states', '-')} / "
@@ -152,7 +181,12 @@ def main(argv=None) -> int:
         notes, failed = [], []
         if sw == "missing" or sb == "missing":
             verdict = "SKIP"
-            notes.append("not run: " + ", ".join(n for n, s in ((base, sb), (with_plugin, sw)) if s == "missing"))
+            notes.append(
+                "not run: "
+                + ", ".join(
+                    n for n, s in ((base, sb), (with_plugin, sw)) if s == "missing"
+                )
+            )
         elif sw in ("crashed", "incomplete"):
             verdict = "FAIL"
             failed.append(f"{with_plugin} {sw}")
@@ -169,13 +203,29 @@ def main(argv=None) -> int:
                 (failed if delta > tol else notes).append(text)
             verdict = "FAIL" if failed else "PASS"
         verdicts.append(
-            {"base": base, "with": with_plugin, "plugin": plugin, "verdict": verdict, "failed": failed, "notes": notes}
+            {
+                "base": base,
+                "with": with_plugin,
+                "plugin": plugin,
+                "verdict": verdict,
+                "failed": failed,
+                "notes": notes,
+            }
         )
     ev.table(
         "Rule: adding a factor plugin must not raise "
         + ", ".join(f"{n} by more than {t:.2f} m" for n, t in args.tolerance.items()),
         ["without", "+ plugin", "with", "verdict", "detail"],
-        [[v["base"], v["plugin"], v["with"], v["verdict"], "; ".join(v["failed"] + v["notes"])] for v in verdicts],
+        [
+            [
+                v["base"],
+                v["plugin"],
+                v["with"],
+                v["verdict"],
+                "; ".join(v["failed"] + v["notes"]),
+            ]
+            for v in verdicts
+        ],
     )
 
     rows = []
@@ -184,17 +234,26 @@ def main(argv=None) -> int:
             md, mv = metrics[default], metrics[variant]
             rows.append(
                 [default, option, variant]
-                + [f"{fmt(md.get(n))} -> {fmt(mv.get(n))}" for n in list(args.tolerance) + ["live_max", key + "_stale_max"]]
+                + [
+                    f"{fmt(md.get(n))} -> {fmt(mv.get(n))}"
+                    for n in list(args.tolerance) + ["live_max", key + "_stale_max"]
+                ]
             )
     if rows:
         ev.table(
             "Plugin options (reported, not checked)",
-            ["default", "option", "run"] + list(args.tolerance) + ["live_max", f"outage stale max"],
+            ["default", "option", "run"]
+            + list(args.tolerance)
+            + ["live_max", "outage stale max"],
             rows,
         )
 
-    counts = {k: sum(v["verdict"] == k for v in verdicts) for k in ("PASS", "FAIL", "SKIP")}
-    print(f"\n{counts['PASS']} passed, {counts['FAIL']} failed, {counts['SKIP']} skipped (not run)")
+    counts = {
+        k: sum(v["verdict"] == k for v in verdicts) for k in ("PASS", "FAIL", "SKIP")
+    }
+    print(
+        f"\n{counts['PASS']} passed, {counts['FAIL']} failed, {counts['SKIP']} skipped (not run)"
+    )
     if args.json:
         args.json.write_text(
             json.dumps(
@@ -202,7 +261,10 @@ def main(argv=None) -> int:
                     "tolerance": args.tolerance,
                     "runs": where,
                     "status": status,
-                    "metrics": {n: {k: v for k, v in m.items() if not k.endswith("_series")} for n, m in metrics.items()},
+                    "metrics": {
+                        n: {k: v for k, v in m.items() if not k.endswith("_series")}
+                        for n, m in metrics.items()
+                    },
                     "edges": verdicts,
                 },
                 indent=1,

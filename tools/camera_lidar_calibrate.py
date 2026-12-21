@@ -80,7 +80,9 @@ class StaticTf:
     """A static TF tree (list of parent/child/xyz/rpy) with lookups between any two frames."""
 
     def __init__(self, entries):
-        self.parent = {e["child"]: (e["parent"], matrix(e["xyz"], e["rpy"])) for e in entries}
+        self.parent = {
+            e["child"]: (e["parent"], matrix(e["xyz"], e["rpy"])) for e in entries
+        }
         self.entries = {(e["parent"], e["child"]): e for e in entries}
 
     def _root_from(self, frame):
@@ -175,13 +177,17 @@ def read_instants(bag: Path, instants, cameras, lidar_topic):
                 if conn.topic == lidar_topic:
                     if -0.2 < t - instants[i] < 0.25:
                         n = m.width * m.height
-                        a = np.frombuffer(bytes(m.data), np.uint8).reshape(n, m.point_step)
+                        a = np.frombuffer(bytes(m.data), np.uint8).reshape(
+                            n, m.point_step
+                        )
                         xyz = a[:, :12].copy().view("<f4").reshape(m.height, m.width, 3)
                         scans[i].append((t, xyz.astype(np.float64)))
                 else:
                     cam = want_img[conn.topic]
                     best = images[i].get(cam)
-                    if best is None or abs(t - instants[i]) < abs(best[0] - instants[i]):
+                    if best is None or abs(t - instants[i]) < abs(
+                        best[0] - instants[i]
+                    ):
                         images[i][cam] = (t, bytes(m.data))
     return images, scans, intrinsics
 
@@ -192,7 +198,9 @@ def read_instants(bag: Path, instants, cameras, lidar_topic):
 class View:
     """One camera image at one instant: predicted depth and the lidar points to project into it."""
 
-    def __init__(self, camera, image_stamp, depth, valid, k, cam_from_base, firing_points):
+    def __init__(
+        self, camera, image_stamp, depth, valid, k, cam_from_base, firing_points
+    ):
         self.camera = camera
         self.image_stamp = image_stamp
         self.depth = depth  # (h, w) predicted z
@@ -229,7 +237,9 @@ def deskewed(view: View, motion: Motion, offset: float):
         t, p = t[use], p[use]
         # move each point from its firing time to the image time: base(image)^-1 * base(firing)
         uniq, inverse = np.unique(np.round(t, 4), return_inverse=True)
-        rel = np.einsum("ij,njk->nik", invert(motion.at([image_time])[0]), motion.at(uniq))[inverse]
+        rel = np.einsum(
+            "ij,njk->nik", invert(motion.at([image_time])[0]), motion.at(uniq)
+        )[inverse]
         _DESKEWED[key] = np.einsum("nij,nj->ni", rel[:, :3, :3], p) + rel[:, :3, 3]
     return _DESKEWED[key]
 
@@ -239,7 +249,9 @@ def residuals(view: View, motion: Motion, offset: float, correction: np.ndarray)
     p_now = deskewed(view, motion, offset)
     if len(p_now) < 50:
         return np.zeros(0)
-    cam = (p_now @ view.cam_from_base[:3, :3].T + view.cam_from_base[:3, 3]) @ correction.T
+    cam = (
+        p_now @ view.cam_from_base[:3, :3].T + view.cam_from_base[:3, 3]
+    ) @ correction.T
     z = cam[:, 2]
     ok = (z > MIN_DEPTH) & (z < MAX_DEPTH)
     cam, z = cam[ok], z[ok]
@@ -295,8 +307,13 @@ def main(argv=None) -> int:
     span = np.linspace(motion.t[0] + 5, motion.t[-1] - 5, 2000)
     moving = span[[motion.speed(t) > args.min_speed for t in span]]
     instants = moving[np.linspace(0, len(moving) - 1, args.instants).astype(int)]
-    print(f"{len(instants)} instants while moving (> {args.min_speed} m/s); reading the bag ...", flush=True)
-    images, scans, intrinsics = read_instants(args.bag, instants, args.cameras, args.lidar_topic)
+    print(
+        f"{len(instants)} instants while moving (> {args.min_speed} m/s); reading the bag ...",
+        flush=True,
+    )
+    images, scans, intrinsics = read_instants(
+        args.bag, instants, args.cameras, args.lidar_topic
+    )
 
     model = MapAnythingModel(args.checkpoint, "cuda")
     views = {c: [] for c in args.cameras}  # camera -> [(instant index, View)]
@@ -306,17 +323,24 @@ def main(argv=None) -> int:
             continue
         rgb_views = []
         for c in args.cameras:
-            bgr = cv2.imdecode(np.frombuffer(images[i][c][1], np.uint8), cv2.IMREAD_COLOR)
+            bgr = cv2.imdecode(
+                np.frombuffer(images[i][c][1], np.uint8), cv2.IMREAD_COLOR
+            )
             rgb_views.append(
-                centred_view(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), intrinsics[c], args.crop_bottom)
+                centred_view(
+                    cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB),
+                    intrinsics[c],
+                    args.crop_bottom,
+                )
             )
         dense = model.reconstruct(rgb_views)
         fired = lidar_in_base(scans[i], base_from_lidar)
         for c, d in zip(args.cameras, dense):
             camera_from_world = invert(d.world_from_camera)
-            z = (d.points.reshape(-1, 3) @ camera_from_world[:3, :3].T + camera_from_world[:3, 3])[
-                :, 2
-            ].reshape(d.points.shape[:2])
+            z = (
+                d.points.reshape(-1, 3) @ camera_from_world[:3, :3].T
+                + camera_from_world[:3, 3]
+            )[:, 2].reshape(d.points.shape[:2])
             views[c].append(
                 (
                     i,
@@ -331,7 +355,10 @@ def main(argv=None) -> int:
                     ),
                 )
             )
-        print(f"  instant {i + 1}/{len(instants)} ({time.perf_counter() - started:.0f} s)", flush=True)
+        print(
+            f"  instant {i + 1}/{len(instants)} ({time.perf_counter() - started:.0f} s)",
+            flush=True,
+        )
 
     def split(c, fit):
         return [v for i, v in views[c] if (i % 2 == 0) == fit]
@@ -349,13 +376,17 @@ def main(argv=None) -> int:
 
     def best_offset(corrections):
         costs = [total(o, corrections, True) for o in offsets]
-        fine = np.arange(offsets[np.argmin(costs)] - 0.01, offsets[np.argmin(costs)] + 0.0101, 0.002)
+        fine = np.arange(
+            offsets[np.argmin(costs)] - 0.01, offsets[np.argmin(costs)] + 0.0101, 0.002
+        )
         fine_costs = [total(o, corrections, True) for o in fine]
         return float(fine[np.argmin(fine_costs)]), costs
 
     offset, coarse = best_offset(identity)
     print("time offset scan (fit instants, nominal rotations):")
-    print("  " + "  ".join(f"{o:+.2f}:{c:.4f}" for o, c in zip(offsets[::3], coarse[::3])))
+    print(
+        "  " + "  ".join(f"{o:+.2f}:{c:.4f}" for o, c in zip(offsets[::3], coarse[::3]))
+    )
     print(f"  best {offset * 1e3:+.0f} ms")
 
     corrections = dict(identity)
@@ -365,17 +396,25 @@ def main(argv=None) -> int:
 
             def f(x, c=c, fit_views=fit_views):
                 m = correction_matrix(x)
-                return cost(np.concatenate([residuals(v, motion, offset, m) for v in fit_views]))
+                return cost(
+                    np.concatenate([residuals(v, motion, offset, m) for v in fit_views])
+                )
 
             res = minimize(
                 f,
                 np.zeros(3),
                 method="Nelder-Mead",
-                options={"initial_simplex": np.vstack([np.zeros(3), 0.7 * np.eye(3)]), "xatol": 0.02, "fatol": 1e-5},
+                options={
+                    "initial_simplex": np.vstack([np.zeros(3), 0.7 * np.eye(3)]),
+                    "xatol": 0.02,
+                    "fatol": 1e-5,
+                },
             )
             corrections[c] = correction_matrix(res.x)
         offset, _ = best_offset(corrections)
-    print(f"time offset with fitted rotations: {offset * 1e3:+.0f} ms (image taken at stamp + offset)")
+    print(
+        f"time offset with fitted rotations: {offset * 1e3:+.0f} ms (image taken at stamp + offset)"
+    )
 
     print("\ntest instants: mean truncated |log depth error| and share within 5 %")
     print(
@@ -387,11 +426,15 @@ def main(argv=None) -> int:
         test = split(c, False)
         r0 = np.concatenate([residuals(v, motion, 0.0, np.eye(3)) for v in test])
         rt = np.concatenate([residuals(v, motion, offset, np.eye(3)) for v in test])
-        r1 = np.concatenate([residuals(v, motion, offset, corrections[c]) for v in test])
+        r1 = np.concatenate(
+            [residuals(v, motion, offset, corrections[c]) for v in test]
+        )
         base_from_cam = invert(tf.lookup(c, args.base_frame))
         new = base_from_cam.copy()
         new[:3, :3] = base_from_cam[:3, :3] @ corrections[c].T
-        delta = Rotation.from_matrix(new[:3, :3] @ base_from_cam[:3, :3].T).as_euler("xyz", degrees=True)
+        delta = Rotation.from_matrix(new[:3, :3] @ base_from_cam[:3, :3].T).as_euler(
+            "xyz", degrees=True
+        )
         print(
             f"  {c:<14} {cost(r0):.4f} ({100 * np.mean(np.abs(r0) < 0.05):3.0f} %)  "
             f"{cost(rt):.4f} ({100 * np.mean(np.abs(rt) < 0.05):3.0f} %)  "
@@ -407,7 +450,10 @@ def main(argv=None) -> int:
                 "parent": args.base_frame,
                 "child": c,
                 "xyz": [float(v) for v in parent["xyz"]],
-                "rpy": [round(float(v), 6) for v in Rotation.from_matrix(new[:3, :3]).as_euler("xyz")],
+                "rpy": [
+                    round(float(v), 6)
+                    for v in Rotation.from_matrix(new[:3, :3]).as_euler("xyz")
+                ],
             }
         )
     args.out.write_text(

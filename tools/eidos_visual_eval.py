@@ -168,7 +168,16 @@ class Run:
                 c
                 for c in reader.connections
                 if c.topic
-                in (VISUAL, MULTIVIEW, GICP, INS, LISO, INITIAL, RELOC_ESTIMATE, SLAM_ODOM)
+                in (
+                    VISUAL,
+                    MULTIVIEW,
+                    GICP,
+                    INS,
+                    LISO,
+                    INITIAL,
+                    RELOC_ESTIMATE,
+                    SLAM_ODOM,
+                )
             ]
             for conn, _, raw in reader.messages(wanted):
                 msg = reader.deserialize(raw, conn.msgtype)
@@ -255,7 +264,9 @@ class Run:
             # T_ins_body: the smallest rotation taking the mean body step direction onto the mean INS
             # one. Steps are nearly all straight ahead, so a full 3D fit (Kabsch) leaves the roll
             # about that direction unconstrained; a mount offset shows in yaw and pitch only.
-            unit = lambda v: v / np.linalg.norm(v)
+            def unit(v):
+                return v / np.linalg.norm(v)
+
             body = unit(np.mean([unit(rel[:3, 3]) for _, _, rel in pairs], axis=0))
             ins = unit(
                 np.mean(
@@ -266,9 +277,7 @@ class Run:
             angle = np.arctan2(np.linalg.norm(axis), body @ ins)
             offset = np.eye(4)
             if np.linalg.norm(axis) > 1e-12:
-                offset[:3, :3] = Rotation.from_rotvec(
-                    unit(axis) * angle
-                ).as_matrix()
+                offset[:3, :3] = Rotation.from_rotvec(unit(axis) * angle).as_matrix()
             return offset
 
         usable = [
@@ -595,9 +604,7 @@ def trajectory_rows(run: Run, spans=(100.0, 200.0)):
             trans, rot = error(rel, run.ins_relative(kf[i][0], kf[j][0], "graph"))
             errs.append((100 * trans / (travelled[j] - travelled[i]), rot))
         errs = np.array(errs)
-        drift += (
-            [stats(errs[:, 0]), stats(errs[:, 1])] if len(errs) else ["-", "-"]
-        )
+        drift += [stats(errs[:, 0]), stats(errs[:, 1])] if len(errs) else ["-", "-"]
     return [
         run.name,
         len(kf),
@@ -760,11 +767,16 @@ def describe_graph(run: Run) -> str:
             mode = "latch:" if cfg.get("mode") == "latch" else ""
             parts.append("cam" + (f"({mode}{','.join(opts)})" if opts or mode else ""))
         elif plugin == "liso_factor":
-            parts.append("liso" + ("(outage)" if cfg.get("lidar_topic") == "/eval/lidar_points" else ""))
+            parts.append(
+                "liso"
+                + ("(outage)" if cfg.get("lidar_topic") == "/eval/lidar_points" else "")
+            )
         elif plugin == "imu_factor":
             parts.append("imu")
         elif plugin == "gps_factor":
-            parts.append("gps" + ("(outage)" if cfg.get("gps_topic") == "/eval/gps_fix" else ""))
+            parts.append(
+                "gps" + ("(outage)" if cfg.get("gps_topic") == "/eval/gps_fix" else "")
+            )
         else:
             parts.append(plugin.replace("_factor", ""))
     return "+".join(parts)
@@ -780,7 +792,9 @@ def ablation_metrics(run: Run, windows=(), spans=(100.0, 1000.0)):
     out = {"run": run.name, "graph": describe_graph(run), "keyframes": len(kf)}
     est = np.array([pose[:3, 3] for _, pose in kf])
     ref = np.array([run.ins.at(t)[:3, 3] for t, _ in kf])
-    travelled = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(ref, axis=0), axis=1))])
+    travelled = np.concatenate(
+        [[0.0], np.cumsum(np.linalg.norm(np.diff(ref, axis=0), axis=1))]
+    )
     out["driven_m"] = float(travelled[-1])
 
     steps = []
@@ -800,13 +814,22 @@ def ablation_metrics(run: Run, windows=(), spans=(100.0, 1000.0)):
             j = int(np.searchsorted(travelled, travelled[i] + span))
             if j >= len(kf):
                 break
-            trans, rot = error(invert(kf[i][1]) @ kf[j][1], run.ins_relative(kf[i][0], kf[j][0], "graph"))
+            trans, rot = error(
+                invert(kf[i][1]) @ kf[j][1],
+                run.ins_relative(kf[i][0], kf[j][0], "graph"),
+            )
             errs.append((100 * trans / (travelled[j] - travelled[i]), rot))
         errs = np.array(errs)
         key = f"{span:.0f}m"
-        out[f"drift_{key}_pct"] = float(np.median(errs[:, 0])) if len(errs) else float("nan")
-        out[f"drift_{key}_pct_p90"] = float(np.percentile(errs[:, 0], 90)) if len(errs) else float("nan")
-        out[f"drift_{key}_rot_deg"] = float(np.median(errs[:, 1])) if len(errs) else float("nan")
+        out[f"drift_{key}_pct"] = (
+            float(np.median(errs[:, 0])) if len(errs) else float("nan")
+        )
+        out[f"drift_{key}_pct_p90"] = (
+            float(np.percentile(errs[:, 0], 90)) if len(errs) else float("nan")
+        )
+        out[f"drift_{key}_rot_deg"] = (
+            float(np.median(errs[:, 1])) if len(errs) else float("nan")
+        )
 
     align = umeyama(est, ref)
     ate = np.linalg.norm(est @ align[:3, :3].T + align[:3, 3] - ref, axis=1)
@@ -817,7 +840,9 @@ def ablation_metrics(run: Run, windows=(), spans=(100.0, 1000.0)):
     if live:
         est_live = np.array([pose[:3, 3] for _, pose in live])
         ref_live = np.array([run.ins.at(t)[:3, 3] for t, _ in live])
-        ate_live = np.linalg.norm(est_live @ align[:3, :3].T + align[:3, 3] - ref_live, axis=1)
+        ate_live = np.linalg.norm(
+            est_live @ align[:3, :3].T + align[:3, 3] - ref_live, axis=1
+        )
         out["live_median"] = float(np.median(ate_live))
         out["live_p95"] = float(np.percentile(ate_live, 95))
         out["live_max"] = float(ate_live.max())
@@ -832,17 +857,29 @@ def ablation_metrics(run: Run, windows=(), spans=(100.0, 1000.0)):
     # as long as it lasts, unlike the live errors at the keyframes.
     stale_t = stale = None
     if len(live) > 2:
-        grid = np.arange(live_t[1], min(live_t[-1] + 30.0, run.ins.t[-1] - run.ins.shift), 0.1)
+        grid = np.arange(
+            live_t[1], min(live_t[-1] + 30.0, run.ins.t[-1] - run.ins.shift), 0.1
+        )
         idx = np.searchsorted(live_t, grid, side="right") - 1
-        velocity = (est_live[idx] - est_live[idx - 1]) / np.maximum(live_t[idx] - live_t[idx - 1], 1e-3)[:, None]
-        carried = est_live[idx] + velocity * np.minimum(grid - live_t[idx], CARRY_S)[:, None]
+        velocity = (est_live[idx] - est_live[idx - 1]) / np.maximum(
+            live_t[idx] - live_t[idx - 1], 1e-3
+        )[:, None]
+        carried = (
+            est_live[idx] + velocity * np.minimum(grid - live_t[idx], CARRY_S)[:, None]
+        )
         held = carried @ align[:3, :3].T + align[:3, 3]
-        stale = np.linalg.norm(held - np.array([run.ins.at(t)[:3, 3] for t in grid]), axis=1)
+        stale = np.linalg.norm(
+            held - np.array([run.ins.at(t)[:3, 3] for t in grid]), axis=1
+        )
         stale_t = grid
         out["stale_median"] = float(np.median(stale))
         out["stale_max"] = float(stale.max())
     for a, b in windows:
-        inside = (live_t >= origin + a) & (live_t < origin + b) if live else np.zeros(0, bool)
+        inside = (
+            (live_t >= origin + a) & (live_t < origin + b)
+            if live
+            else np.zeros(0, bool)
+        )
         key = f"outage_{a:.0f}_{b:.0f}"
         if inside.any():
             out[f"{key}_live_max"] = float(ate_live[inside].max())
@@ -865,7 +902,9 @@ def ablation_metrics(run: Run, windows=(), spans=(100.0, 1000.0)):
                     out[f"{key}_stale_after"] = float(np.median(stale[after]))
     out.update(log_counters(run.path / "eidos.log"))
     out["live_series"] = (
-        [(float(t - origin), float(e)) for t, e in zip(live_t, ate_live)] if live else []
+        [(float(t - origin), float(e)) for t, e in zip(live_t, ate_live)]
+        if live
+        else []
     )
     out["final_series"] = [(float(t - origin), float(e)) for t, e in zip(kf_t, ate)]
     return out
@@ -879,8 +918,12 @@ def log_counters(log: Path) -> dict:
     if not log.exists():
         return out
     text = log.read_text(errors="replace")
-    out["reacquisitions"] = len(re.findall(r"\[liso_factor\] no match for [0-9.]+ s: re-acquiring", text))
-    own = re.findall(r"\[multiview_odometry_factor\] keyframes=.* own=(\d+) own_dropped=(\d+)", text)
+    out["reacquisitions"] = len(
+        re.findall(r"\[liso_factor\] no match for [0-9.]+ s: re-acquiring", text)
+    )
+    own = re.findall(
+        r"\[multiview_odometry_factor\] keyframes=.* own=(\d+) own_dropped=(\d+)", text
+    )
     if own:
         out["camera_own_keyframes"] = int(own[-1][0])
     return out
@@ -892,7 +935,10 @@ def ablation_report(runs, windows, json_path=None):
     print("Reference: INS (/novatel/oem7/odom), corrected per run for")
     describe_runs(runs)
     results = [m for m in (ablation_metrics(run, windows) for run in runs) if m]
-    fmt = lambda v, f="%.2f": "-" if v is None or v != v else f % v
+
+    def fmt(v, f="%.2f"):
+        return "-" if v is None or v != v else f % v
+
     rows = [
         [
             m["run"],
@@ -905,7 +951,9 @@ def ablation_report(runs, windows, json_path=None):
             " / ".join(fmt(m.get(k)) for k in ("live_median", "live_p95", "live_max")),
         ]
         + [
-            fmt(m.get(f"outage_{a:.0f}_{b:.0f}_live_max")) + " / " + fmt(m.get(f"outage_{a:.0f}_{b:.0f}_live_end"))
+            fmt(m.get(f"outage_{a:.0f}_{b:.0f}_live_max"))
+            + " / "
+            + fmt(m.get(f"outage_{a:.0f}_{b:.0f}_live_end"))
             for a, b in windows
         ]
         for m in results
@@ -1050,14 +1098,18 @@ def main(argv=None) -> int:
         default="",
         help="sensor outage windows of the runs, 'start:end[,start:end]' in s after the bag start",
     )
-    abl.add_argument("--json", type=Path, help="also write the metrics and error series here")
+    abl.add_argument(
+        "--json", type=Path, help="also write the metrics and error series here"
+    )
     abl.add_argument("runs", type=Path, nargs="+")
     args = parser.parse_args(argv)
     if args.command == "slam":
         slam_report([Run(p) for p in args.runs])
         return 0
     if args.command == "ablation":
-        windows = [tuple(float(v) for v in w.split(":")) for w in args.outage.split(",") if w]
+        windows = [
+            tuple(float(v) for v in w.split(":")) for w in args.outage.split(",") if w
+        ]
         ablation_report([Run(p) for p in args.runs], windows, args.json)
         return 0
     return relocalization_report(Run(args.map), [Run(p) for p in args.runs])

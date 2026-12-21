@@ -155,8 +155,13 @@ class MapAnythingModel:
                 "img": torch.from_numpy(np.ascontiguousarray(view.rgb)),
                 "intrinsics": torch.as_tensor(view.intrinsics, dtype=torch.float32),
             }
-            if view.depth is not None and np.count_nonzero(view.depth) >= MIN_DEPTH_PIXELS:
-                entry["depth_z"] = torch.from_numpy(np.ascontiguousarray(view.depth, dtype=np.float32))
+            if (
+                view.depth is not None
+                and np.count_nonzero(view.depth) >= MIN_DEPTH_PIXELS
+            ):
+                entry["depth_z"] = torch.from_numpy(
+                    np.ascontiguousarray(view.depth, dtype=np.float32)
+                )
                 entry["is_metric_scale"] = torch.tensor([True])
             inputs.append(entry)
         return self.model.infer(

@@ -47,7 +47,9 @@ def parse_windows(text: str):
 
 def header_stamp(raw: bytes) -> float:
     """Stamp of a serialized (CDR) message whose first field is a std_msgs/Header."""
-    order = "little" if raw[1] & 1 else "big"  # encapsulation: 0x0001 CDR_LE, 0x0000 CDR_BE
+    order = (
+        "little" if raw[1] & 1 else "big"
+    )  # encapsulation: 0x0001 CDR_LE, 0x0000 CDR_BE
     sec = int.from_bytes(raw[4:8], order, signed=True)
     nanosec = int.from_bytes(raw[8:12], order, signed=False)
     return sec + 1e-9 * nanosec
@@ -61,7 +63,9 @@ class OutageRelay(Node):
         self.passed = self.dropped = 0
         msg_type = get_message(args.type)
         self.pub = self.create_publisher(msg_type, args.output, qos_profile_sensor_data)
-        self.create_subscription(msg_type, args.input, self.on_message, qos_profile_sensor_data, raw=True)
+        self.create_subscription(
+            msg_type, args.input, self.on_message, qos_profile_sensor_data, raw=True
+        )
         self.get_logger().info(
             f"{args.input} -> {args.output} ({args.type}), dropping "
             + ", ".join(f"{a:.1f}-{b:.1f} s" for a, b in self.windows)

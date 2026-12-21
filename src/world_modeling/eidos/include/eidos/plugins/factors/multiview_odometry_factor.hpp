@@ -284,6 +284,7 @@ private:
     std::atomic<std::size_t> depth_points{0}, depth_sets{0}, not_deskewed{0};
     std::atomic<std::size_t> latched{0}, fallback{0}, fallback_dropped{0};
   } counters_;
+
   std::chrono::steady_clock::time_point last_log_{};
 
   // ---- Parameters ----

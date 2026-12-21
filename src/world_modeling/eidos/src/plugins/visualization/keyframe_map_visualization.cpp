@@ -172,7 +172,8 @@ void KeyframeMapVisualization::voxelFilter(pcl::PointCloud<PointT> & cloud, floa
     const auto ix = static_cast<int64_t>(std::floor(p.x * inv)) & kMask;
     const auto iy = static_cast<int64_t>(std::floor(p.y * inv)) & kMask;
     const auto iz = static_cast<int64_t>(std::floor(p.z * inv)) & kMask;
-    const uint64_t voxel = (static_cast<uint64_t>(ix) << 42) | (static_cast<uint64_t>(iy) << 21) | static_cast<uint64_t>(iz);
+    const uint64_t voxel =
+      (static_cast<uint64_t>(ix) << 42) | (static_cast<uint64_t>(iy) << 21) | static_cast<uint64_t>(iz);
     if (occupied.insert(voxel).second) out.push_back(p);
   }
   cloud.swap(out);

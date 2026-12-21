@@ -43,8 +43,12 @@ def sparse_depth(
     z = points[:, 2]
     ok = np.isfinite(points).all(axis=1) & (z > min_depth) & (z < max_depth)
     points, z = points[ok], z[ok]
-    u = np.floor(intrinsics[0, 0] * points[:, 0] / z + intrinsics[0, 2]).astype(np.int64)
-    v = np.floor(intrinsics[1, 1] * points[:, 1] / z + intrinsics[1, 2]).astype(np.int64)
+    u = np.floor(intrinsics[0, 0] * points[:, 0] / z + intrinsics[0, 2]).astype(
+        np.int64
+    )
+    v = np.floor(intrinsics[1, 1] * points[:, 1] / z + intrinsics[1, 2]).astype(
+        np.int64
+    )
     inside = (u >= 0) & (u < w) & (v >= 0) & (v < h)
     u, v, z = u[inside], v[inside], z[inside]
     order = np.argsort(-z)  # farthest first, so the nearest is written last
@@ -52,7 +56,9 @@ def sparse_depth(
     return depth
 
 
-def xyz_from_cloud(data: bytes, point_step: int, count: int, offsets=(0, 4, 8)) -> np.ndarray:
+def xyz_from_cloud(
+    data: bytes, point_step: int, count: int, offsets=(0, 4, 8)
+) -> np.ndarray:
     """(N, 3) float32 x, y, z from PointCloud2 data with float32 fields at the given offsets."""
     raw = np.frombuffer(data, np.uint8).reshape(count, point_step)
     out = np.empty((count, 3), np.float32)

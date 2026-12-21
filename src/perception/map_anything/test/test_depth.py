@@ -46,7 +46,16 @@ def test_range_and_frame():
 
 
 def test_xyz_from_cloud():
-    data = np.zeros(2, dtype=[("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("i", "<f4"), ("pad", "u1", 6)])
+    data = np.zeros(
+        2,
+        dtype=[
+            ("x", "<f4"),
+            ("y", "<f4"),
+            ("z", "<f4"),
+            ("i", "<f4"),
+            ("pad", "u1", 6),
+        ],
+    )
     data["x"], data["y"], data["z"] = [1, 4], [2, 5], [3, 6]
     xyz = xyz_from_cloud(data.tobytes(), data.dtype.itemsize, 2)
     np.testing.assert_allclose(xyz, [[1, 2, 3], [4, 5, 6]])
