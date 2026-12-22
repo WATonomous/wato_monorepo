@@ -18,15 +18,18 @@
 //   0  TIM2      trigger pulses, PPS capture, strobe windows (trigger.c)
 //   1  EXTI      strobe inputs
 //   15 SysTick   HAL millisecond tick
-// Main loop: formats report lines and sends them (UART, UDP), runs the network and the LEDs.
-// Nothing in the main loop can delay a pulse.
+// Main loop: formats report lines and sends them (UART, UDP), runs the network and the LEDs, and
+// measures the PTP offset (CS_PTP_ENABLE). Nothing in the main loop can delay a pulse.
 
 #include <string.h>
 
 #include "board.h"
 #include "cs/cs_net.h"
+#include "cs/cs_ptp.h"
 #include "cs/cs_report.h"
 #include "cs/cs_ring.h"
+#include "cs/cs_servo.h"
+#include "cs/cs_xmap.h"
 #include "cs_config.h"
 #include "cs_hw.h"
 #include "eth_port.h"
@@ -122,8 +125,14 @@ static void emit(const char * line, size_t len)
   }
 }
 
+static void emit_sync(const cs_pulse_t * pulse0);
+
+// One SYNC line per second, for the second of the last pulse 0: after its STAT line, or right after
+// its TRG line when STAT is off.
 static void drain_records(void)
 {
+  static cs_pulse_t pulse0;
+  static bool have_pulse0;
   cs_record_t rec;
   char line[CS_REPORT_MAX_LINE];
   for (int n = 0; n < 8 && cs_ring_pop(&g_ring, &rec); ++n) {
@@ -131,6 +140,179 @@ static void drain_records(void)
     if (len > 0u) {
       emit(line, len);
     }
+    const bool is_pulse0 = rec.type == CS_RECORD_TRG && rec.u.trg.pulse.pulse_idx == 0u;
+    if (is_pulse0) {
+      pulse0 = rec.u.trg.pulse;
+      have_pulse0 = true;
+    }
+    if (CS_SYNC_REPORT_ENABLE && have_pulse0 && (rec.type == CS_RECORD_STAT || (is_pulse0 && !CS_STAT_ENABLE))) {
+      emit_sync(&pulse0);
+    }
+  }
+}
+
+// ---- PTP: servo, and the PTP clock's seconds handed to the trigger grid ----------------------
+//
+// Every Sync from the master gives an offset; the servo steers the board's PTP clock with it. Every
+// main loop iteration reads the PTP clock and TIM2 back to back (cs_xmap). When a PTP second has
+// just begun and the servo is locked, its TIM2 tick goes to the trigger engine, which locks the
+// grid to it as if it were a PPS edge (unless a real PPS is present).
+
+#if CS_PTP_ENABLE
+static cs_ptp_rx_t g_ptp;
+static cs_servo_t g_servo;
+static cs_xmap_t g_xmap;
+static uint32_t g_ptp_steps;  // successful steps of the board's PTP clock
+static bool g_have_master;  // the master being followed
+static cs_ptp_port_id_t g_master;
+static uint32_t g_master_ms;  // time of its last sample
+static bool g_have_sample;  // its last sample
+static cs_ptp_sample_t g_sample;
+static bool g_edge_pending;  // a PTP second boundary waiting to be handed to the trigger engine
+static uint32_t g_edge_tick;
+static uint32_t g_edge_ms;
+
+static bool same_master(const cs_ptp_port_id_t * a, const cs_ptp_port_id_t * b)
+{
+  return a->port == b->port && memcmp(a->clock, b->clock, sizeof(a->clock)) == 0;
+}
+
+static void apply_servo(const cs_servo_out_t * out)
+{
+  if (out->step) {
+    if (cs_eth_ptp_step(out->step_ns)) {
+      g_ptp_steps++;
+    }
+    cs_xmap_reset(&g_xmap);  // its pairs describe the clock before the step
+    g_edge_pending = false;
+  }
+  if (out->set_freq) {
+    cs_eth_ptp_set_freq(out->freq_ppb);
+  }
+}
+
+static void ptp_init_state(void)
+{
+  cs_ptp_rx_init(&g_ptp, CS_PTP_DOMAIN);
+  const cs_servo_cfg_t cfg = {
+    .first_step_ns = CS_PTP_FIRST_STEP_NS,
+    .step_ns = CS_PTP_STEP_NS,
+    .lock_ns = CS_PTP_LOCK_NS,
+    .unlock_ns = CS_PTP_UNLOCK_NS,
+    .lock_count = CS_PTP_LOCK_COUNT,
+    .max_ppb = CS_PTP_MAX_PPB,
+    .holdover_ms = CS_PTP_HOLDOVER_MS,
+    .kp = CS_PTP_KP,
+    .ki = CS_PTP_KI};
+  cs_servo_init(&g_servo, &cfg);
+  cs_xmap_init(&g_xmap, board_tim2_clock_hz());
+}
+
+// Runs in the main loop (from cs_eth_poll_rx) for every PTP message received.
+static void on_ptp_message(const uint8_t * msg, size_t len, bool ts_valid, int64_t ts_ns)
+{
+  cs_ptp_message_t m;
+  cs_ptp_sample_t s;
+  if (!cs_ptp_decode(msg, len, &m) || !cs_ptp_rx_handle(&g_ptp, &m, ts_valid, ts_ns, &s)) {
+    return;
+  }
+  const uint32_t now_ms = HAL_GetTick();
+  // Follow the first master heard; change only after it has been silent for a while.
+  const bool current_gone = g_have_master && now_ms - g_master_ms > CS_PTP_MASTER_TIMEOUT_MS;
+  if (!g_have_master || (current_gone && !same_master(&s.master, &g_master))) {
+    if (g_have_master) {
+      cs_servo_restart(&g_servo);  // a new master: re-acquire (step) onto it
+    }
+    g_have_master = true;
+    g_master = s.master;
+  }
+  if (same_master(&s.master, &g_master)) {
+    g_master_ms = now_ms;
+    cs_servo_out_t out;
+    cs_servo_sample(&g_servo, s.offset_ns - CS_PTP_PATH_DELAY_NS, s.t1_ns, now_ms, &out);
+    apply_servo(&out);
+    g_sample = s;
+    g_have_sample = true;
+    cs_trigger_set_ptp_traceable(s.announced && s.time_traceable);
+  }
+  if (CS_PTP_REPORT_ENABLE) {
+    char line[CS_REPORT_MAX_LINE];
+    const size_t n = cs_report_ptp(line, sizeof(line), &s, g_ptp_steps);
+    if (n > 0u) {
+      emit(line, n);
+    }
+  }
+}
+
+// Every main loop iteration.
+static void ptp_loop(uint32_t now_ms)
+{
+  int64_t ptp_ns;
+  uint32_t tick;
+  uint32_t edge_tick;
+  int64_t edge_sec;
+  if (cs_eth_ptp_cross(&ptp_ns, &tick) && cs_xmap_add(&g_xmap, ptp_ns, tick, &edge_tick, &edge_sec)) {
+    if (CS_PTP_TRIGGER_ENABLE && cs_servo_state(&g_servo) == CS_SERVO_LOCKED) {
+      g_edge_pending = true;
+      g_edge_tick = edge_tick;
+      g_edge_ms = now_ms;
+    }
+  }
+  if (g_edge_pending) {
+    if (now_ms - g_edge_ms > 20u) {
+      g_edge_pending = false;  // not handed over in time (never expected): skip this second
+    } else if (cs_trigger_ptp_edge(g_edge_tick)) {
+      g_edge_pending = false;
+    }
+  }
+}
+
+// Every 100 ms.
+static void ptp_tick(uint32_t now_ms)
+{
+  cs_servo_out_t out;
+  if (cs_servo_poll(&g_servo, now_ms, &out)) {
+    apply_servo(&out);
+  }
+}
+#endif
+
+// ---- SYNC line: the time base of each grid second --------------------------------------------
+
+static void emit_sync(const cs_pulse_t * pulse0)
+{
+  cs_sync_t y;
+  memset(&y, 0, sizeof(y));
+  y.pps_count = pulse0->pps_count;
+  cs_trigger_status_t st;
+  cs_trigger_status(&st);
+  y.source = st.source;
+#if CS_PTP_ENABLE
+  y.ptp_on = g_eth_ok && cs_eth_ptp_ready();
+  int64_t t;
+  if (y.ptp_on && g_have_sample && cs_xmap_to_ptp(&g_xmap, pulse0->tick, &t) && t >= 0) {
+    y.have_ptp_time = true;
+    y.ptp_sec = (t + 500000000LL) / 1000000000LL;
+    y.pulse_err_ns = (int32_t)(t - y.ptp_sec * 1000000000LL);
+  }
+  y.servo = cs_servo_state(&g_servo);
+  y.have_offset = g_have_sample;
+  y.offset_ns = g_servo.last_offset_ns;
+  y.freq_ppb = cs_servo_freq_ppb(&g_servo);
+  y.have_master = g_have_master;
+  memcpy(y.master, g_master.clock, sizeof(y.master));
+  if (g_have_sample && g_sample.announced) {
+    y.announced = true;
+    y.clock_class = g_sample.clock_class;
+    y.time_traceable = g_sample.time_traceable;
+    y.utc_offset_valid = g_sample.utc_offset_valid;
+    y.utc_offset = g_sample.utc_offset;
+  }
+#endif
+  char line[CS_REPORT_MAX_LINE];
+  const size_t n = cs_report_sync(line, sizeof(line), &y);
+  if (n > 0u) {
+    emit(line, n);
   }
 }
 
@@ -252,6 +434,10 @@ int main(void)
     cs_net_mac_from_uid(uid, cfg.mac);
     cs_net_init(&g_net, &cfg);
     g_eth_ok = cs_eth_init(cfg.mac);
+#if CS_PTP_ENABLE
+    ptp_init_state();
+    cs_eth_set_ptp_rx(on_ptp_message);
+#endif
   }
 
   cs_trigger_start(&g_ring, board_tim2_clock_hz());
@@ -266,10 +452,18 @@ int main(void)
       cs_eth_poll_rx(&g_net);
     }
     const uint32_t now_ms = HAL_GetTick();
+#if CS_PTP_ENABLE
+    if (g_eth_ok) {
+      ptp_loop(now_ms);
+    }
+#endif
     if (now_ms - last_tick_ms >= 100u) {
       last_tick_ms = now_ms;
       network_tick(now_ms);
       leds_tick(now_ms);
+#if CS_PTP_ENABLE
+      ptp_tick(now_ms);
+#endif
     }
   }
 }

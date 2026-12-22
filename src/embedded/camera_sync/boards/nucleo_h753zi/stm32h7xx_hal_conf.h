@@ -235,7 +235,11 @@ extern "C"
 
 /* ########################### Ethernet Configuration ######################### */
 #define ETH_TX_DESC_CNT 4U /* number of Ethernet Tx DMA descriptors */
-#define ETH_RX_DESC_CNT 4U /* number of Ethernet Rx DMA descriptors */
+/* 8, not 4: with PTP timestamping each received frame uses two descriptors (frame + context) */
+#define ETH_RX_DESC_CNT 8U /* number of Ethernet Rx DMA descriptors */
+
+/* IEEE 1588 PTP clock and hardware timestamps (camera_sync: port/stm32/eth_port.c, CS_PTP_ENABLE) */
+#define HAL_ETH_USE_PTP
 
 #define ETH_MAC_ADDR0 (0x02UL)
 #define ETH_MAC_ADDR1 (0x00UL)

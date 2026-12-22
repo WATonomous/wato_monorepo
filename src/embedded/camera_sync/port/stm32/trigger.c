@@ -49,6 +49,48 @@ static volatile uint32_t g_stray_strobes;
 
 static volatile uint32_t g_tx_drops;
 
+// ---- Reference selection: PPS input or PTP second boundaries --------------------------------
+// The scheduler takes one stream of second edges. A PPS input that is present (its edges about
+// 1 s apart) is used; otherwise the PTP edges from the main loop. A PPS pin that is not wired, or
+// noise on it, is not "present" and cannot disturb a grid that follows PTP.
+static uint32_t g_tick_hz;
+static uint32_t g_acquire_tol_ticks;  // a PPS interval within this of tick_hz counts as valid
+static uint32_t g_timeout_ticks;  // a reference is gone after this long (CS_PPS_TIMEOUT_MS)
+static uint32_t g_guard_ticks;  // no PTP hand-over this close to a pulse
+static bool g_pps_have;  // last captured PPS edge
+static uint32_t g_pps_last;
+static bool g_pps_valid;  // last PPS edge that came about 1 s after the previous one
+static uint32_t g_pps_valid_tick;
+static bool g_ptp_fed;  // last PTP edge handed to the scheduler
+static uint32_t g_ptp_fed_tick;
+static volatile cs_time_source_t g_last_source;  // source of the last edge the scheduler got
+static volatile bool g_ptp_edge_pending;  // main loop -> interrupt
+static volatile uint32_t g_ptp_edge_tick;
+static volatile bool g_ptp_traceable;
+
+static bool recent(bool have, uint32_t tick, uint32_t now)
+{
+  return have && (uint32_t)(now - tick) <= g_timeout_ticks;
+}
+
+static bool pps_present(uint32_t now)
+{
+  return recent(g_pps_valid, g_pps_valid_tick, now);
+}
+
+static void note_pps_edge(uint32_t cap)
+{
+  if (g_pps_have) {
+    const int64_t dev = (int64_t)(uint32_t)(cap - g_pps_last) - (int64_t)g_tick_hz;
+    if (dev <= (int64_t)g_acquire_tol_ticks && dev >= -(int64_t)g_acquire_tol_ticks) {
+      g_pps_valid = true;
+      g_pps_valid_tick = cap;
+    }
+  }
+  g_pps_have = true;
+  g_pps_last = cap;
+}
+
 static volatile uint32_t * ccr(unsigned ch)
 {
   return &TIM2->CCR1 + (ch - 1u);
@@ -133,6 +175,9 @@ static void on_pulse(void)
   __atomic_store_n(&g_strobe_acc, 0u, __ATOMIC_RELAXED);
   g_window_open = true;
   cs_sched_fired(&g_sched, now, &g_window_pulse);
+  if (g_window_pulse.pps_locked && g_last_source == CS_SOURCE_PTP && !g_ptp_traceable) {
+    g_window_pulse.pps_locked = false;  // on the master's seconds, but those are not real seconds
+  }
   program_oneshot(CH_REPORT, fired + g_window_ticks);
   program_start();
 }
@@ -158,10 +203,50 @@ void TIM2_IRQHandler(void)
   if ((sr & CC_FLAG(CH_PPS)) != 0u) {
     const uint32_t cap = *ccr(CH_PPS);
     TIM2->SR = ~(CC_FLAG(CH_PPS) | CC_OVERCAPTURE(CH_PPS));
-    if (cs_sched_pps(&g_sched, cap, TIM2->CNT)) {
-      program_start();
+    note_pps_edge(cap);
+    const uint32_t now = TIM2->CNT;
+    // While the grid follows PTP, edges from a PPS input that is not present are ignored.
+    if (pps_present(now) || !recent(g_ptp_fed, g_ptp_fed_tick, now)) {
+      g_last_source = CS_SOURCE_PPS;
+      if (cs_sched_pps(&g_sched, cap, now)) {
+        program_start();
+      }
     }
   }
+  // A PTP second boundary from the main loop (cs_trigger_ptp_edge pends this interrupt).
+  if (__atomic_load_n(&g_ptp_edge_pending, __ATOMIC_ACQUIRE)) {
+    const uint32_t tick = g_ptp_edge_tick;
+    __atomic_store_n(&g_ptp_edge_pending, false, __ATOMIC_RELEASE);
+    const uint32_t now = TIM2->CNT;
+    if (!pps_present(now)) {
+      g_ptp_fed = true;
+      g_ptp_fed_tick = tick;
+      g_last_source = CS_SOURCE_PTP;
+      if (cs_sched_pps(&g_sched, tick, now)) {
+        program_start();
+      }
+    }
+  }
+}
+
+bool cs_trigger_ptp_edge(uint32_t tick)
+{
+  if (__atomic_load_n(&g_ptp_edge_pending, __ATOMIC_ACQUIRE)) {
+    return false;
+  }
+  // The scheduler work runs in the timer interrupt and would delay a pulse due meanwhile.
+  if ((int32_t)(*ccr(CH_START) - TIM2->CNT) < (int32_t)g_guard_ticks) {
+    return false;
+  }
+  g_ptp_edge_tick = tick;
+  __atomic_store_n(&g_ptp_edge_pending, true, __ATOMIC_RELEASE);
+  NVIC_SetPendingIRQ(TIM2_IRQn);
+  return true;
+}
+
+void cs_trigger_set_ptp_traceable(bool traceable)
+{
+  g_ptp_traceable = traceable;
 }
 
 void cs_trigger_exti_irq(void)
@@ -299,6 +384,10 @@ void cs_trigger_start(cs_ring_t * ring, uint32_t tick_hz)
   cs_sched_init(&g_sched, &cfg, TIM2->CNT);
   g_width_ticks = cs_sched_us_to_ticks(&g_sched, CS_TRIG_PULSE_US);
   g_window_ticks = cs_sched_us_to_ticks(&g_sched, CS_STROBE_WINDOW_US);
+  g_tick_hz = tick_hz;
+  g_acquire_tol_ticks = (uint32_t)(((uint64_t)tick_hz * CS_PPS_ACQUIRE_TOL_PPM) / 1000000u);
+  g_timeout_ticks = (uint32_t)(((uint64_t)tick_hz * CS_PPS_TIMEOUT_MS) / 1000u);
+  g_guard_ticks = cs_sched_us_to_ticks(&g_sched, CS_RESCHEDULE_GUARD_US);
 
   program_start();
   TIM2->DIER = CC_FLAG(CH_START) | CC_FLAG(CH_END) | CC_FLAG(CH_REPORT) | CC_FLAG(CH_PPS);
@@ -321,6 +410,7 @@ void cs_trigger_count_tx_drop(void)
 void cs_trigger_status(cs_trigger_status_t * out)
 {
   out->state = cs_sched_state(&g_sched);
+  out->source = out->state == CS_SYNC_LOCKED ? g_last_source : CS_SOURCE_NONE;
   out->pps_edges = g_sched.stats.pps_edges;
   out->problems = g_tx_drops + g_sched.stats.skipped_pulses + g_sched.stats.pps_glitches;
 }

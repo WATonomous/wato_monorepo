@@ -56,7 +56,7 @@ TRG,1,<seq>,<pps_count>,<pulse_idx>,<pps_locked>,<strobe_mask>*XX
 | `seq` | uint32, decimal | +1 on every pulse. 0 after the board boots. Wraps at 2^32. |
 | `pps_count` | uint32, decimal | Seconds counted by the board since boot: +1 on each PPS edge, or every `pulses_per_second` pulses while PPS is lost. |
 | `pulse_idx` | decimal, 0 to `pulses_per_second` - 1 | Pulse index within the current second. 0 is the pulse fired on the PPS edge. |
-| `pps_locked` | `0` or `1` | 1 if the pulse train is currently locked to PPS. |
+| `pps_locked` | `0` or `1` | 1 if the pulse train is currently locked to real seconds: to PPS, or (firmware 1.2.0) to PTP from a master whose time is traceable. |
 | `strobe_mask` | 3 hex digits, or `---` | Bit k set = strobe input STB(k+1) saw a camera start exposing for this pulse. `FFF` = all 12. `---` if the firmware doesn't measure strobes. |
 
 Numbers are plain decimal: no sign, spaces or `0x` prefix.
@@ -76,8 +76,9 @@ BOOT,1,<fw_version>*XX
 ### Other line types
 
 Lines of any other type (for example `STAT`, planned for firmware health:
-[open item F2](open_items.md#f-deferred-from-pr-1)) are counted and ignored, so newer firmware can
-add line types without breaking the node.
+[open item F2](open_items.md#f-deferred-from-pr-1), the firmware's diagnostic `PTP` offset
+measurement, or `SYNC`, the PTP time of each grid second) are counted and ignored, so newer
+firmware can add line types without breaking the node.
 
 ## Examples
 

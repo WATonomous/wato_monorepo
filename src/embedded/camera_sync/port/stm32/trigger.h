@@ -13,7 +13,8 @@
 // limitations under the License.
 
 // Trigger engine: TIM2 (32-bit, free-running at the timer clock) times everything.
-//   PPS channel      input capture of the PPS edge (hardware latch, exact tick)
+//   PPS channel      input capture of the PPS edge (hardware latch, exact tick); without PPS, the
+//                    main loop supplies the PTP clock's second boundaries instead (cs_trigger_ptp_edge)
 //   START channel    compare at the next pulse: set every trigger output in one BSRR write
 //   END channel      compare at pulse + width: clear the outputs
 //   REPORT channel   compare at pulse + strobe window: hand the TRG record to the main loop
@@ -45,8 +46,21 @@ extern "C"
   // Counted by the main loop for report lines it could not send; included in STAT.
   void cs_trigger_count_tx_drop(void);
 
+  // A second of the board's PTP clock began at TIM2 tick `tick` (main loop, from cs_xmap). The
+  // timer interrupt hands it to the scheduler as a PPS edge, unless a real PPS signal is present
+  // (PPS wins). Returns false, and the caller tries again on the next loop, while a pulse is due
+  // within CS_RESCHEDULE_GUARD_US or the previous edge is still waiting: the hand-over never
+  // delays a pulse.
+  bool cs_trigger_ptp_edge(uint32_t tick);
+
+  // Whether the PTP master's time is traceable (its Announce says so, e.g. GPS with a fix). While
+  // the grid follows PTP, pulses are reported pps_locked = 1 only if it is: a free-running master's
+  // seconds are not real seconds.
+  void cs_trigger_set_ptp_traceable(bool traceable);
+
   typedef struct
   {
+    cs_time_source_t source;  // what the grid is locked to (NONE unless state is LOCKED)
     cs_sync_state_t state;
     uint32_t pps_edges;
     uint32_t problems;  // drops + skips + glitches: the fault LED lights when it changes
