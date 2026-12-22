@@ -14,7 +14,6 @@
 
 #include "eidos_scan2d/scan2d_factor.hpp"
 
-#include <gtsam/inference/Symbol.h>
 #include <gtsam/nonlinear/Values.h>
 #include <gtsam/slam/BetweenFactor.h>
 #include <pcl/point_cloud.h>
@@ -95,10 +94,6 @@ Scan2DFactor::~Scan2DFactor()
   if (loops_csv_) std::fclose(loops_csv_);
 }
 
-// ==========================================================================
-// Lifecycle
-// ==========================================================================
-
 void Scan2DFactor::onInitialize()
 {
   const std::string p = name_ + ".";
@@ -119,12 +114,10 @@ void Scan2DFactor::onInitialize()
   debug_edges_file_ = declareParameterOnce(node_, p + "debug_edges_file", debug_edges_file_);
   debug_loops_file_ = declareParameterOnce(node_, p + "debug_loops_file", debug_loops_file_);
   graph_sync_timeout_ = declareParameterOnce(node_, p + "graph_sync_timeout", graph_sync_timeout_);
-  // In TF mode the odometry is not received here; an outage shows as scans that cannot be placed.
   monitor_.configure(declareParameterOnce(node_, p + "tracking_lost.timeout", 2.0), !odom_topic_.empty());
 
   declareGraphParameters();
 
-  // A smaller odometry jump stays inside the sequential matcher's window, which corrects it.
   odom_continuity_.configure(0.5 * g.sequential.search_space_dimension, g.sequential.coarse_search_angle_offset);
 
   node_->get_parameter("frames.base_link", base_link_frame_);
@@ -210,7 +203,7 @@ void Scan2DFactor::declareGraphParameters()
     declareParameterOnce(node_, p + "loop_search_maximum_distance", g.loop_search_maximum_distance);
   g.loop_match_minimum_chain_size =
     declareParameterOnce(node_, p + "loop_match_minimum_chain_size", g.loop_match_minimum_chain_size);
-  // This and the two penalties below are squared by setSlamToolboxVariances(), as slam_toolbox does.
+  // Q41: this and the two penalties below are squared by setSlamToolboxVariances().
   const double loop_max_coarse = declareParameterOnce(node_, p + "loop_match_maximum_variance_coarse", 3.0);
   g.loop_match_minimum_response_coarse =
     declareParameterOnce(node_, p + "loop_match_minimum_response_coarse", g.loop_match_minimum_response_coarse);
@@ -236,7 +229,6 @@ void Scan2DFactor::declareGraphParameters()
   s.minimum_angle_penalty = declareParameterOnce(node_, p + "minimum_angle_penalty", 0.9);
   s.minimum_distance_penalty = declareParameterOnce(node_, p + "minimum_distance_penalty", 0.5);
   s.use_response_expansion = declareParameterOnce(node_, p + "use_response_expansion", true);
-  // The loop matcher shares the angle settings; its penalties are unused (match() is called without them).
   scan2d::setSlamToolboxVariances(g, distance_penalty, angle_penalty, loop_max_coarse);
   l.fine_search_angle_offset = s.fine_search_angle_offset;
   l.coarse_search_angle_offset = s.coarse_search_angle_offset;
@@ -245,7 +237,6 @@ void Scan2DFactor::declareGraphParameters()
   l.minimum_distance_penalty = s.minimum_distance_penalty;
   l.use_response_expansion = s.use_response_expansion;
 
-  // These become a noise sigma, a divisor or a step: fail the configure instead of dividing by zero later.
   const auto require_positive = [&p](const std::string & param, double value) {
     if (!std::isfinite(value) || value <= 0.0) {
       throw std::invalid_argument(p + param + " must be finite and > 0, got " + std::to_string(value));
@@ -262,7 +253,6 @@ void Scan2DFactor::declareGraphParameters()
   require_positive("coarse_angle_resolution", s.coarse_angle_resolution);
   require_positive("fine_search_angle_offset", s.fine_search_angle_offset);
   require_positive("max_laser_range", max_laser_range_);
-  // Grid sizes, smear limits and window / resolution ratios (the range is clamped to range_max later).
   {
     auto check = g;
     check.sequential.range_threshold = max_laser_range_;
@@ -298,8 +288,7 @@ void Scan2DFactor::checkKernelName(const char * param, std::string & kernel) con
 void Scan2DFactor::checkLoopChainSpacing()
 {
   const auto & g = graph_cfg_;
-  // A chain of N keyframes spans (N - 1) spacings and must fit in a disc of the search radius around the new
-  // keyframe. The spacing depends on the keyframe gate and the speed (keyframeSpacingSpeedRanges).
+  // A chain of N keyframes spans (N - 1) spacings and must fit in a disc of the search radius around the new keyframe.
   const bool two_stage = g.keyframe_gate == scan2d::KeyframeGate::kTwoStage;
   const double min_spacing =
     (two_stage ? (g.minimum_time_interval > 0.0 ? 1.0 : 2.0 * std::sqrt(0.8)) : std::sqrt(0.8)) *
@@ -317,7 +306,6 @@ void Scan2DFactor::checkLoopChainSpacing()
         min_spacing,
         g.link_scan_maximum_distance);
     }
-    // Steady speeds at which loop chains fit, and what to change when the running keyframe spacing is too wide.
     const auto ranges = scan2d::keyframeSpacingSpeedRanges(g, max_loop_spacing_);
     std::string speeds;
     for (const auto & [lo, hi] : ranges) {
@@ -333,7 +321,6 @@ void Scan2DFactor::checkLoopChainSpacing()
     } else {
       loop_spacing_advice_ = "loop chains fit at speeds " + speeds + " m/s";
       if (ranges.front().first > 0.0 || ranges.size() > 1) {
-        // Only the two-stage gate leaves slow speeds out.
         loop_spacing_advice_ += ranges.size() > 1 ? "; at " + num(ranges[0].second) + "-" + num(ranges[1].first)
                                                   : "; below " + num(ranges[0].first);
         loop_spacing_advice_ +=
@@ -374,8 +361,7 @@ void Scan2DFactor::checkLoopChainSpacing()
 
 void Scan2DFactor::activate()
 {
-  // Every activation starts a new SLAM session with a new graph, so nothing of the previous one may survive. The
-  // worker is stopped here, and the SLAM timer only starts after all plugins are activated.
+  // The worker is stopped here, and the SLAM timer starts only after all plugins are activated.
   resetSession();
   if (map_manager_->hasPriorMap()) {
     // Backstop: checkConfiguration() normally fails the activation before this.
@@ -409,7 +395,7 @@ void Scan2DFactor::deactivate()
 
 bool Scan2DFactor::createsStates() const
 {
-  return true;  // every keyframe becomes a state (produceFactor() sets result.timestamp)
+  return true;
 }
 
 std::vector<std::string> Scan2DFactor::checkConfiguration(bool prior_map_loaded) const
@@ -422,8 +408,8 @@ std::vector<std::string> Scan2DFactor::checkConfiguration(bool prior_map_loaded)
 
 void Scan2DFactor::onCleanup()
 {
-  // Nothing of this plugin may start once this returns. deactivate() has normally stopped the worker already
-  // (not when the node is torn down while active); the subscription callbacks are bound to this.
+  // deactivate() does not run when the node is torn down while active, and the subscription callbacks are bound to
+  // this.
   active_ = false;
   running_ = false;
   queue_cv_.notify_all();
@@ -476,20 +462,20 @@ void Scan2DFactor::resetSession()
 
 void Scan2DFactor::onTrackingBegin(const gtsam::Pose3 & pose)
 {
-  // Backstop for checkConfiguration(): stay idle rather than build a map in the wrong frame on top of a loaded one.
+  // Backstop for checkConfiguration().
   const bool prior_map = map_manager_->hasPriorMap();
   if (prior_map) {
     RCLCPP_ERROR(node_->get_logger(), "[%s] prior map loaded: no states are created in this session", name_.c_str());
   }
-  // A new graph knows no key issued before: drop the id -> key map and everything in flight. The worker drops its
-  // scan graph when it sees the new session; produceFactor() discards keyframes it finishes for the old one.
+  // The worker drops its scan graph when it sees the new session; produceFactor() discards keyframes it finishes for
+  // the old one.
   std::uint64_t session = 0;
   {
     std::lock_guard<std::mutex> lock(session_mtx_);
     initial_pose_ = toPose2(pose);
     prior_map_session_ = prior_map;
     session = ++session_;
-    clearMapPose();  // the last session's pose is no output of this one (publishPose() drops late ones)
+    clearMapPose();
   }
   {
     std::lock_guard<std::mutex> lock(out_mtx_);
@@ -533,10 +519,6 @@ void Scan2DFactor::scanSkipped(const char * reason)
   monitor_.scanSkipped(reason);
 }
 
-// ==========================================================================
-// Input
-// ==========================================================================
-
 void Scan2DFactor::scanCallback(const sensor_msgs::msg::LaserScan::SharedPtr msg)
 {
   if (!active_) return;
@@ -567,7 +549,7 @@ void Scan2DFactor::odometryCallback(const nav_msgs::msg::Odometry::SharedPtr msg
   if (event == scan2d::OdometryContinuity::Event::kNonFinite || event == scan2d::OdometryContinuity::Event::kNotNewer) {
     return;
   }
-  if (!odom_samples_.empty() && t <= odom_samples_.back().first) {  // time jumped backwards
+  if (!odom_samples_.empty() && t <= odom_samples_.back().first) {
     odom_back_from_ = std::max(odom_samples_.back().first, odom_back_from_.value_or(t));
     odom_samples_.clear();
   }
@@ -609,8 +591,7 @@ std::optional<gtsam::Pose2> Scan2DFactor::odometryAt(double t)
 {
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(transform_timeout_);
   if (odom_topic_.empty()) {
-    // TF mode: poll the buffer without its own timeout, which runs on the ROS clock and never expires while a
-    // bag's /clock is paused. Bounded by a steady-clock deadline and running_, like topic mode.
+    // The TF buffer's own timeout runs on the ROS clock and never expires while a bag's /clock is paused.
     const tf2::TimePoint when = tf2::timeFromSec(t);
     while (running_) {
       try {
@@ -619,7 +600,6 @@ std::optional<gtsam::Pose2> Scan2DFactor::odometryAt(double t)
         p.position.x = tf.transform.translation.x;
         p.position.y = tf.transform.translation.y;
         p.orientation = tf.transform.rotation;
-        // Looked up once per scan: after a scan outage the step says nothing about the source, so it is not checked.
         gtsam::Pose2 pose;
         std::lock_guard<std::mutex> lock(odom_mtx_);
         const auto event = odom_continuity_.add(t, toPose2(p), pose, kMaxTfStepSec);
@@ -628,8 +608,7 @@ std::optional<gtsam::Pose2> Scan2DFactor::odometryAt(double t)
         return pose;
       } catch (const tf2::TransformException &) {
       }
-      // Waiting only helps while the odometry has not reached the scan time. If it has, the scan is older than
-      // the TF cache (or falls in a gap): give up at once so a backlog of old scans drains quickly.
+      // Once the odometry has passed the scan time, the scan is older than the TF cache or falls in a gap.
       try {
         const auto latest = tf_->lookupTransform(odom_frame_, base_link_frame_, tf2::TimePointZero);
         if (toSec(latest.header.stamp) >= t) return std::nullopt;
@@ -641,7 +620,6 @@ std::optional<gtsam::Pose2> Scan2DFactor::odometryAt(double t)
     }
     return std::nullopt;
   }
-  // Topic mode: wait (bounded) until the odometry covers the scan time, then interpolate.
   while (running_) {
     {
       std::lock_guard<std::mutex> lock(odom_mtx_);
@@ -660,8 +638,6 @@ std::optional<gtsam::Pose2> Scan2DFactor::odometryAt(double t)
     if (std::chrono::steady_clock::now() > deadline) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
-  // The odometry never reached the scan time: where the vehicle was then is unknown, as in a gap. The newest sample
-  // is older than the scan by an unknown part of the motion, so it is not used in its place.
   return std::nullopt;
 }
 
@@ -697,7 +673,6 @@ bool Scan2DFactor::resolveExtrinsic(const sensor_msgs::msg::LaserScan & msg)
   try {
     graph_ = std::make_unique<scan2d::ScanGraph2D>(cfg, base_to_sensor_);
   } catch (const std::exception & ex) {
-    // E.g. a scan with range_max <= 0: no grid can be built for it. Also a grid that cannot be allocated.
     RCLCPP_ERROR_THROTTLE(
       node_->get_logger(), *node_->get_clock(), 10000, "[%s] cannot match these scans: %s", name_.c_str(), ex.what());
     return false;
@@ -717,10 +692,6 @@ bool Scan2DFactor::resolveExtrinsic(const sensor_msgs::msg::LaserScan & msg)
   return true;
 }
 
-// ==========================================================================
-// Worker
-// ==========================================================================
-
 void Scan2DFactor::workerLoop()
 {
   while (running_) {
@@ -737,10 +708,8 @@ void Scan2DFactor::workerLoop()
     try {
       processScan(*msg);
     } catch (const std::exception & ex) {
-      // E.g. std::bad_alloc while matching, or a stamp rclcpp::Time cannot hold. An exception that leaves this thread
-      // would end the whole node: the scan is dropped instead. If the scan graph took the scan as a keyframe that
-      // was never handed to the SLAM loop, later keyframes would link to a state that does not exist, so mapping
-      // stops for this session (and tracking lost is reported).
+      // An exception that leaves this thread ends the node. A keyframe the scan graph took but never handed over
+      // would leave later edges without a state, so mapping stops for this session.
       ++n_failed_;
       graph_failed_ = graph_ && static_cast<int>(graph_->scans().size()) != last_emitted_id_ + 1;
       RCLCPP_ERROR_THROTTLE(
@@ -761,10 +730,9 @@ void Scan2DFactor::workerLoop()
 bool Scan2DFactor::timeWentBack(double t)
 {
   if (!scan_time_back_) return false;
-  // Scans are skipped until their stamps pass the newest used one again. Then the odometry since that scan is the
-  // vehicle's motion, unless it jumped: in a looped bag the jump was rebased, and the pose at the end of the next pass
-  // is off by the bag's start-to-end displacement. On a live vehicle a jump is a source that restarted, and the rebased
-  // odometry is right. In TF mode nothing tells whether the odometry jumped, as the TF buffer mixes both time lines.
+  // Scans are skipped until their stamps pass the newest used one again. The session ends instead in TF mode, where
+  // the TF buffer mixes both time lines, and when the odometry of a replay jumped: the rebased jump would put the next
+  // pass off by the bag's start-to-end displacement. On a live vehicle a jump is a restarted source.
   const bool tf_mode = odom_topic_.empty();
   const bool live = !node_->get_clock()->ros_time_is_active() && std::abs(node_->now().seconds() - t) < kLiveStampSec;
   bool odom_jumped = false;
@@ -795,8 +763,6 @@ bool Scan2DFactor::stampUsable(double t)
   const bool late = newest_scan_time_ && t < *newest_scan_time_ - scan2d::kTimeBackSec;
   if (late_scan_ && t <= *newest_scan_time_) scan_time_back_ = true;
   late_scan_ = late;
-  // No scan is matched into the past. After a clock step back of less than kTimeBackSec the stamps only have to pass
-  // the newest used one; the odometry is followed across the step.
   if (newest_scan_time_ && t <= *newest_scan_time_ && !scan_time_back_) {
     scanSkipped("scan not newer than the newest used one");
     return false;
@@ -811,12 +777,9 @@ bool Scan2DFactor::stampUsable(double t)
 std::shared_ptr<scan2d::Scan> Scan2DFactor::convertScan(
   const sensor_msgs::msg::LaserScan & msg, const gtsam::Pose2 & odom, std::vector<std::size_t> & used)
 {
-  // Readings -> points in the planar sensor frame in counter-clockwise order (and the base frame, for the
-  // stored cloud). The order is taken per message from the mounting and the sign of angle_increment.
   auto scan = std::make_shared<scan2d::Scan>();
   scan->time = toSec(msg.header.stamp);
   scan->odom_pose = odom;
-  // The keyframe gate compares integer nanoseconds; scan->time has lost the last ~240 of them.
   scan->stamp_ns = static_cast<std::int64_t>(msg.header.stamp.sec) * 1000000000LL + msg.header.stamp.nanosec;
   const double threshold = scan2d::rangeThreshold(max_laser_range_, msg.range_min, msg.range_max);
   if (laser_frame_.empty() && msg.header.frame_id != scan_frame_) {
@@ -843,7 +806,6 @@ std::shared_ptr<scan2d::Scan> Scan2DFactor::convertScan(
   }
   scan->points = scan2d::scanToPoints(
     msg.ranges, msg.angle_min, msg.angle_increment, msg.range_min, threshold, *T_base_laser_, base_to_sensor_, &used);
-  // Without enough of them nothing can be matched: such a scan places nothing, whatever the odometry says.
   const auto minimum_points = static_cast<std::size_t>(std::max(1, graph_cfg_.sequential_match_minimum_points));
   if (scan->points.size() < minimum_points) {
     RCLCPP_WARN_THROTTLE(
@@ -882,8 +844,6 @@ pcl::PointCloud<PointType>::Ptr Scan2DFactor::baseCloud(
 
 void Scan2DFactor::waitForOptimizedPoses()
 {
-  // Like slam_toolbox, never match against a map the back end has not finished correcting: wait (bounded)
-  // until the newest keyframe handed to the graph has come back optimised, then apply those poses.
   applyPendingPoses();
   if (graph_sync_timeout_ > 0.0 && last_optimized_id_ < last_emitted_id_) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(graph_sync_timeout_);
@@ -909,7 +869,7 @@ void Scan2DFactor::processScan(const sensor_msgs::msg::LaserScan & msg)
     session = session_;
   }
   if (session != worker_session_) {
-    resetScanGraph();  // a new tracking session: start a new scan graph at its initial pose
+    resetScanGraph();
     worker_session_ = session;
   }
   if (prior_map) {
@@ -944,14 +904,14 @@ void Scan2DFactor::processScan(const sensor_msgs::msg::LaserScan & msg)
     return;
   }
   {
-    // The scan and the odometry are past the odometry's own step back too: a later jump has nothing to do with it.
+    // The scan and the odometry are past the odometry's own step back, so a later jump is unrelated to it.
     std::lock_guard<std::mutex> lock(odom_mtx_);
     if (odom_back_from_ && t > *odom_back_from_ && odom_samples_.back().first > *odom_back_from_) {
       odom_back_from_.reset();
       odom_jump_after_back_.reset();
     }
   }
-  keyframe_meter_.addScan(t, *odom);  // every scan, so the spacing WARN's speed leaves out standstill
+  keyframe_meter_.addScan(t, *odom);
 
   std::vector<std::size_t> used;
   const auto scan = convertScan(msg, *odom, used);
@@ -981,7 +941,7 @@ void Scan2DFactor::processScan(const sensor_msgs::msg::LaserScan & msg)
     std::lock_guard<std::mutex> lock(out_mtx_);
     out_queue_.push_back(std::move(kf));
   }
-  // tick_mode on_data: the node runs a tracking step for this keyframe at once (ticket 0 in the timer modes).
+  // tick_mode on_data: the node runs a tracking step for this keyframe at once. Ticket 0 in the timer modes.
   const std::uint64_t step = requestStep();
   last_emitted_id_ = result->id;
   ++n_keyframes_;
@@ -1008,8 +968,7 @@ void Scan2DFactor::processScan(const sensor_msgs::msg::LaserScan & msg)
   const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   last_ms_ = ms;
   if (ms > max_ms_) max_ms_ = ms;
-  // Match the next scan only after that step optimised the keyframe, so that a replay gives the same keyframes at any
-  // playback rate. No lock may be held here.
+  // Waiting for the step makes a replay give the same keyframes at any playback rate. No lock may be held here.
   if (step != 0 && graph_sync_timeout_ > 0.0) {
     waitForStep(step, std::chrono::milliseconds(static_cast<int64_t>(graph_sync_timeout_ * 1000.0)));
   }
@@ -1044,10 +1003,6 @@ void Scan2DFactor::applyPendingPoses()
   for (const auto & kv : *poses) newest = std::max(newest, kv.first);
   last_optimized_id_ = std::max(last_optimized_id_, newest);
 }
-
-// ==========================================================================
-// Graph interface (SLAM thread)
-// ==========================================================================
 
 gtsam::SharedNoiseModel Scan2DFactor::noiseFor(const scan2d::Edge & e) const
 {
@@ -1122,10 +1077,6 @@ void Scan2DFactor::onOptimizationComplete(const gtsam::Values & values, bool /*g
   pending_poses_ = std::move(poses);
 }
 
-// ==========================================================================
-// Output
-// ==========================================================================
-
 void Scan2DFactor::publishPose(const gtsam::Pose2 & pose, const rclcpp::Time & stamp)
 {
   const gtsam::Pose3 p3 = toPose3(pose);
@@ -1133,7 +1084,7 @@ void Scan2DFactor::publishPose(const gtsam::Pose2 & pose, const rclcpp::Time & s
     std::lock_guard<std::mutex> lock(session_mtx_);
     if (worker_session_ != session_) return;  // a new session began while this scan was matched
     setMapPose(p3, stamp.seconds());
-    // Only now: tracking lost must not end while the graph-sync wait or the matching still leaves the old pose.
+    // Not earlier, so that tracking lost does not end while the output is still the old pose.
     std::lock_guard<std::mutex> monitor_lock(monitor_mtx_);
     monitor_.scanUsed(node_->now().seconds(), stamp.seconds());
   }

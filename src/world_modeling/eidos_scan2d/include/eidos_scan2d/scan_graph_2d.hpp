@@ -262,11 +262,6 @@ public:
     return scans_;
   }
 
-  const GraphConfig & config() const
-  {
-    return cfg_;
-  }
-
 private:
   using ScanPtr = std::shared_ptr<Scan>;
 
@@ -324,7 +319,6 @@ private:
   std::set<std::pair<int, int>> edge_set_;  ///< (from, to) of every edge
   std::vector<Eigen::Vector2d> mean_point_;  ///< per scan id: mean of its points in the sensor frame
 
-  // Gate state
   bool gate_first_ = true;
   std::int64_t gate_stamp_ns_ = 0;
   gtsam::Pose2 gate_pose_;  ///< odometry pose of the last scan that passed the travel and time gate

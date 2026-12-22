@@ -148,12 +148,10 @@ private:
   /// Drop the worker-owned scan graph and its bookkeeping. Worker thread, or worker stopped.
   void resetScanGraph();
 
-  // ---- ROS ----
   rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
 
-  // ---- Parameters ----
   std::string scan_topic_ = "/scan";
   std::string odom_topic_ = "";
   std::string odom_frame_ = "odom";
@@ -173,7 +171,7 @@ private:
   std::string debug_loops_file_ = "";  ///< if set, every loop-closure attempt is appended to this CSV (analysis)
   scan2d::GraphConfig graph_cfg_;
 
-  // ---- Scan queue (callback -> worker) ----
+  // Scan queue, from the scan callback to the worker.
   std::mutex queue_mtx_;
   std::condition_variable queue_cv_;
   std::deque<sensor_msgs::msg::LaserScan::SharedPtr> queue_;
@@ -181,7 +179,7 @@ private:
   std::atomic<bool> running_{false};
   std::atomic<bool> active_{false};
 
-  // ---- Odometry (samples: topic mode only) ----
+  // Odometry; samples in topic mode only.
   std::mutex odom_mtx_;
   std::deque<std::pair<double, gtsam::Pose2>> odom_samples_;
   scan2d::OdometryContinuity odom_continuity_;  ///< guarded by odom_mtx_
@@ -189,11 +187,11 @@ private:
   std::optional<double> odom_back_from_;
   std::optional<double> odom_jump_after_back_;  ///< stamp of the first jump since then; guarded by odom_mtx_
 
-  // ---- Tracking health (trackingLost) ----
+  // Tracking health, for trackingLost().
   mutable std::mutex monitor_mtx_;
   mutable scan2d::InputMonitor monitor_;  ///< guarded by monitor_mtx_
 
-  // ---- Worker-owned mapping state ----
+  // Owned by the worker.
   std::unique_ptr<scan2d::ScanGraph2D> graph_;
   std::optional<gtsam::Pose3> T_base_laser_;
   gtsam::Pose2 base_to_sensor_;
@@ -203,14 +201,14 @@ private:
   bool late_scan_ = false;  ///< the last scan was > 1 s behind the newest used one: late, or a step back began
   bool graph_failed_ = false;  ///< processing failed after the scan graph took a keyframe: idle until the next session
 
-  // ---- Session start (SLAM thread -> worker) ----
+  // Session start, from the SLAM thread to the worker.
   std::mutex session_mtx_;
   std::optional<gtsam::Pose2> initial_pose_;  ///< set by onTrackingBegin; unset until this session tracks
   bool prior_map_session_ = false;  ///< a prior map was loaded when tracking began: create no states
   std::uint64_t session_ = 0;  ///< tracking sessions begun (onTrackingBegin); guarded by session_mtx_
   std::uint64_t worker_session_ = 0;  ///< worker-owned: session the scan graph belongs to
 
-  // ---- Optimised poses (SLAM thread -> worker) ----
+  // Optimised poses, from the SLAM thread to the worker.
   std::mutex poses_mtx_;
   std::optional<std::unordered_map<int, gtsam::Pose2>> pending_poses_;
   int last_emitted_id_ = -1;  ///< worker-owned: newest keyframe id handed to the SLAM thread
@@ -219,7 +217,7 @@ private:
   double max_loop_spacing_ = 0.0;  ///< keyframe spacing above which no loop chain fits (0 = no limit)
   std::string loop_spacing_advice_;  ///< what to change when the keyframe spacing exceeds max_loop_spacing_
 
-  // ---- Keyframes (worker -> SLAM thread) and id <-> key map ----
+  // Keyframes from the worker to the SLAM thread, and the map from keyframe id to key.
   std::mutex out_mtx_;
   std::deque<Keyframe> out_queue_;
   std::unordered_map<int, gtsam::Key> keys_;
@@ -227,7 +225,6 @@ private:
   std::FILE * edges_csv_ = nullptr;
   std::FILE * loops_csv_ = nullptr;  ///< worker-owned
 
-  // ---- Stats ----
   std::atomic<std::size_t> n_scans_{0}, n_keyframes_{0}, n_loops_{0}, n_near_links_{0}, n_dropped_{0}, n_no_odom_{0},
     n_sync_timeouts_{0}, n_unlinked_loops_{0}, n_seq_fallbacks_{0}, n_seq_researches_{0}, n_odom_jumps_{0},
     n_odom_non_finite_{0}, n_failed_{0};

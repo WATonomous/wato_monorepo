@@ -51,9 +51,8 @@ struct MatcherConfig
   double minimum_distance_penalty = 0.5;
   double minimum_angle_penalty = 0.9;
   bool use_response_expansion = true;  ///< widen the heading search when nothing matched
-  /// Anti-aliasing: score against the grid max-filtered over half a coarse position step, so that the score does
-  /// not depend on where the true pose falls between two coarse positions. A refined match on this grid takes its
-  /// position covariance from one more coarse pass around the guess, with the headings centred on the refined one.
+  /// Score against the grid max-filtered over half a coarse position step. A refined match then takes its position
+  /// covariance from one more coarse pass around the guess, with the headings centred on the refined one.
   bool max_pool_grid = false;
 };
 
@@ -136,11 +135,6 @@ public:
     bool penalize,
     bool refine,
     const gtsam::Pose2 * penalty_centre = nullptr);
-
-  const MatcherConfig & config() const
-  {
-    return cfg_;
-  }
 
   const Geometry & geometry() const
   {

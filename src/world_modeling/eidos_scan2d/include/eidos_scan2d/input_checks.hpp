@@ -100,8 +100,8 @@ public:
       behind_ = false;
       const bool back = dt <= 0.0;
       if (back) event = Event::kTimeBack;
-      // The second sample has no motion to compare with. A step back in time hides how long the step took: as long as
-      // the last ones, on average (a clock set back while driving). In a looped bag the source is back at its start.
+      // The second sample has no motion to compare with. After a step back in time the step's duration is unknown,
+      // so the mean recent step is expected.
       if (dt <= max_gap && (back || recent_.size() > 1)) {
         const gtsam::Pose2 expected = back ? motionOfOneStep() : motion(dt);
         const gtsam::Pose2 step = last_raw_.between(raw);
