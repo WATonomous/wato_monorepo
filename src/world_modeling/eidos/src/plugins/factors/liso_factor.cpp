@@ -1274,10 +1274,10 @@ void LisoFactor::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
   const Eigen::Vector3d gyro(msg->angular_velocity.x, msg->angular_velocity.y, msg->angular_velocity.z);
   const Eigen::Vector3d accel(msg->linear_acceleration.x, msg->linear_acceleration.y, msg->linear_acceleration.z);
   liso::ImuSample sample{current_time, R_base_imu_ * gyro};
-  // Not turned by the imu_frame TF: an INS reports its gravity-free acceleration along the vehicle's axes.
+  // Turned by the imu_frame TF like the rate: both fields of one message share its axes.
   // covariance[0] -1 means the IMU reports none.
   if (guess_imu_acceleration_ && accel.allFinite() && msg->linear_acceleration_covariance[0] >= 0.0) {
-    sample.acceleration = accel;
+    sample.acceleration = R_base_imu_ * accel;
   }
   // Turned by the TF even where an INS reports the vehicle's own attitude: the poses LISO estimates are in the
   // LiDAR's base_link, which hangs on the same extrinsics as imu_link

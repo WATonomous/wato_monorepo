@@ -62,7 +62,7 @@ Per keyframe it stores two clouds in base_link, which are saved with the map: `l
 | `guess.odom_topic` | string | `""` | `nav_msgs/Odometry` of base_link (e.g. wheel odometry) for the translation of the guess. Empty: the velocity of the last matches. Never use LISO's own odometry or a filter fed by it. |
 | `guess.odom_max_gap` | double | `0.5` | With a longer gap (s) between its samples the velocity is used instead. |
 | `guess.odom_qos` | string | `"sensor_data"` | As `lidar_qos`. |
-| `guess.imu_acceleration` | string | `"none"` | `gravity_free`: also integrate the IMU's acceleration. It must have gravity removed and be given along the vehicle's axes, as an INS reports it. |
+| `guess.imu_acceleration` | string | `"none"` | `gravity_free`: also integrate the IMU's acceleration. It must have gravity removed, as an INS reports it. Like the angular velocity, it is turned from `imu_frame` into base_link. |
 | `guess.max_gap` | double | `10.0` | Seconds without a match after which a velocity guess is too uncertain to accept any match. |
 | `guess.prior_sigma` | double[2] | `[0.0, 0.0]` | [rad, m] [Motion prior](#motion-prior): how far a match may leave the guess. `0`: no prior on that component. |
 | `guess.prior_sigma_per_motion` | double[2] | `[0.02, 0.1]` | [rad per rad, m per m] Share of the predicted motion added to `guess.prior_sigma` in quadrature. |
