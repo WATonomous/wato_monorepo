@@ -580,7 +580,7 @@ TEST(ScanMatcher2D, LoopGateDoesNotDependOnTheLatticePhase)
     for (const double pa : {0.0, 0.5 * deg, 1.0 * deg}) {
       // Drift of about 0.9 m / 0.2 m / 3 deg, shifted by a fraction of the coarse step.
       const gtsam::Pose2 guess(truth.x() + 0.9 + px, truth.y() + 0.2 + py, truth.theta() + 3.0 * deg + pa);
-      const auto r = loop.match(scan_pts, guess, base, false, true);  // what tryCloseLoop gates on
+      const auto r = loop.match(scan_pts, guess, base, false, true);  // what closeLoops gates on
       // Without pooling and refinement the x variance is 1.9-13.9 m^2 over these phases, on both sides of the gate.
       const GraphConfig defaults;
       EXPECT_LT(r.covariance(0, 0), defaults.loop_match_maximum_variance_coarse) << "phase " << px << ", " << py;
@@ -773,7 +773,7 @@ TEST(ScanMatcher2D, PenaltiesFollowKartoWithSquaredParameters)
 
 TEST(ScanGraph2D, LoopEdgeCarriesTheFineOrTheInflatedCovariance)
 {
-  // End to end through tryCloseLoop, loop matcher as the plugin ships it. Every linked loop attempt adds one
+  // End to end through closeLoops, loop matcher as the plugin ships it. Every linked loop attempt adds one
   // loop edge. Its covariance, rotated back to map axes, is the fine re-match's covariance (slam_toolbox), or with
   // loop_edge_coarse_covariance the fine one raised to the coarse variance along each coarse principal axis.
   for (const bool inflate : {false, true}) {
@@ -827,7 +827,7 @@ TEST(ScanGraph2D, LoopEdgeCarriesTheFineOrTheInflatedCovariance)
 TEST(ScanMatcher2D, TunedLoopGateRejectsOtherCorridors)
 {
   // A chain in the bottom corridor and the loop guess there (0.3 m / 0.1 m / 1.7 deg of drift), but the scan taken
-  // elsewhere in the ring. The coarse gate as tryCloseLoop applies it (response > loop_match_minimum_response_coarse,
+  // elsewhere in the ring. The coarse gate as closeLoops applies it (response > loop_match_minimum_response_coarse,
   // variance below the gate on both axes) at the F1TENTH YAML's 1.7320508 (= 3 m^2) must reject every wrong place
   // and accept the right one, with and without anti-aliasing. (slam_toolbox's 9 m^2 lets 3 of these 7 wrong places
   // through, 4 with anti-aliasing.)

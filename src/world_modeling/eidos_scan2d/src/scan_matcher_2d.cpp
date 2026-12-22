@@ -35,10 +35,9 @@ constexpr double kCovarianceResponseBand = 0.1;  // scores this close to the bes
 constexpr double kCheckpointSquaredDistance = 0.01;  // m^2: culling cuts the scan at checkpoints 10 cm apart
 constexpr double kExpansionStep = 20.0 * kDegree;
 constexpr int kExpansionPasses = 3;
-constexpr int kOffGrid = std::numeric_limits<int>::min();  // beam offset that never hits the grid
-constexpr double kMaxCell = 1e8;  // cell indices beyond this are treated as off the grid
-// Size limits of a configuration, far above any real one. The default sequential grid has 1.7e7 cells and the default
-// loop search 5.3e5 poses per pass (with the widest heading range).
+constexpr int kOffGrid = std::numeric_limits<int>::min();
+constexpr double kMaxCell = 1e8;  // cell indices beyond this are off the grid
+// Configuration size limits. The default sequential grid has 1.7e7 cells, the default loop search 5.3e5 poses per pass.
 constexpr double kMaxGridCells = 536870912.0;  // 2^29 cells (bytes) per grid
 constexpr double kMaxHeadings = 3600.0;  // per pass
 constexpr double kMaxPassPoses = 2e7;  // positions x headings of one pass
@@ -111,7 +110,6 @@ void validateMatcherConfig(const MatcherConfig & cfg, const char * name)
   positive(cfg.distance_variance_penalty, "distance_variance_penalty");
   positive(cfg.angle_variance_penalty, "angle_variance_penalty");
   const double res = cfg.search_space_resolution;
-  // The blur kernel is defined for 0.5 to 10 cells of deviation (a small slack absorbs decimal parameters).
   const double slack = 1e-9 * res;
   if (
     !std::isfinite(cfg.smear_deviation) || cfg.smear_deviation < 0.5 * res - slack ||
@@ -121,8 +119,6 @@ void validateMatcherConfig(const MatcherConfig & cfg, const char * name)
       "smear deviation " + std::to_string(cfg.smear_deviation) + " must lie within 0.5 to 10 times the resolution " +
       std::to_string(res));
   }
-  // The window must be an even number of cells wide, so that it has a centre cell and its coarse lattice (every
-  // second cell) ends on both edges.
   const double cells = cfg.search_space_dimension / res;
   const double whole = roundHalfAway(cells);
   if (std::abs(cells - whole) > 1e-6 || std::fmod(whole, 2.0) != 0.0) {
@@ -130,23 +126,18 @@ void validateMatcherConfig(const MatcherConfig & cfg, const char * name)
       "search space dimension / resolution must be an even integer, got " + std::to_string(cfg.search_space_dimension) +
       " / " + std::to_string(res));
   }
-  // The penalty floors are score factors: above 1 they would raise scores, and the covariance uses the unclamped best.
   if (!std::isfinite(cfg.minimum_distance_penalty) || cfg.minimum_distance_penalty > 1.0) {
     fail("minimum_distance_penalty must be <= 1, got " + std::to_string(cfg.minimum_distance_penalty));
   }
   if (!std::isfinite(cfg.minimum_angle_penalty) || cfg.minimum_angle_penalty > 1.0) {
     fail("minimum_angle_penalty must be <= 1, got " + std::to_string(cfg.minimum_angle_penalty));
   }
-  // The fine pass covers one coarse heading step in fine steps: with a ratio that is no integer its headings are
-  // lopsided about the coarse result.
   const double fine_steps = cfg.coarse_angle_resolution / cfg.fine_search_angle_offset;
   if (!std::isfinite(fine_steps) || std::abs(fine_steps - roundHalfAway(fine_steps)) > kRatioTolerance * fine_steps) {
     fail(
       "coarse_angle_resolution / fine_search_angle_offset must be an integer, got " +
       std::to_string(cfg.coarse_angle_resolution) + " / " + std::to_string(cfg.fine_search_angle_offset));
   }
-  // Sizes: the grid (window + 2 x range + blur border on each axis) and the poses of a pass. The coarse pass is the
-  // largest with its heading range widened three times.
   const double side = whole + 1.0 + 2.0 * std::ceil(cfg.range_threshold / res) +
                       2.0 * (roundHalfAway(2.0 * cfg.smear_deviation / res) + 1.0);
   if (!std::isfinite(side) || side * side > kMaxGridCells) {
@@ -175,9 +166,6 @@ void validateMatcherConfig(const MatcherConfig & cfg, const char * name)
   }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// View-point culling
-
 Points2 findValidPoints(const Points2 & points, const Eigen::Vector2d & view_point)
 {
   Points2 kept;
@@ -196,8 +184,7 @@ Points2 findValidPoints(const Points2 & points, const Eigen::Vector2d & view_poi
     const double dx = ref.x() - p.x();
     const double dy = ref.y() - p.y();
     if (!(dx * dx + dy * dy > kCheckpointSquaredDistance)) continue;  // stays pending (also NaN)
-    // Side of p relative to the line from the view point through the previous checkpoint. Kept in this form: with
-    // infinite coordinates the IEEE result depends on it.
+    // Q17: side of p relative to the line from the view point through the previous checkpoint, in the spec's form.
     const double side = p.x() * (vy - ref.y()) + p.y() * (ref.x() - vx) + (ref.y() * vx - ref.x() * vy);
     ref = p;
     if (!(side < 0.0)) {
@@ -207,9 +194,6 @@ Points2 findValidPoints(const Points2 & points, const Eigen::Vector2d & view_poi
   }
   return kept;
 }
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Matcher
 
 /// One search pass: its inputs and results.
 struct ScanMatcher2D::Pass
@@ -298,7 +282,7 @@ void ScanMatcher2D::clearDirty()
 
 void ScanMatcher2D::drawPoint(const Eigen::Vector2d & p)
 {
-  if (!finite(p)) return;  // never drawn (the original converts it to an undefined cell)
+  if (!finite(p)) return;  // U1
   std::int64_t i = 0;
   std::int64_t j = 0;
   if (!cellOf(p.x(), x_low_, i) || !cellOf(p.y(), y_low_, j)) return;
@@ -307,8 +291,7 @@ void ScanMatcher2D::drawPoint(const Eigen::Vector2d & p)
   const int side = geo_.side;
   const int col = static_cast<int>(i) + b;
   const int row = static_cast<int>(j) + b;
-  // A cell at 100 is skipped even when the 100 came from a neighbour's blur: the drawn grid then depends on the
-  // order of the points, as in the original.
+  // Q16: a cell at 100 is skipped, even when the 100 came from a neighbour's blur.
   if (grid_[static_cast<std::size_t>(row) * side + col] == kHit) return;
   const int h = geo_.kernel_half_width;
   const int w = 2 * h + 1;
@@ -326,7 +309,6 @@ void ScanMatcher2D::drawPoint(const Eigen::Vector2d & p)
 void ScanMatcher2D::buildPooledGrid()
 {
   if (dirty_lo_x_ > dirty_hi_x_) return;
-  // Radius: half a coarse position step (2 cells), so that the coarse lattice sees every cell.
   const int r = 1;
   const int side = geo_.side;
   const int x0 = std::max(0, dirty_lo_x_ - r);
@@ -354,7 +336,6 @@ void ScanMatcher2D::buildPooledGrid()
       out[x] = m;
     }
   }
-  // clearDirty() clears the pooled grid over the same box, so widen the box by the radius.
   dirty_lo_x_ = x0;
   dirty_hi_x_ = x1;
   dirty_lo_y_ = y0;
@@ -403,7 +384,6 @@ void ScanMatcher2D::runPass(const Points2 & scan, Pass & p) const
   std::vector<double> offset(static_cast<std::size_t>(n_pos));
   for (int i = 0; i < n_pos; ++i) offset[i] = -p.extent + i * p.step;
 
-  // Cell offset of every beam per heading, and their extremes for a bounds-check-free fast path.
   struct Span
   {
     int lo_i = 0, hi_i = 0, lo_j = 0, hi_j = 0;
@@ -419,10 +399,10 @@ void ScanMatcher2D::runPass(const Points2 & scan, Pass & p) const
     bool any = false;
     for (std::size_t m = 0; m < n_beams; ++m) {
       const Eigen::Vector2d & q = scan[m];
-      if (!finite(q)) continue;  // counts in the divisor, never scores
+      if (!finite(q)) continue;  // Q20
       const double ux = c * q.x() - s * q.y();
       const double uy = s * q.x() + c * q.y();
-      // Through absolute coordinates, as in the original: this can differ from round(ux * kappa) by one cell.
+      // Q19: through absolute coordinates.
       const double fi = roundHalfAway(((ux + x_low_) - x_low_) * kappa_);
       const double fj = roundHalfAway(((uy + y_low_) - y_low_) * kappa_);
       if (!std::isfinite(fi) || !std::isfinite(fj) || std::abs(fi) > kMaxCell || std::abs(fj) > kMaxCell) continue;
@@ -442,7 +422,7 @@ void ScanMatcher2D::runPass(const Points2 & scan, Pass & p) const
     }
   }
 
-  // Sum of the grid values under the beams of heading k with the scan at stored cell (col, row).
+  // (col, row) is a cell of the stored grid, border included.
   const auto sum_at = [&](std::int64_t col, std::int64_t row, int k) -> std::int64_t {
     const Span & sp = span[k];
     const int * oi = &di[k * n_beams];
@@ -456,7 +436,7 @@ void ScanMatcher2D::runPass(const Points2 & scan, Pass & p) const
       }
       return sum;
     }
-    // Near the edge: a beam outside the stored grid adds 0 (checked per axis, never through a neighbouring row).
+    // Q21: a beam outside the stored grid on either axis adds 0.
     for (std::size_t m = 0; m < n_beams; ++m) {
       if (oi[m] == kOffGrid) continue;
       const std::int64_t x = col + oi[m];
@@ -473,7 +453,7 @@ void ScanMatcher2D::runPass(const Points2 & scan, Pass & p) const
     return static_cast<double>(sum_at(ci + b, cj + b, k)) / divisor;
   };
 
-  // Penalty reference: the pass centre, or the given penalty centre.
+  // Q24: penalties are measured from the pass centre unless a penalty centre is given.
   const gtsam::Pose2 * pc = p.penalty_centre;
   const double heading_shift = pc ? wrapAngle(p.centre.theta() - pc->theta()) : 0.0;
 
@@ -497,7 +477,7 @@ void ScanMatcher2D::runPass(const Points2 & scan, Pass & p) const
     }
   }
 
-  // Best score, then the average of every candidate within the tolerance of it (fixed order: y, x, heading).
+  // Q25: average every candidate within kTolerance of the best, summed in y, x, heading order.
   double best = -1.0;
   for (const double s : score) {
     if (s > best) best = s;
@@ -527,7 +507,7 @@ void ScanMatcher2D::runPass(const Points2 & scan, Pass & p) const
   p.response = std::min(best, 1.0);
 
   if (p.coarse) {
-    // Positional covariance from the spread of the near-best positions (best over all headings per position).
+    // Q28
     Eigen::Matrix3d & cov = p.covariance;
     cov.setIdentity();
     if (best < kTolerance) {
@@ -552,7 +532,6 @@ void ScanMatcher2D::runPass(const Points2 & scan, Pass & p) const
       }
     }
     if (w > kTolerance) {
-      // The floor applies before the division by best and not to the xy term, as in the original.
       const double vxx = std::max(sxx / w, 0.1 * p.step * p.step);
       const double vyy = std::max(syy / w, 0.1 * p.step * p.step);
       const double vxy = sxy / w;
@@ -566,7 +545,7 @@ void ScanMatcher2D::runPass(const Points2 & scan, Pass & p) const
     return;
   }
 
-  // Heading variance (fine pass): unpenalised responses at the best cell over the fine headings.
+  // Q29
   const double best_heading = nextTo(p.pose.theta(), p.centre.theta());
   double w = 0.0, s_theta = 0.0;
   for (int k = 0; k < n_head; ++k) {
@@ -616,7 +595,6 @@ MatchResult ScanMatcher2D::match(
   coarse.coarse = true;
   coarse.penalty_centre = penalty_centre;
   runPass(scan, coarse);
-  // Nothing matched: widen the heading search, 20 deg more each time.
   if (cfg_.use_response_expansion && std::abs(coarse.response) <= kTolerance) {
     for (int m = 1; m <= kExpansionPasses; ++m) {
       coarse.angle_extent += kExpansionStep;
@@ -626,7 +604,7 @@ MatchResult ScanMatcher2D::match(
   }
 
   result.covariance = coarse.covariance;
-  // On the outer ring of the coarse lattice (half a cell of slack for the tie average).
+  // Outer ring of the coarse lattice, with half a cell of slack for the tie average.
   const double ring = coarse.extent - 0.5 * cell_;
   result.border_x = std::abs(coarse.pose.x() - guess.x()) > ring;
   result.border_y = std::abs(coarse.pose.y() - guess.y()) > ring;
@@ -645,9 +623,7 @@ MatchResult ScanMatcher2D::match(
     result.sensor_pose = fine.pose;
     result.response = fine.response;
     if (cfg_.max_pool_grid) {
-      // Spec addendum 1. The coarse headings can sit half a step off the true heading; far points then miss and
-      // the spread of the scores over position is wrong. Take the position covariance from one more coarse pass
-      // over the same window, with its headings centred on the refined heading.
+      // Spec addendum 1.
       Pass spread = coarse;
       spread.centre = gtsam::Pose2(guess.x(), guess.y(), fine.pose.theta());
       runPass(scan, spread);
