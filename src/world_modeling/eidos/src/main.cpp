@@ -32,6 +32,11 @@ int main(int argc, char ** argv)
   RCLCPP_INFO(rclcpp::get_logger("eidos"), "Eidos node started");
   executor.spin();
 
+  // Ctrl-C / SIGTERM end spin() without any lifecycle transition, so save the session here. Stop the
+  // SLAM steps first: the on_data step thread runs outside the executor and would keep changing the map.
+  node->haltTicking();
+  node->autosave("exit");
+
   rclcpp::shutdown();
   return 0;
 }

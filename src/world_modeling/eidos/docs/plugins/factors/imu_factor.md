@@ -4,9 +4,9 @@
 **Type:** Factor (latching via `latchFactor`)
 **XML:** `factor_plugins.xml`
 
-IMU preintegration factor plugin. Subscribes to IMU, performs GTSAM preintegration, and produces `BetweenFactor<Pose3>` constraints between consecutive states. When another plugin (e.g. LISO) creates a state, `latchFactor()` drains the IMU buffer over the time interval and attaches an IMU-derived relative pose constraint.
+Adds IMU preintegration between consecutive states that another plugin, such as LISO, creates, and publishes an IMU odometry.
 
-Also publishes an odometry topic and writes an odom-frame pose via `setOdomPose()` for lock-free pose sharing within eidos and consumption by `eidos_transform`.
+Factors are off by default (`add_factors: false`), and no shipped configuration turns them on. Next to a healthy LISO, replays with them were not more accurate. Without them the plugin only warms up and publishes its odometry. Before turning them on, set `gravity`, check the yaw estimate it logs, and compare a replay with and without it.
 
 ## Parameters
 
@@ -14,60 +14,95 @@ Also publishes an odometry topic and writes an odom-frame pose via `setOdomPose(
 |---|---|---|---|
 | `imu_topic` | string | `"/imu/data"` | Input IMU topic (`sensor_msgs/Imu`). |
 | `imu_frame` | string | `"imu_link"` | TF frame of the IMU sensor. |
-| `add_factors` | bool | `true` | Whether to inject IMU BetweenFactors into the graph. Set to `false` in localization mode to use IMU only for odom publishing. |
+| `add_factors` | bool | `false` | Add factors and velocity/bias states to the graph. `false`: only the warm-up and the odometry output. |
 | `odom_topic` | string | `"imu_factor/odometry"` | Published odometry topic (`nav_msgs/Odometry`). Contains preintegrated pose and body-frame twist. |
-| `acc_cov` | double[3] | `[9e-6, 9e-6, 9e-6]` | Accelerometer noise covariance (diagonal). |
-| `gyr_cov` | double[3] | `[1e-6, 1e-6, 1e-6]` | Gyroscope noise covariance (diagonal). |
-| `integration_cov` | double[3] | `[1e-4, 1e-4, 1e-4]` | Integration uncertainty covariance (diagonal). |
-| `gravity` | double | `9.80511` | Gravity magnitude (m/s^2). |
+| `odom_frame` | string | `"odom"` | `frame_id` of that odometry. |
+| `acc_cov` | double[3] | `[3e-2, 3e-2, 3e-2]` | Accelerometer noise ((m/s^2)^2/Hz). About 100 times a good sensor's, so that the accelerometer does not move the positions of a creator that matches scans against a map. Use the sensor's value next to a dead-reckoning creator. |
+| `gyr_cov` | double[3] | `[1e-6, 1e-6, 1e-6]` | Gyro noise ((rad/s)^2/Hz). |
+| `integration_cov` | double[3] | `[1e-4, 1e-4, 1e-4]` | Integration uncertainty. |
+| `gravity` | double | `9.80511` | Gravity (m/s^2). `0.0` for an IMU that publishes gravity-compensated acceleration. |
 | `default_imu_dt` | double | `0.002` | Default IMU dt (seconds) used for the first message before a dt can be computed. |
-| `initialization.warmup_samples` | int | `200` | Number of consecutive stationary IMU samples required before warmup is complete. |
-| `initialization.stationary_gyr_threshold` | double | `0.005` | Gyroscope magnitude threshold (rad/s) for stationary detection during warmup. If gyro exceeds this, the warmup counter resets. |
+| `velocity_sigma` | double | `3.0` | Prior on the velocity where a chain starts (m/s). Loose, as a session may start while driving. |
+| `gyr_bias_sigma` | double | `1e-3` | Prior on the gyro bias where a chain starts (rad/s). |
+| `acc_bias_sigma` | double | `0.1` | Prior on the accelerometer bias where a chain starts (m/s^2). |
+| `gyr_bias_rw` | double | `3e-5` | Gyro bias random walk (rad/s/sqrt(s)). With 1e-4 the estimate can swing by 1e-3 rad/s within seconds. |
+| `acc_bias_rw` | double | `1e-3` | Accelerometer bias random walk (m/s^2/sqrt(s)). |
+| `extrinsic.yaw_correction` | double | `0.0` | Rotation (rad) about base_link z on top of the TF, for a TF whose IMU yaw is off. |
+| `extrinsic.yaw_sigma` | double | `0.05` | Standard deviation (rad) of the yaw given by the TF and `yaw_correction`, at most 0.5. `0.0`: the yaw is exact. |
+| `extrinsic.estimate_yaw` | bool | `true` | Refine the yaw online. |
+| `creator_rotation.sigma` | double | `0.003` | Sigma (rad) of the anchor on the state creator's relative rotation, at most 0.5. `0.0`: no anchor, the gyro decides. |
+| `creator_rotation.gate` | double | `0.05` | Where creator and gyro differ by more than this (rad) there is no anchor. |
+| `sample_burst_ratio` | double | `1.5` | A window with more than this many times the usual number of samples gets no factor. `0`: off. |
+| `initialization.warmup_samples` | int | `200` | Window of the warm-up (samples). |
+| `initialization.stationary_gyr_threshold` | double | `0.005` | The IMU is still when the RMS of its gyro norm is below this (rad/s). |
+| `initialization.max_still_wait` | double | `1.0` | How long to wait for a still window (s) before estimating while moving. `< 0`: wait for ever. |
 
-## Warmup and `isReady()`
+Malformed noise values and sigmas fail configure.
 
-ImuFactor overrides `isReady()` to return `false` until warmup is complete. This gates the `InitSequencer` state machine: the system stays in `WARMING_UP` until **all** factor plugins report `isReady() == true`.
+## What it adds to the graph
 
-Warmup performs stationary detection and gravity alignment:
+For every pose state `x<k>` there are a velocity `v<k>` (world frame) and a bias `b<k>`. Between states `i` and `j`:
 
-1. Each IMU callback checks if gyroscope magnitude is below `stationary_gyr_threshold`.
-2. If stationary and the IMU provides orientation, the quaternion is accumulated.
-3. If gyro exceeds the threshold, the counter and accumulator reset to zero.
-4. After `warmup_samples` consecutive stationary samples, the average quaternion is used to compute a gravity-aligned initial orientation (roll + pitch only, yaw = 0).
-5. The preintegration reference state is initialized with this orientation, and `warmup_complete_` is set to `true`.
+- `gtsam::ImuFactor(x_i, v_i, x_j, v_j, b_i)`. Gravity is removed inside the factor at the optimised attitude.
+- `BetweenFactor(b_i, b_j)`, the bias random walk.
+- A rotation-only factor with the creator's relative rotation, see below.
 
-This ensures that the IMU preintegrator starts from a gravity-aligned reference, preventing drift from incorrect initial orientation. It also ensures that relocalization does not fire on stale buffered sensor data before the IMU is ready.
+Where a chain starts there are also priors on `v_i` and `b_i`: at a session's first state, after a window without a usable factor, and after a factor the core dropped.
 
-## Odometry Output
+A window gets no factor, and the chain starts again at the new state, when the samples cover less than 90 % of it (a gap of up to 0.1 s is always allowed), when it holds fewer than two samples, or when it holds far too many. The last happens when late samples are stamped on arrival: their readings belong to other moments.
 
-After warmup, each IMU callback integrates the measurement and publishes odometry with:
-- **Pose:** preintegrated position and orientation in the odom frame
-- **Twist:** body-frame linear velocity (from preintegration) and angular velocity (from raw gyro)
+The code is in `include/eidos/utils/imu_chain.hpp`, free of ROS and tested by `test_imu_chain`.
 
-This odometry is consumed by `eidos_transform` as a measurement source (typically for angular velocity fusion via twist mask).
+## Extrinsics
 
-## Dual Integrators
+Readings are rotated into base_link and moved to its origin (an IMU away from the origin feels extra acceleration whenever the body turns).
 
-ImuFactor maintains two separate `PreintegratedImuMeasurements` instances:
+The **yaw** of the IMU's axes matters most. An error of 3 degrees turns 2 m/s^2 of braking into 0.1 m/s^2 sideways, with the same sign in every window, and the stiff IMU chain bends the trajectory. So the plugin
 
-- **`integrator_`** -- used by `latchFactor()` to produce graph factors. It is reset after each factor is produced and accumulates measurements between consecutive graph states.
-- **`odom_integrator_`** -- used by the IMU callback for live odometry output. It is reset by `onOptimizationComplete()` when the reference state is re-anchored from optimized values.
+- estimates the yaw online by comparing the IMU's velocity changes with the creator's motion. One turn or one hard stop is enough for a few tenths of a degree.
+- adds the remaining uncertainty to each factor's covariance.
 
-This separation prevents double-integration: measurements consumed by `latchFactor()` for graph factors do not corrupt the live odom output, and vice versa.
+Once the estimate is clearly off zero, a WARN names the value for `extrinsic.yaw_correction`. Set it, and the first windows of the next run are right as well.
+
+## Whose rotation
+
+LISO's positions are good in the map, while its yaw per keyframe carries a few mrad of noise. Each of its steps is expressed in the frame of the previous state. If the much tighter gyro sets the rotation of the states, every step is turned by the difference, and the error accumulates in the position.
+
+So the gyro only confirms the creator's rotation. Within `creator_rotation.gate`, the creator's relative rotation ties the states, and the rotation part of the `ImuFactor` is loosened so that it observes only the gyro bias. Beyond the gate, the plugin takes the creator's match as failed, the gyro decides, and a WARN is logged.
+
+For a creator that dead-reckons instead of matching against a map, set `creator_rotation.sigma: 0` and `acc_cov` to the sensor's noise.
+
+## Warm-up and `isReady()`
+
+`isReady()` returns `false` until the warm-up is complete, so the node stays in `WARMING_UP` until then. The warm-up finds roll, pitch and the gyro bias:
+
+1. Samples count once the TF to `imu_frame` resolves.
+2. With a still window, roll and pitch come from the IMU's orientation output if it has one, else from the accelerometer, else base_link is taken as level. The mean gyro reading is the bias prior.
+3. After `max_still_wait` without a still window they are estimated while moving, with a zero bias prior.
+
+`notReadyReason()` says what it is waiting for. The result is kept for later sessions.
+
+## Odometry output
+
+After the warm-up, each IMU callback integrates the sample and publishes odometry:
+
+- the pose is the preintegrated position and orientation in the odom frame,
+- the twist is the body-frame linear velocity from preintegration and the angular velocity from the raw gyro.
+
+## Two integrators
+
+ImuFactor keeps two `PreintegratedImuMeasurements` instances:
+
+- `integrator_` builds the graph factors in `latchFactor()`.
+- `odom_integrator_` builds the live odometry in the IMU callback. After each optimisation it restarts from the last state's optimised pose, velocity and bias, and integrates again the samples received since.
 
 ## Notes
 
-- IMU extrinsics (`imu_frame` to `base_link`) are resolved from TF on first message. All IMU data is rotated into the base_link frame before processing.
-- Buffers up to 5000 IMU messages for consumption by `latchFactor()`.
-- Currently produces `BetweenFactor<Pose3>` from the preintegrated pose delta. Full `gtsam::ImuFactor` with velocity + bias states is a future enhancement.
-- `onOptimizationComplete(values, graph_corrected)` re-anchors the preintegration reference state from optimized values and resets `odom_integrator_`, keeping both integrators consistent with graph corrections.
+- Up to 5000 IMU samples are buffered, so a longer wait between two states gets no factor.
+- With `tick_mode: on_data` the latch waits until the IMU samples up to the new state have arrived.
 
-## Mapping vs Localization
+## Mapping vs localization
 
 | Parameter | Mapping | Localization |
 |---|---|---|
-| `add_factors` | `true` | `false` |
-
-In **localization** mode, ImuFactor is loaded with `add_factors: false`. It still runs warmup, publishes odometry, and writes `setOdomPose()`, but does not inject BetweenFactors into the graph. Its primary role in localization is providing angular velocity data to `eidos_transform` for EKF fusion.
-
-In **mapping** mode, ImuFactor can optionally be loaded with `add_factors: true` to provide IMU-derived constraints between consecutive keyframes alongside LISO's scan-matching constraints.
+| `add_factors` | `false` (or `true` after a comparison on the platform) | `false` |

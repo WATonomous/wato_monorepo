@@ -1,12 +1,9 @@
-# Eidos Developer Guide
+# Eidos developer guide
 
-## 1. System Overview
+## 1. System overview
 
-Eidos is a plugin-based SLAM and localization system built as a ROS 2 lifecycle node.
-It uses GTSAM's ISAM2 for incremental factor graph optimization. Plugins provide
-sensor-specific factors, relocalization strategies, and visualization. Eidos is
-pure SLAM -- it does not broadcast TF or run an EKF. TF broadcasting and odometry
-fusion are handled by the separate `eidos_transform` package.
+Eidos is a ROS 2 lifecycle node. What it does and what `eidos_transform` does instead is in the
+[README](README.md). This guide describes the code.
 
 ```
                          EidosNode (LifecycleNode)
@@ -29,133 +26,198 @@ fusion are handled by the separate `eidos_transform` package.
           |             SQLite persistence)
 
 Data flow (per SLAM tick):
-  Sensor callbacks --> FactorPlugin buffers (lock-free)
-  SLAM tick        --> poll plugins for factors --> GraphOptimizer.optimize()
+  Sensor callbacks --> FactorPlugin buffers (each plugin guards its own)
+  SLAM tick        --> poll plugins for factors --> commitTick() --> GraphOptimizer.optimize()
   GraphOptimizer        --[LockFreePose]--> published slam/pose topic
   GraphOptimizer        --[AtomicSlot<Values>]--> VisualizationPlugins (reads lock-free)
-  GraphOptimizer        --> MapManager.updatePoses()
+  GraphOptimizer        --> MapManager.applyOptimization()
 ```
 
-## 2. Core Components
+## 2. Core components
 
 ### EidosNode
 
-Top-level lifecycle node that owns all core components: `GraphOptimizer`, `InitSequencer`,
-`MapManager`, and `PluginRegistry`. It drives the SLAM loop via a timer at `slam_rate_`
-Hz. Each tick delegates to `InitSequencer` until `TRACKING` is reached, then calls
-`handleTracking()` which polls factor plugins, feeds factors to `GraphOptimizer`, and
-publishes pose/odometry. Exposes `save_map` and `load_map` ROS services. Shares a
-`tf2_ros::Buffer` with plugins for extrinsic lookups (static transforms from URDF).
+The lifecycle node. It owns `GraphOptimizer`, `InitSequencer`, `MapManager` and
+`PluginRegistry`, and runs the SLAM loop on a timer at `slam_rate_` Hz. Each tick goes to
+`InitSequencer` until `TRACKING`, then to `handleTracking()`, which polls the factor plugins,
+feeds their factors to `GraphOptimizer`, and publishes `slam/pose` and `slam/odometry`. The node
+serves `save_map` and `load_map` and shares a `tf2_ros::Buffer` with the plugins for extrinsic
+lookups (static transforms from the URDF).
 
-Does not broadcast TF. Publishes `slam/pose` which `eidos_transform` subscribes to
-for TF updates.
+Lifecycle:
+- `on_configure` declares the parameters, creates the plugins (`PluginRegistry::loadAll()`)
+  and fails on an invalid setup. It warns about configured parameters that nothing declared.
+- `on_activate` loads the prior map, asks every plugin's `checkConfiguration()`, drops the
+  previous session's keyframes (`MapManager::clearSession()`), activates the plugins and
+  starts the tick.
+- `on_deactivate` stops the tick, waits for a running one, runs one flush step (`flush()` on
+  every factor plugin plus one tracking step), deactivates the plugins, waits up to 3 s for
+  their running callbacks, and autosaves. `on_shutdown` and `main()` after `spin()` autosave too.
+- `on_cleanup` destroys the plugins, services, publishers and the TF listener. The map store
+  stays, so an unsaved session can still be saved after the next configure.
 
 ### GraphOptimizer
 
-ISAM2 optimization engine. Has no orchestration logic -- `EidosNode` tells it when to
-optimize. Maintains a monotonic state timeline (`Symbol('x', N)`). After each
+The ISAM2 wrapper. `EidosNode` decides when it optimizes. Maintains a monotonic state timeline (`Symbol('x', N)`): `reset()` starts a new graph
+but never rewinds the index, and a new session numbers its states above every stored keyframe
+(`reserveStateIndices()`), so a key is never reused within a process. After each
 `optimize()` call, it writes the latest optimized pose to a `LockFreePose` and the
-full optimized `Values` to an `AtomicSlot` (read by visualization plugins). Provides
-extra convergence iterations after loop closure or GPS corrections (via the
-`extra_iterations` parameter to `optimize()`). Configured via `configure(logger,
-relinearize_threshold, relinearize_skip, prior_pose_cov)`. Key methods: `configure()`,
-`reset()`, `optimize()`, `createState()`, `getPose()`, `getCovariance()`.
+full optimized `Values` to an `AtomicSlot`, which the visualization plugins read. The
+`extra_iterations` argument of `optimize()` adds iterations after a loop closure or a GPS
+correction. When GTSAM throws, `optimize()` rolls the graph
+back to its state before the call and returns `std::nullopt` (`lastError()` has the message).
+Configured via `configure(logger, relinearize_threshold, relinearize_skip, prior_pose_cov)`.
+Key methods: `configure()`, `reset()`, `reserveStateIndices()`, `optimize()`, `createState()`,
+`hasKey()`, `getPose()`.
+
+A tracking step has two ROS-free halves in `core/tick_commit.hpp`:
+
+- `collectTick()` calls every plugin's `produceFactor()`, gives each new state its initial
+  estimate and collects every plugin's `latchFactor()` for it.
+- `commitTick()` decides what enters the graph. Factors that name an unknown key are dropped.
+  A new state that nothing connects gets a weak `BetweenFactor` to the previous state (sigmas
+  0.2 rad, 1 m). The first state of a session gets the prior. If ISAM2 fails, it is retried with
+  the state creators' factors only, then with the weak links only, so a new state is never
+  dropped. `slam/status` counts all of these cases.
 
 After optimization, `EidosNode` calls `onOptimizationComplete(values, graph_corrected)`
-on every factor plugin. The `graph_corrected` bool is true when a loop closure or
-correction factor was present (i.e., `StampedFactorResult::loop_closure ||
-StampedFactorResult::correction`). Plugins use this to decide whether to re-anchor
-internal state (e.g., LISO triggers a submap rebuild when `graph_corrected` is true).
+on every factor plugin. `graph_corrected` is true when a result of the tick had
+`StampedFactorResult::loop_closure` or `StampedFactorResult::correction` set. Plugins use it to
+re-anchor internal state. LISO, for example, rebuilds its submap.
 
 ### MapManager
 
-Centralized keyframe pose and data store. At runtime, all per-keyframe and global data
-lives in memory as `std::any`, accessed via typed `store<T>()`/`retrieve<T>()` templates.
-Manages keyframe 3D/6D point clouds and a KD-tree for spatial queries. Tracks graph
-adjacency (edges between keyframes). For persistence, uses a single SQLite `.map` file.
-Plugins register data formats via `registerKeyframeFormat()` and `registerGlobalFormat()`,
-linking data keys to named format handlers from the shared format registry. Has a
-`configure(logger)` method that must be called once to provide the ROS logger.
-`addKeyframe()` requires an `owner` plugin name (no default). Key methods:
-`configure()`, `addKeyframe()`, `updatePoses()`, `store<T>()`/`retrieve<T>()`,
-`storeGlobal<T>()`/`retrieveGlobal<T>()`, `saveMap()`, `loadMap()`.
+The store of keyframe poses and data. All per-keyframe and global data is in memory as
+`std::any`, accessed through the typed `store<T>()`/`retrieve<T>()` templates. It keeps the
+keyframe positions and poses as point clouds (`getKeyPoses3D()`, `getKeyPoses6D()`), a KD-tree
+over the positions, and the graph edges (pairs of keyframes). It saves to and loads from one
+SQLite `.map` file. Plugins link their data keys to named formats of the shared format registry
+with `registerKeyframeFormat()` and `registerGlobalFormat()`. Call `configure(logger)` once to
+give it the ROS logger. `addKeyframe()` requires an `owner` plugin name (no default). Key methods:
+`configure()`, `addKeyframe()`, `applyOptimization()`, `store<T>()`/`retrieve<T>()`,
+`storeGlobal<T>()`/`retrieveGlobal<T>()`, `getKeyframeSnapshot()`, `clearSession()`,
+`saveMap()`, `loadMap()`. All are thread-safe.
+
+- `applyOptimization()` applies a tick's edges, poses and keyframes under one lock, so a save
+  never sees half of a tick.
+- `getKeyframeSnapshot()` returns keys, poses, the KD-tree and the `generation()` from one lock.
+  Use it instead of separate getters, and compare `generation()` before reusing indices: it
+  changes when the store is replaced or shrinks.
+- With a memory budget (`setMemoryBudget()`), `retrieve()` may read from disk. To check whether
+  cached data is still current, compare `dataRevision(key, data_key)` instead of retrieving. A
+  format reports its size through `Format::memoryBytes()`; one that returns 0 is never evicted.
 
 ### PluginRegistry
 
-Loads, owns, and provides lookup for all plugins. Uses `pluginlib::ClassLoader` for
-each plugin category: factor plugins, relocalization plugins, and visualization plugins.
-Loading happens once during `EidosNode::on_configure()`. After loading, the registry
-is read-only. Other components hold `const` pointers for lock-free plugin lookups.
+Loads and owns all plugins, with one `pluginlib::ClassLoader` per plugin type.
+`loadAll()` runs in every `EidosNode::on_configure()` and returns false, keeping nothing, on any
+error. Between configure and cleanup the registry is read-only.
 Plugin collections are public for read access: `factor_plugins`, `reloc_plugins`,
-`vis_plugins`. Provides `findFactor(name)` for named lookup.
+`vis_plugins`.
+
+`clear()` waits up to 3 s for running plugin callbacks, calls every plugin's cleanup hook, waits
+up to 3 s again and then destroys the plugins. The first wait keeps a hook from releasing what a
+running callback still uses. If a callback still runs after the second wait, the plugins are
+leaked (ERROR in the log) instead of destroyed under it. The waits see only MutuallyExclusive
+callback groups other than the node's default group.
 
 ### InitSequencer
 
-Manages the `INIT -> WARMING_UP -> RELOCALIZING -> TRACKING` state machine, separated
-from `EidosNode` so orchestration logic stays clean. Receives an rclcpp logger via
-`configure()` for status messages. `EidosNode` calls `step()` each
-SLAM tick. In `WARMING_UP`, the sequencer polls all factor plugins' `isReady()` each
-tick and will not proceed until every plugin reports ready (e.g. LisoFactor and ImuFactor
-both gate on IMU warmup -- stationary detection and gravity alignment). Once all plugins are ready:
-if a prior map is loaded, it transitions to `RELOCALIZING` and polls relocalization
-plugins; if no prior map, it transitions directly to `TRACKING` with an identity pose.
-Once a relocalization result is obtained (or the timeout expires), it invokes the
-`on_tracking` callback which triggers `EidosNode::beginTracking()`. Only called from
-the SLAM loop thread.
+Runs the `INITIALIZING -> WARMING_UP -> RELOCALIZING -> TRACKING` state machine (section 5), apart
+from `EidosNode` so that it can be tested alone. `EidosNode` calls `step()` each SLAM tick, only from
+the SLAM loop thread, and `configure()` gives it the logger. When tracking begins, it calls the
+`on_tracking` callback, which runs `EidosNode::beginTracking()`. The relocalization timeout is not
+counted while ROS time is 0, and a backward clock jump restarts it. `relocalize()` goes back from
+`TRACKING` to `RELOCALIZING`.
 
-### Key Data Types
+### Key data types
 
-**`StampedFactorResult`** (`utils/types.hpp`): Return type for `produceFactor()` and
-`latchFactor()`. Fields:
-- `timestamp` (`std::optional<double>`): If set, EidosNode creates a new ISAM2 state at
-  this sensor time. If nullopt, factors are latched onto an existing state.
-- `factors`: Vector of GTSAM factors to add to the graph.
-- `values`: Initial value estimates for any new variables.
-- `loop_closure` (`bool`): When true, the optimizer runs extra loop closure iterations.
-- `correction` (`bool`): When true (and `loop_closure` is false), extra correction
-  iterations run (e.g. GPS unary factor).
+**`StampedFactorResult`** (`utils/types.hpp`) is the return type of `produceFactor()` and
+`latchFactor()`. Its fields are in the [factor plugin page](docs/plugins/factors/README.md#stampedfactorresult).
 
-**`NewState`** (namespace-level struct in `core/eidos_node.hpp`): Collects the output of
-a `produceFactor()` call that created a new state. Fields: `key`, `ts` (sensor timestamp),
-`result` (the `StampedFactorResult`), and `owner` (plugin name).
+**`TickInput`** (`core/tick_commit.hpp`) is everything the factor plugins delivered in one tick,
+from `collectTick()` to `commitTick()`: the new `states` (key, timestamp, owner, initial pose),
+every factor with its owner and role, and the initial `values` of other new variables.
 
-## 3. Threading Model
+**`TrackingStart`** (`utils/types.hpp`): passed to `FactorPlugin::onTrackingBegin()`: the start
+`pose`, how it was obtained, and `pose_stamp`, the sensor time of the scan it refers to.
 
-Eidos uses a multi-threaded executor. Each component has its own callback group to
-allow concurrent execution where safe.
+**`LatchContext`** (`utils/types.hpp`): passed to `FactorPlugin::latchFactor()`: the new state's
+`key`, `timestamp`, `initial_pose`, `owner` and `loose_link_variance`.
 
-### SLAM Loop (configurable, typically 10 Hz)
+### Noise parameter conventions
+
+Noise parameters differ in order and meaning. Check this table before changing a value. Eidos
+checks most lists at configure (number of values, finite, > 0; `eidos::declareNoiseParameter()`),
+and `eidos_transform` checks its source noise lists.
+
+| Parameter | Meaning | Order |
+|---|---|---|
+| `prior.pose_cov`, `liso_factor.odom_pose_cov`, `..loop_closure_factor.loop_closure_cov` | variances (m^2, rad^2) | `[x, y, z, roll, pitch, yaw]`, reordered for GTSAM |
+| `topics.odom_pose_cov` | variances, written into `slam/odometry` only | `[x, y, z, roll, pitch, yaw]` |
+| `liso_factor.odom_twist_cov` | variances, published only, never a factor | `[vx, vy, vz, wx, wy, wz]` |
+| `liso_factor.reacquire.sigma`, `.sigma_per_s` | standard deviations (rad, m), and per second of gap | `[rotation, translation]` |
+| `gps_factor.gps_cov` | variance floors (m^2) | `[x, y, z]` |
+| `motion_model_factor`, `odometry_factor`: `rot_sigma`, `trans_sigma`, `*_per_m` | standard deviations (rad, m), and per metre driven | scalars |
+| `imu_factor.acc_cov`, `gyr_cov`, `integration_cov` | continuous-time variances | `[x, y, z]` |
+| `imu_factor.*_sigma`, `*_bias_rw` | standard deviations; random walk per sqrt(s) | scalars |
+| `eidos_transform` `<source>.pose_noise`, `orientation_noise` | standard deviations | `[rx, ry, rz, tx, ty, tz]` |
+| `eidos_transform` `<source>.twist_noise`, `angular_velocity_noise` | standard deviations | `[wx, wy, wz, vx, vy, vz]` |
+| `eidos_transform` `<source>.linear_acceleration_noise` | standard deviations (m/s^2) | `[ax, ay, az]` |
+| `eidos_transform` `<ekf>.process_noise` | variance rates (per second) | `[pose (rot first), velocity (angular first), accel_bias]` |
+
+Keep factor noise no tighter than the measurement can deliver: a loop closure with millimetre
+sigmas outweighs the whole odometry chain.
+
+## 3. Threading model
+
+Eidos runs on a multi-threaded executor. Each component has its own callback group, so the
+components run in parallel where that is safe.
+
+### SLAM loop (`slam_rate`, 10 Hz in the shipped configs)
 
 - Own `MutuallyExclusive` callback group (`slam_callback_group_`).
-- The `tick()` timer fires at `slam_rate_` Hz.
-- Processes all factor plugins synchronously in a single tick (polls each for factors,
-  feeds to GraphOptimizer, runs ISAM2 optimization).
+- The `tick()` timer fires at `slam_rate_` Hz on the clock `tick_mode` names (ROS time by
+  default). A 1 Hz wall-clock watchdog warns and publishes `slam/status` while ROS time stands still.
+- With `tick_mode: on_data` a step thread outside the executor also runs a step for each
+  `FactorPlugin::requestStep()` (`core/step_scheduler.hpp`). Such a step polls the plugins up to
+  two more times while a poll commits something, so follow-up factors enter the same step.
+- `tick()` and the step thread hold `tick_mtx_` for a whole step. `on_deactivate` and
+  `slam/save_map` take the same lock, so plugin `deactivate()` never overlaps a SLAM hook.
+- Processes all factor plugins in one tick: polls each for factors, feeds them to
+  GraphOptimizer, and runs the ISAM2 optimization. An exception escaping a hook is caught
+  at the top of the tick (`slam/status.tick_exceptions`) instead of ending the process.
 - Writes to `LockFreePose` and `AtomicSlot<Values>` after optimization.
-- Calls `MapManager::updatePoses()` and `MapManager::addKeyframe()`.
-- Publishes `slam/pose` and `slam/odometry`.
+- Calls `MapManager::applyOptimization()`.
+- Publishes `slam/pose` and `slam/odometry` after an optimization (in localization: once
+  per matched scan, with the scan's stamp) and `slam/status` every tick.
 
-### Visualization Plugins (typically 1 Hz each)
+### Visualization plugins (1 Hz each)
 
-- Each visualization plugin has its own callback group and timer.
+- Each visualization plugin has its own callback group and 1 Hz wall timer.
 - Reads `AtomicSlot<Values>` from GraphOptimizer (pointer-swap read).
 - Reads from `MapManager` (mutex-protected).
 - Independent of SLAM loop timing.
 
-### Plugin Sensor Callbacks
+### Plugin sensor callbacks
 
-- Each plugin has its own callback group for ROS subscriptions.
+- The registry gives each plugin one `MutuallyExclusive` callback group, so a slow callback
+  (e.g. a scan match) holds up a high-rate one (e.g. IMU). Give high-rate subscriptions a group
+  of their own, a mutex on the buffer and a deeper queue, as LISO does for its IMU.
+- Callbacks keep being dispatched after `deactivate()`: return at once while the plugin is inactive.
 - Sensor data arrives concurrently with the SLAM loop.
-- Plugins buffer data internally and expose it via lock-free getters
-  (e.g., `getOdomPose()` returns from a `LockFreePose`).
-- The SLAM loop polls plugins via `produceFactor()` without contention.
+- Plugins buffer data internally and expose it through thread-safe getters, such as
+  `getOdomPose()`, which reads a `LockFreePose`.
+- The SLAM loop polls plugins via `produceFactor()`; each plugin guards the state it shares
+  with its callbacks.
 
 ```
 Thread 1 (SLAM loop @ 10 Hz):
-  tick() -> poll plugins -> GraphOptimizer::optimize()
+  tick() -> poll plugins -> commitTick() -> GraphOptimizer::optimize()
          -> LockFreePose.store()
          -> AtomicSlot<Values>.store()   --> [read by Thread 2..N]
-         -> MapManager::updatePoses()
-         -> publish slam/pose, slam/odometry
+         -> MapManager::applyOptimization()
+         -> publish slam/pose, slam/odometry (after an optimization), slam/status
 
 Thread 2..N (Visualization plugins @ 1 Hz each):
   timer -> AtomicSlot<Values>.load() [pointer swap]
@@ -167,22 +229,19 @@ Thread M..Z (Plugin sensor callbacks):
                         -> LockFreePose.store() for odom/map pose
 ```
 
-## 4. Lock-Free Data Flow
+## 4. Data shared across threads
 
-### LockFreePose (seqlock)
+### LockFreePose (mutex-guarded pose slot)
 
-Single-writer, multi-reader lock-free storage for `gtsam::Pose3` (~100 bytes).
-Uses a seqlock pattern: the writer increments an atomic sequence counter to odd before
-writing and back to even after. A reader that observes an odd counter (writer active)
-retries. Since the copy takes nanoseconds, readers effectively never block.
+Thread-safe storage for one `gtsam::Pose3` (~100 bytes). Despite its name, it is a mutex around one
+copy. `store()`, `load()` and `clear()` are safe from any thread.
 
 Usage points:
 - **GraphOptimizer -> EidosNode**: GraphOptimizer writes `optimized_pose_` after each
   `optimize()` call. EidosNode reads it to publish `slam/pose`.
 - **Plugin -> EidosNode**: Factor plugins write their odom-frame and map-frame poses
-  from sensor callbacks via `setOdomPose()`/`setMapPose()`. These are available for
-  internal pose sharing between plugins within eidos (e.g., for cross-plugin state
-  bridging via `MotionModelFactor`).
+  from sensor callbacks via `setOdomPose()`/`setMapPose(pose, stamp)`. In localization
+  EidosNode publishes the stamped map-frame pose on `slam/pose`, once per stamp.
 
 ### AtomicSlot (pointer swap)
 
@@ -195,15 +254,13 @@ Usage points:
   (full `gtsam::Values`) after each optimization. Visualization plugins read via
   `load()` to render the pose graph.
 
-### Plugin Pose Slots
+### Plugin pose slots
 
-Factor plugins expose `getOdomPose()` and `getMapPose()` returning
-`std::optional<gtsam::Pose3>` via their own `LockFreePose` instances. The plugin's
-sensor callback thread writes. No mutex contention on the hot path. These are used
-for lock-free pose sharing within eidos -- not for TF broadcasting (which is handled
-by `eidos_transform`).
+Factor plugins expose `getOdomPose()` and `getMapPose()` from their own `LockFreePose` instances,
+written by the plugin's sensor callbacks. Eidos uses them only internally, for the localization
+`slam/pose`. The rules are in [PLUGINS.md](PLUGINS.md#pose-outputs).
 
-## 5. State Machine
+## 5. State machine
 
 ```
   +----------------+
@@ -228,11 +285,18 @@ by `eidos_transform`).
           |
           +--- reloc plugin returns a pose ---> on_tracking(reloc_pose)
           |
-          +--- timeout (configurable) -------> on_tracking(Identity)
+          +--- timeout, action "wait" (default) --> stay, keep polling
+          |
+          +--- timeout, action "identity" ----> on_tracking(Identity)
           v
   +----------------+
   | TRACKING       |  SLAM loop active. GraphOptimizer running.
-  +----------------+
+  +-------+--------+
+          |
+          +--- a plugin's trackingLost() reports a reason --> outputs withheld, stay
+          |
+          +--- lost for tracking_lost_relocalize_after s (> 0), prior map and a
+               relocalization plugin --> InitSequencer::relocalize() --> RELOCALIZING
 ```
 
 **Transition triggers:**
@@ -243,21 +307,25 @@ by `eidos_transform`).
 - `WARMING_UP -> RELOCALIZING`: All factor plugins report `isReady() == true` and a
   prior map is loaded (`map_manager_->hasPriorMap()`).
 - `RELOCALIZING -> TRACKING`: A relocalization plugin returns a valid pose via
-  `tryRelocalize()`, or the relocalization timeout expires (falls back to identity pose).
+  `tryRelocalize()`, or the relocalization timeout expires with
+  `relocalization_timeout_action: identity` (starts at the prior map's origin).
   `on_tracking` callback is invoked with the resulting pose.
+- `TRACKING -> RELOCALIZING`: tracking stayed lost for `tracking_lost_relocalize_after` seconds
+  (> 0), a prior map is loaded and a relocalization plugin can run. The next lock starts a new
+  session.
 
 The `on_tracking` callback triggers `EidosNode::beginTracking()`, which resets the
-GraphOptimizer and notifies all factor plugins via `onTrackingBegin()`.
+GraphOptimizer and notifies all plugins (`onRelocalizationEnd()`, then `onTrackingBegin()`).
+`TRACKING` is set only after that, so callbacks that check the state see what
+`onTrackingBegin()` wrote. The graph is new: plugins must drop per-key state there.
 
-## 6. Map Persistence
+## 6. Map persistence
 
-Maps are stored as single SQLite `.map` files. The file is self-describing: a
-`data_formats` table records which serialization format each data key uses, so external
-tools can deserialize without external knowledge. The [`eidos_tools`](../eidos_tools/README.md)
-package provides the `eidos` CLI for inspecting maps, dumping poses, building PCD exports,
-and viewing graph structure.
+A map is one SQLite `.map` file. The `data_formats` table records the serialization format of each
+data key, so other tools can read the file without plugin code. The
+[`eidos_tools`](../eidos_tools/README.md) package has the `eidos` CLI for it.
 
-### SQLite Schema
+### SQLite schema
 
 ```sql
 -- Key-value metadata (version, num_states, etc.)
@@ -284,7 +352,7 @@ CREATE TABLE keyframe_data (
   PRIMARY KEY (gtsam_key, data_key)
 );
 
--- Global binary data blobs (e.g., SC matrix for loop closure)
+-- Global binary data blobs (e.g. the GPS anchor)
 CREATE TABLE global_data (
   data_key TEXT PRIMARY KEY,
   data     BLOB
@@ -306,34 +374,31 @@ CREATE TABLE data_formats (
 );
 ```
 
-### Format Registry Pattern
+### Format registry
 
-Serialization is handled by a shared format registry (`eidos::formats::registry()`).
-Each format is a subclass of `eidos::formats::Format` providing `serialize(std::any) ->
-bytes` and `deserialize(bytes) -> std::any`. The registry is a global map from format
-name (e.g., `"pcl_pcd_binary"`) to `Format` instance. Both `eidos` and `eidos_tools`
-link the same registry.
+A shared format registry (`eidos::formats::registry()`) serializes the data. Each format is a
+subclass of `eidos::formats::Format` with `serialize(std::any) -> bytes` and
+`deserialize(bytes) -> std::any`. The registry maps a format name, such as `"pcl_pcd_binary"`, to
+its `Format` instance. `eidos` and `eidos_tools` link the same registry.
 
-### How Plugins Register Formats
+### How plugins register formats
 
-During initialization, each plugin that persists data calls:
+In `onInitialize()`, each plugin that saves data calls:
 
 ```cpp
 map_manager->registerKeyframeFormat("my_plugin/cloud", "pcl_pcd_binary");
-map_manager->registerGlobalFormat("my_plugin/global_descriptor", "eigen_binary");
+map_manager->registerGlobalFormat("my_plugin/anchor", "raw_double5");
 ```
 
-This tells `MapManager` that when saving, the `std::any` stored under key
-`"my_plugin/cloud"` should be serialized using the `"pcl_pcd_binary"` format handler.
-The `data_formats` table records this mapping so that loading can find the correct
-deserializer without any compile-time coupling to specific plugins.
+On save, `MapManager` then serializes the `std::any` stored under `"my_plugin/cloud"` with the
+`"pcl_pcd_binary"` format. The `data_formats` table records this, so loading finds the
+deserializer without depending on the plugin.
 
-**Type contract**: The `std::any` stored via `store()` for a given `data_key` must
-contain the C++ type that the named format expects (e.g., `"pcl_pcd_binary"` expects
-`pcl::PointCloud<PointType>::Ptr`). A mismatch causes `std::bad_any_cast` at save time,
-which is caught and logged.
+**Type contract.** The `std::any` stored with `store()` under a `data_key` must hold the C++ type
+that the format expects. `"pcl_pcd_binary"`, for example, expects `pcl::PointCloud<PointType>::Ptr`.
+A mismatch throws `std::bad_any_cast` at save time, which is caught and logged.
 
-### Adding a New Format
+### Adding a new format
 
 To persist a new C++ type through the map file:
 
@@ -401,11 +466,10 @@ auto val = map_manager_->retrieve<MyType>(gtsam_key, "my_plugin/data");
 if (val) { /* use *val */ }
 ```
 
-The format is now automatically serialized during `saveMap()` and deserialized during
-`loadMap()`. The `data_formats` table records the mapping so `eidos_tools` and any
-future reader can deserialize without knowing about your plugin.
+`saveMap()` then serializes the data and `loadMap()` deserializes it. The `data_formats` table
+records the mapping, so `eidos_tools` can read the data without your plugin.
 
-**Existing formats** for reference:
+**Existing formats:**
 
 | Format Name | C++ Type | Size | Header |
 |---|---|---|---|
@@ -415,25 +479,30 @@ future reader can deserialize without knowing about your plugin.
 | `raw_double4_eigen` | `Eigen::Vector4d` | 32 bytes | `raw_double4_eigen.hpp` |
 | `raw_double5` | `std::array<double, 5>` | 40 bytes | `raw_double5.hpp` |
 
-### Save / Load Flow
+### Save and load
 
-- **Save** (`saveMap(path)`): Opens a new SQLite file. Writes metadata, keyframe poses,
-  serialized keyframe data blobs, global data blobs, edges, and format mappings in a
-  single transaction. Uses WAL journal mode.
-- **Load** (`loadMap(path)`): Opens the SQLite file read-only. Clears existing state.
-  Loads keyframe poses immediately. Reads the `data_formats` table to discover which
-  format handles each data key, then deserializes all keyframe and global data blobs
-  using the format registry. Loaded keyframes are tracked as prior map keys
-  (`prior_map_keys_`) so the system can distinguish them from newly created keyframes.
+- **Save** (`saveMap(path, allow_empty = false)`): refuses an empty path and a store without
+  keyframes. Copies the store under the lock and serializes without it. Writes metadata,
+  keyframe poses, serialized keyframe data blobs, global data blobs, edges, and format mappings
+  to `<path>.tmp` in a single transaction, keeps an existing file as `<path>.bak`, then renames
+  the new file over `path`.
+- **Autosave** (`EidosNode::autosave()`): only if the map changed since the last save. A
+  session's first autosave rotates the earlier files (`core/autosave_files.hpp`). The periodic
+  one runs in its own callback group beside the SLAM tick.
+- **Load** (`loadMap(path)`): Opens the SQLite file read-only and reads everything before it
+  swaps the store, so an unreadable file leaves the current map as it was. Reads the
+  `data_formats` table to discover which format handles each data key; data of unknown keys is
+  kept and written back by the next save. Loaded keyframes are tracked as prior map keys so the
+  system can distinguish them from newly created keyframes.
 
-## 7. Replaying Old Bags Without EIDOS Topics
+## 7. Replaying old bags without Eidos topics
 
-If you have a rosbag that was recorded before EIDOS was running (no `slam/pose` or
-`slam/odometry`), you can run EIDOS live alongside playback and it will process the
-raw sensor data from the bag in real time.
+A bag recorded without Eidos running has no `slam/pose` or `slam/odometry`. Run Eidos during the
+playback to process the bag's sensor data.
 
-**Requirements** — the bag must contain:
-- `/lidar_cc/velodyne_points` (LiSO factor)
+The bag must contain:
+
+- `/lidar_cc/velodyne_points` (LISO)
 - `/novatel/oem7/imu/data`
 - `/novatel/oem7/fix` (GPS factor)
 
@@ -443,29 +512,34 @@ raw sensor data from the bag in real time.
 # Start interfacing + world_modeling in dev mode (also brings up infrastructure)
 ./watod -m interfacing:dev world_modeling:dev up -d
 
-# Play the bag with sim time
-./watod bag play <bag_name> --clock
+# In the world_modeling container (after building the workspace), launch with sim time
+./watod -t world_modeling_bringup
+ros2 launch world_modeling_bringup world_modeling.launch.yaml use_sim_time:=true   # add mapping:=true to map
 
-# Verify EIDOS is publishing pose estimates
+# In another terminal, play the bag with its clock
+./watod bag play <bag_name> --clock 200
+
+# Check that Eidos publishes poses
 ./watod -t world_modeling_bringup
 ros2 topic echo /world_modeling/slam/pose
 ```
 
-EIDOS will go through its normal `WARMING_UP -> TRACKING` state machine as it
-receives data from the bag. Allow a few seconds for IMU warmup before pose
-estimates appear.
+`use_sim_time:=true` and `--clock` belong together, and `eidos_transform` needs `--clock 200` or
+more (see the README). The default launch loads `eidos_map_path` and goes
+`WARMING_UP -> RELOCALIZING -> TRACKING`; with `mapping:=true` it goes `WARMING_UP -> TRACKING`.
+The first poses appear after a few seconds of IMU warm-up.
 
 ## 8. Troubleshooting
 
 ### Memory growth across restarts
 
-If RAM usage grows after repeatedly restarting eidos (or any ROS 2 node using `rmw_zenoh_cpp`), the cause is stale zenoh shared memory segments in `/dev/shm/`. Zenoh allocates shared memory for inter-process communication but does not clean up segments when processes are killed.
+If RAM use grows after repeated restarts of Eidos, or of any ROS 2 node that uses `rmw_zenoh_cpp`, stale zenoh shared memory segments in `/dev/shm/` are the cause. Zenoh does not remove its segments when a process is killed.
 
-To fix: stop all containers, then clear the segments:
+Stop all containers, then remove the segments:
 
 ```bash
 watod down all
 rm -f /dev/shm/*.zenoh
 ```
 
-This is safe only when no ROS 2 processes are running. Do not clean `/dev/shm/*.zenoh` while containers are active.
+Do this only while no ROS 2 process runs. Never remove `/dev/shm/*.zenoh` while containers are up.

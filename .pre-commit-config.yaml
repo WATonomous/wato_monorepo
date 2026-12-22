@@ -79,10 +79,15 @@ repos:
         args: [-d, MD013, fix]
 
   # XML (ROS-specific)
-  - repo: https://github.com/emersonknapp/ament_xmllint
-    rev: v0.1
+  # Validates against a local copy of the schema (.config/xmllint): newer xmllint cannot download it
+  - repo: local
     hooks:
       - id: ament_xmllint
+        name: Check XML files
+        entry: .config/xmllint/ament_xmllint.sh
+        language: python
+        additional_dependencies: ["git+https://github.com/emersonknapp/ament_xmllint@v0.1"]
+        types: [xml]
 
   # YAML linting
   - repo: https://github.com/adrienverge/yamllint.git

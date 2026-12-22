@@ -9,9 +9,12 @@
     <description>Euclidean distance loop closure (GICP between keyframes)</description>
   </class>
   <class name="eidos::ImuFactor" type="eidos::ImuFactor" base_class_type="eidos::FactorPlugin">
-    <description>IMU preintegration factor (ImuFactor + bias BetweenFactor)</description>
+    <description>IMU preintegration factor (gtsam::ImuFactor with velocity/bias states, bias random walk)</description>
   </class>
   <class name="eidos::MotionModelFactor" type="eidos::MotionModelFactor" base_class_type="eidos::FactorPlugin">
-    <description>Motion model between-factor via eidos_transform predict service</description>
+    <description>Motion model between-factor from eidos_transform's pose history (predict service)</description>
+  </class>
+  <class name="eidos::OdometryFactor" type="eidos::OdometryFactor" base_class_type="eidos::FactorPlugin">
+    <description>External odometry between-factor (e.g. visual odometry) between consecutive states</description>
   </class>
 </library>

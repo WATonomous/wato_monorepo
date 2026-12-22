@@ -16,6 +16,7 @@
 
 #include <pcl/point_cloud.h>
 
+#include <cstddef>
 #include <cstring>
 #include <vector>
 
@@ -25,20 +26,11 @@
 namespace eidos::formats
 {
 
-/**
- * @brief Format for pcl::PointCloud<PointType>::Ptr.
- *
- * Serializes as raw packed PointType array (no PCD header).
- * Fast memcpy-based read/write.
- */
+/// @brief Format for pcl::PointCloud<PointType>::Ptr: the packed PointType array without a PCD header. A
+///        null or empty cloud serializes to no bytes.
 class PclPcdBinary : public Format
 {
 public:
-  /**
-   * @brief Serialize a PCL point cloud to a raw byte buffer.
-   * @param data std::any containing a pcl::PointCloud<PointType>::Ptr.
-   * @return Packed PointType array as bytes, or empty if the cloud is null/empty.
-   */
   std::vector<uint8_t> serialize(const std::any & data) override
   {
     auto cloud = std::any_cast<pcl::PointCloud<PointType>::Ptr>(data);
@@ -49,12 +41,6 @@ public:
     return buf;
   }
 
-  /**
-   * @brief Deserialize a raw byte buffer into a PCL point cloud.
-   * @param bytes Packed PointType array previously produced by serialize().
-   * @return std::any containing pcl::PointCloud<PointType>::Ptr, or empty
-   *         std::any if bytes is empty.
-   */
   std::any deserialize(const std::vector<uint8_t> & bytes) override
   {
     if (bytes.empty()) return std::any{};
@@ -67,6 +53,13 @@ public:
     cloud->height = 1;
     cloud->is_dense = true;
     return cloud;
+  }
+
+  std::size_t memoryBytes(const std::any & data) const override
+  {
+    const auto * cloud = std::any_cast<pcl::PointCloud<PointType>::Ptr>(&data);
+    if (!cloud || !*cloud) return 0;
+    return sizeof(pcl::PointCloud<PointType>) + (*cloud)->points.capacity() * sizeof(PointType);
   }
 };
 

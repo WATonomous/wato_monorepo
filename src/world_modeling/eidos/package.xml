@@ -33,6 +33,12 @@
   <exec_depend>gtsam</exec_depend>
   <exec_depend>eigen</exec_depend>
   <exec_depend>small_gicp_vendor</exec_depend>
+  <!-- launch/eidos.launch.yaml -->
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>ros2launch</exec_depend>
+  <exec_depend>wato_lifecycle_manager</exec_depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

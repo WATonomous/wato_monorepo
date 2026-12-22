@@ -1,4 +1,17 @@
 #!/usr/bin/env bash
+# Copyright (c) 2025-present WATonomous. All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 # Run eidos SLAM offline over a recorded bag and merge its output into a copy of the bag.
 #
 #   0. Recovers the input with `mcap recover` if it is truncated.
@@ -16,11 +29,11 @@
 #     also comes from the bag; bags recorded before the lidar/IMU calibration have none (LISO then
 #     sits in warmup forever), so it is attached under lidar_cc with the current eve_description
 #     joint (eve_kia_soul_ev.xacro). The bag's /tf_static is not played.
-#   - slam_rate and eidos_transform's tick_rate are wall timers; they are scaled by the playback
-#     rate so the SLAM tick and the transform output run at their configured rates in bag time.
+#   - A node set to tick_mode wall gets its tick rate scaled by the playback rate. ROS-clock ticks (the
+#     default) need no scaling, but they fire at most once per /clock message, so CLOCK_HZ / rate must
+#     be at least eidos_transform's tick_rate (200 Hz). The script warns when it is not.
 #   - LISO warmup no longer needs the car to be stationary: the Novatel INS orientation is valid
 #     while moving, so a few samples are enough for gravity alignment.
-#   - Loop closure cloud dumping is disabled.
 #
 # Prereqs: ./watod up -d with eidos, eidos_transform and wato_lifecycle_manager built in the
 #          world_modeling container, and the mcap CLI on the host.
@@ -58,7 +71,7 @@ RECORD_TOPICS=(
   /world_modeling/slam/visualization/loop_closure_markers /world_modeling/liso/submap
   /world_modeling/gps_factor/utm_pose /world_modeling/gps_factor/utm_to_map_tf
 )
-CLOCK_HZ=1000  # /clock resolution in wall time; sim-time stamps are quantized to RATE / CLOCK_HZ
+CLOCK_HZ=1000  # /clock messages per wall second; sim-time stamps are quantized to RATE / CLOCK_HZ
 # Launches and processes this script may need to stop inside the container
 LAUNCH_PATTERN='world_modeling.launch.yaml|eidos.launch.yaml|eidos_offline.launch.yaml'
 EIDOS_PROCS='lib/eidos/eidos_node|lib/eidos_transform/eidos_transform_node|eidos_lifecycle_manager|__node:=offline_tf_'
@@ -110,6 +123,7 @@ wm_exec() {  # wm_exec <bash command>, run in the world_modeling container with 
 }
 
 # The dev container mounts the sources but may not have world_modeling_bringup built
+# shellcheck disable=SC2016  # single quotes intended: expands inside the container
 EIDOS_CONFIG="$(wm_exec 'for f in "$(ros2 pkg prefix world_modeling_bringup 2>/dev/null)/share/world_modeling_bringup/config/eidos_slam.yaml" \
   /ws/src/world_modeling/world_modeling_bringup/config/eidos_slam.yaml; do [[ -f "$f" ]] && { echo "$f"; break; }; done' || true)"
 [[ -n "$EIDOS_CONFIG" ]] || { echo "eidos_slam.yaml not found in $WM"; exit 1; }
@@ -144,7 +158,9 @@ if [[ -n "$EXTRA_PARAMS" ]]; then
   docker exec -i "$WM" bash -c 'cat > /tmp/eidos_offline/extra_params.yaml' <"$EXTRA_PARAMS"
   EXTRA_FROM="- from: /tmp/eidos_offline/extra_params.yaml"
 fi
-wm_exec "python3 - '$WM_BAGS/$IN_BAG' '$EIDOS_CONFIG' '$RATE'" <<'PY' | tee "$LOG_DIR/offline_config.txt"
+EXTRA_IN_WM=""
+[[ -n "$EXTRA_PARAMS" ]] && EXTRA_IN_WM=/tmp/eidos_offline/extra_params.yaml
+wm_exec "python3 - '$WM_BAGS/$IN_BAG' '$EIDOS_CONFIG' '$RATE' '$EXTRA_IN_WM' '$CLOCK_HZ'" <<'PY' | tee "$LOG_DIR/offline_config.txt"
 import sys
 
 import rosbag2_py
@@ -152,7 +168,7 @@ import yaml
 from rclpy.serialization import deserialize_message
 from tf2_msgs.msg import TFMessage
 
-bag, config, rate = sys.argv[1], sys.argv[2], float(sys.argv[3])
+bag, config, rate, extra, clock_hz = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4], float(sys.argv[5])
 BASE, LIDAR, IMU = 'base_footprint', 'lidar_cc', 'imu_link'
 # eve_description eve_kia_soul_ev.xacro imu_mount joint (parent lidar_cc), used when the bag has no imu_link
 IMU_JOINT = {'xyz': (-0.973762, -0.033626, -1.316802), 'rpy': (0.0, 0.0, -0.083116)}
@@ -205,9 +221,35 @@ if imu_chain is None:
 
 with open(config) as f:
     cfg = yaml.safe_load(f)
-slam_rate = cfg['/**/eidos_node']['ros__parameters']['slam_rate'] * rate
-tick_rate = cfg['/**/eidos_transform_node']['ros__parameters']['tick_rate'] * rate
-print(f'  wall timers at {rate}x: slam_rate {slam_rate} Hz, eidos_transform tick_rate {tick_rate} Hz')
+eidos_params = cfg['/**/eidos_node']['ros__parameters']
+tick_mode = eidos_params.get('tick_mode', 'ros_time')
+if extra:  # applied last at launch, so it decides the tick mode too
+    with open(extra) as f:
+        tick_mode = ((yaml.safe_load(f) or {}).get('/**/eidos_node', {}).get('ros__parameters', {})
+                     .get('tick_mode', tick_mode))
+transform_params = cfg['/**/eidos_transform_node']['ros__parameters']
+transform_tick_mode = transform_params.get('tick_mode', 'ros_time')
+if extra:
+    with open(extra) as f:
+        transform_tick_mode = ((yaml.safe_load(f) or {}).get('/**/eidos_transform_node', {})
+                               .get('ros__parameters', {}).get('tick_mode', transform_tick_mode))
+# Only a wall-clock timer needs scaling to run at its configured rate in bag time
+slam_rate = eidos_params['slam_rate'] * (rate if tick_mode == 'wall' else 1.0)
+tick_rate = transform_params['tick_rate'] * (rate if transform_tick_mode == 'wall' else 1.0)
+
+
+def how(mode):
+    return ' (wall timer, scaled)' if mode == 'wall' else ' (ROS clock, not scaled)'
+
+
+print(f'  at {rate}x: eidos tick_mode {tick_mode}, slam_rate {slam_rate} Hz{how(tick_mode)}; '
+      f'eidos_transform tick_mode {transform_tick_mode}, tick_rate {tick_rate} Hz{how(transform_tick_mode)}')
+# A ROS-clock tick fires at most once per /clock message
+clock_per_bag_s = clock_hz / rate
+for name, mode, hz in (('eidos slam_rate', tick_mode, slam_rate), ('eidos_transform tick_rate', transform_tick_mode, tick_rate)):
+    if mode != 'wall' and clock_per_bag_s < hz:
+        print(f'  WARNING: /clock gives {clock_per_bag_s:.0f} updates per bag second at {rate}x, below {name} {hz} Hz; '
+              'raise CLOCK_HZ or lower the rate')
 
 with open('/tmp/eidos_offline/static_tfs.launch.yaml', 'w') as f:
     f.write(launch)
@@ -215,12 +257,13 @@ with open('/tmp/eidos_offline/params.yaml', 'w') as f:
     f.write(f'''/**/eidos_node:
   ros__parameters:
     slam_rate: {slam_rate}
+    map:  # the output is a bag: never write or rotate autosaves next to the vehicle's map
+      autosave_on_exit: false
+      autosave_period: 0.0
     liso_factor:
       initialization:
         warmup_samples: 10
         stationary_gyr_threshold: 1000.0
-    loop_closure_cloud_visualization:
-      dump_dir: ""
 /**/eidos_transform_node:
   ros__parameters:
     tick_rate: {tick_rate}
@@ -380,8 +423,9 @@ for topic_meta in reader.get_all_topics_and_types():
     if topic_meta.type == 'visualization_msgs/msg/MarkerArray':
         marker_topics.add(topic_meta.name)
 
-# eidos stamps these with the latest keyframe's time and republishes them every tick until the
-# next keyframe. Keep the first message per keyframe (the estimate as of that keyframe).
+# eidos stamps these with the latest keyframe's time and publishes them again (same stamp) after
+# a later optimization without a new keyframe, e.g. a loop closure. Keep the first message per
+# keyframe (the estimate as of that keyframe).
 KEYFRAME_TOPICS = {'/world_modeling/slam/pose', '/world_modeling/slam/odometry'}
 # Stamped with the lidar scan they were computed from
 SCAN_TOPICS = {'/world_modeling/liso/odometry', '/world_modeling/liso/odometry_incremental'}

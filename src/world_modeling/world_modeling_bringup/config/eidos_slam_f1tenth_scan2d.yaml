@@ -1,0 +1,179 @@
+# Eidos SLAM on an F1TENTH car with the 2D LaserScan front end (Scan2DFactor, modelled on slam_toolbox).
+# Inputs: /hal/scan (LaserScan) and /eidos/ekf_odom (the car's EKF as nav_msgs/Odometry).
+# Launch: ros2 launch world_modeling_bringup eidos_f1tenth.launch.yaml config_file:=<this file>
+#
+# Parameter details and how these values were chosen: eidos_scan2d/docs/scan2d_factor.md
+---
+/**/eidos_node:
+  ros__parameters:
+    frames:
+      base_link: base_link
+      map: map
+    slam_rate: 10.0               # SLAM steps per second (Hz)
+    relocalization_timeout: 30.0  # s, only with a prior map
+
+    isam2:
+      update_iterations: 5         # more than on EVE: ISAM2 stays closer to convergence
+      correction_iterations: 5     # extra iterations after a GPS correction
+      loop_closure_iterations: 5   # extra iterations after a loop closure
+      relinearize_threshold: 0.01  # relinearize a variable that moved more than this
+      relinearize_skip: 1          # updates between relinearization checks
+
+    prior:
+      pose_cov: [0.01, 0.01, 0.01, 0.01, 0.01, 0.01]  # variances of the first state [x,y,z,roll,pitch,yaw] (m^2, rad^2)
+
+    map:
+      load_path: ''        # must stay empty: scan2d_factor cannot use a prior map
+      save_path: ''        # empty = save_map needs a path, and no autosave
+      memory_budget_mb: 0  # 0 = no limit
+      spill_directory: ''
+
+    topics:
+      pose: slam/pose
+      status: slam/status
+      odom: slam/odometry
+      odom_pose_cov: [0.001, 0.001, 0.001, 0.0001, 0.0001, 0.0001]  # variances on the odom topic [x,y,z,roll,pitch,yaw]
+      save_map_service: slam/save_map
+      load_map_service: slam/load_map
+    # The car's EKF as a loose second constraint helps on long multi-lap runs and costs accuracy on short ones. To try it, add
+    # ekf_odometry_factor to the list and uncomment its block
+    factor_plugins: [scan2d_factor]
+    # ekf_odometry_factor:
+    #   plugin: 'eidos::OdometryFactor'
+    #   odom_topic: /eidos/ekf_odom
+    #   add_factors: true
+    #   time_offset: 0.0
+    #   max_gap: 0.1
+    #   max_pending_age: 3.0
+    #   buffer_duration: 30.0
+    #   rot_sigma: 0.01
+    #   rot_sigma_per_m: 0.01
+    #   trans_sigma: 0.1
+    #   trans_sigma_per_m: 0.1
+    #   robust_kernel: huber
+    #   robust_k: 1.345
+    #   gate_trans: 1.0
+    #   gate_rot: 0.1
+    visualization_plugins: [keyframe_map_visualization, factor_graph_visualization]
+
+    keyframe_map_visualization:
+      plugin: eidos::KeyframeMapVisualization
+      topic: slam/visualization/map
+      pointcloud_from: scan2d_factor/cloud
+      voxel_leaf_size: 0.05  # m
+      publish_rate: 1.0      # Hz
+      mode: accumulate
+      accumulate:
+        skip_factor: 2       # draw every Nth keyframe
+      windowed:
+        radius: 20.0
+
+    factor_graph_visualization:
+      plugin: 'eidos::FactorGraphVisualization'
+      topic: slam/visualization/factor_graph
+      state_scale: 0.2
+      line_width: 0.05
+      publish_rate: 1.0  # Hz
+      mode: full
+      window_radius: 20.0
+
+    scan2d_factor:
+      plugin: 'eidos::Scan2DFactor'
+      scan_topic: /hal/scan                          # LaserScan
+      odom_topic: /eidos/ekf_odom                    # odometry used to predict the match, not a factor
+      odom_frame: odom                               # only used with an empty odom_topic
+      laser_frame: ''                                # empty = the scan's frame_id
+      max_laser_range: 20.0                          # longest reading used (m)
+      transform_timeout: 0.2                         # wait this long for odometry that covers the scan (s)
+      planar_sigma: 0.001                            # sigma of z, roll and pitch on every link (m, rad)
+      robust_kernel: huber                           # on the links between neighbouring keyframes
+      robust_k: 2.0                                  # sigmas
+      loop_robust_kernel: huber                      # on the loop closures
+      loop_robust_k: 2.0                             # sigmas
+      max_queue: 400                                 # scans waiting to be matched; older ones are dropped
+      minimum_time_interval: 0.5                     # least time between keyframes (s)
+      tracking_lost:
+        timeout: 2.0                                 # s without scans, odometry or a usable scan; 0 = never
+      minimum_travel_distance: 0.5                   # keyframe spacing (m)
+      minimum_travel_heading: 0.5                    # or heading change (rad)
+      keyframe_gate: two_stage                       # two_stage = fewer keyframes below 1 m/s than slam_toolbox's gate
+      scan_buffer_size: 10                           # keyframes a scan is matched against
+      scan_buffer_maximum_scan_distance: 10.0        # and the longest path they may span (m)
+      link_match_minimum_response_fine: 0.1          # lowest match score (0-1) to link an earlier pass
+      sequential_match_minimum_response: 0.3         # below this score the keyframe keeps the odometry prediction
+      sequential_match_minimum_points: 20            # skip scans with fewer readings
+      sequential_research_maximum_response: 0.9      # below this score a match on the window border is searched again
+      link_scan_maximum_distance: 1.5                # longest link between keyframes (m)
+      do_loop_closing: true
+      loop_search_maximum_distance: 3.0              # loop candidates within this distance (m)
+      loop_match_minimum_chain_size: 10              # fewest keyframes in a row to close a loop with
+      loop_match_maximum_variance_coarse: 1.7320508  # largest sigma of the coarse loop match (m), here 3 m^2
+      loop_match_minimum_response_coarse: 0.35       # lowest score of the coarse loop match
+      loop_match_minimum_response_fine: 0.45         # lowest score of the fine loop match
+      use_scan_barycenter: true                      # distances between scan centres, not sensor positions
+      loop_match_anti_aliasing: true                 # accept loops independently of the search grid; use with loop_edge_coarse_covariance
+      loop_edge_coarse_covariance: true              # weak loop closures along corridors, where the match is ambiguous
+      correlation_search_space_dimension: 0.5        # search window of a scan match (m)
+      correlation_search_space_resolution: 0.01      # its grid (m)
+      correlation_search_space_smear_deviation: 0.1  # its blur (m)
+      loop_search_space_dimension: 8.0               # search window of a loop match (m)
+      loop_search_space_resolution: 0.05             # its grid (m)
+      loop_search_space_smear_deviation: 0.03        # its blur (m)
+      distance_variance_penalty: 0.70710678          # sigma of the penalty for leaving the prediction (m), here 0.5 m^2
+      angle_variance_penalty: 1.0                    # same for the heading (rad)
+      fine_search_angle_offset: 0.00349              # fine heading step (rad)
+      coarse_search_angle_offset: 0.349              # half width of the heading search (rad)
+      coarse_angle_resolution: 0.0349                # coarse heading step (rad)
+      minimum_angle_penalty: 0.9                     # lower bound of the heading penalty factor
+      minimum_distance_penalty: 0.5                  # lower bound of the distance penalty factor
+      use_response_expansion: true                   # widen the heading search when nothing matched
+
+/**/eidos_transform_node:
+  ros__parameters:
+    tick_rate: 200.0     # Hz
+    history_window: 5.0  # s of EKF history for delayed measurements
+
+    frames:
+      odom: odom
+      base_link: base_link
+      map: map
+      utm: utm
+
+    topics:
+      odom: transform/odometry
+      utm_to_map: ''  # no GPS
+      predict_service: transform/predict_relative
+
+    ekf:
+      plugin: 'eidos_transform::HolonomicEKF'
+      name: holonomic_ekf
+
+    holonomic_ekf:
+      process_noise: [0.0001, 0.0001, 0.0001, 0.0001, 0.0001, 0.0001, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 1.0e-06, 1.0e-06, 1.0e-06]
+
+    holonomic_ekf_global:
+      process_noise: [0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 1.0e-06, 1.0e-06, 1.0e-06]
+    odom_sources: [ekf_odom]
+    # Use one map-frame pose source only: with slam/odometry as well, map->odom jumps after each graph correction
+    map_sources: [scan2d_map]
+
+    ekf_odom:
+      type: odom
+      topic: /eidos/ekf_odom
+      pose_mask: [true, true, true, true, true, true]
+      twist_mask: [true, true, true, true, true, true]
+      pose_noise: [0.001, 0.001, 0.001, 0.001, 0.001, 0.001]
+      # Standard deviations [ang_x, ang_y, ang_z, lin_x, lin_y, lin_z] (rad/s, m/s)
+      twist_noise: [0.05, 0.05, 0.05, 0.1, 0.03, 0.03]
+
+    scan2d_map:
+      type: odom
+      topic: scan2d_factor/odometry
+      # Robust update above this many sigmas; after outlier_accept_after outliers in a row the new pose is taken
+      # at once (graph correction, relocalization)
+      outlier_threshold: 5.0
+      outlier_accept_after: 3
+      pose_mask: [true, true, true, true, true, true]
+      twist_mask: [false, false, false, false, false, false]
+      pose_noise: [0.001, 0.001, 0.001, 0.001, 0.001, 0.001]
+      twist_noise: [0.001, 0.001, 0.001, 0.001, 0.001, 0.001]

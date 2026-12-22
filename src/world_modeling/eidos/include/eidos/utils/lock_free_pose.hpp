@@ -16,68 +16,59 @@
 
 #include <gtsam/geometry/Pose3.h>
 
-#include <atomic>
+#include <mutex>
 #include <optional>
-#include <thread>
 
 namespace eidos
 {
 
-/**
- * @brief Multi-writer, multi-reader lock-free storage for gtsam::Pose3.
- *
- * Writers serialize via an atomic spinlock, then use a seqlock to publish.
- * Readers are fully lock-free — they observe the sequence counter and retry
- * (with yield) if a write is in progress.
- *
- * Safe to call store() from any thread. Safe to call load() from any thread.
- */
+/// @brief Thread-safe slot for a gtsam::Pose3, for any number of writers and readers.
 class LockFreePose
 {
 public:
-  /**
-   * @brief Store a pose (safe from any thread).
-   * @param p The gtsam::Pose3 to store.
-   */
-  void store(const gtsam::Pose3 & p)
+  /// A stored pose and the sensor time in s it refers to, if its writer gave one.
+  struct Stamped
   {
-    // Serialize writers
-    while (write_lock_.test_and_set(std::memory_order_acquire)) {
-      std::this_thread::yield();
-    }
-    seq_.fetch_add(1, std::memory_order_release);  // odd = writing
+    gtsam::Pose3 pose;
+    std::optional<double> stamp;
+  };
+
+  /// @param stamp Sensor time in s the pose refers to, if known.
+  void store(const gtsam::Pose3 & p, std::optional<double> stamp = std::nullopt)
+  {
+    std::lock_guard<std::mutex> lock(mtx_);
     pose_ = p;
-    has_value_.store(true, std::memory_order_relaxed);
-    seq_.fetch_add(1, std::memory_order_release);  // even = done
-    write_lock_.clear(std::memory_order_release);
+    stamp_ = stamp;
+    has_value_ = true;
   }
 
-  /**
-   * @brief Load the latest pose snapshot (lock-free, any thread).
-   * @return The stored pose, or std::nullopt if no pose has been stored yet.
-   */
+  /// @brief Latest pose, or std::nullopt if none was stored since construction or clear().
   std::optional<gtsam::Pose3> load() const
   {
-    gtsam::Pose3 result;
-    bool valid;
-    uint64_t s;
-    do {
-      s = seq_.load(std::memory_order_acquire);
-      if (s & 1) {
-        std::this_thread::yield();
-        continue;
-      }
-      result = pose_;
-      valid = has_value_.load(std::memory_order_relaxed);
-    } while (seq_.load(std::memory_order_acquire) != s);
-    return valid ? std::optional(result) : std::nullopt;
+    std::lock_guard<std::mutex> lock(mtx_);
+    if (!has_value_) return std::nullopt;
+    return pose_;
+  }
+
+  /// @brief Latest pose with its stamp, as one consistent pair.
+  std::optional<Stamped> loadStamped() const
+  {
+    std::lock_guard<std::mutex> lock(mtx_);
+    if (!has_value_) return std::nullopt;
+    return Stamped{pose_, stamp_};
+  }
+
+  void clear()
+  {
+    std::lock_guard<std::mutex> lock(mtx_);
+    has_value_ = false;
   }
 
 private:
-  std::atomic_flag write_lock_ = ATOMIC_FLAG_INIT;
-  std::atomic<uint64_t> seq_{0};
+  mutable std::mutex mtx_;
   gtsam::Pose3 pose_;
-  std::atomic<bool> has_value_{false};
+  std::optional<double> stamp_;
+  bool has_value_ = false;
 };
 
 }  // namespace eidos

@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!-- Maps the ROS package schema to the copy next to this file. libxml2 2.14 and later cannot fetch http URLs,
+     so xmllint on newer runners (ubuntu-26.04) fails on every package.xml without this.
+     package_format3.xsd: copy of http://download.ros.org/schema/package_format3.xsd -->
+<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog">
+  <uri name="http://download.ros.org/schema/package_format3.xsd" uri="package_format3.xsd"/>
+</catalog>

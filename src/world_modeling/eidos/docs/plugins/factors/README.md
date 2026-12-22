@@ -1,10 +1,10 @@
-# Factor Plugins
+# Factor plugins
 
 **Base class:** `eidos::FactorPlugin` (`include/eidos/plugins/base_factor_plugin.hpp`)
 
-Factor plugins produce GTSAM factors from sensor data for the SLAM graph. Each plugin is self-contained: it manages its own subscriptions, publishers, and internal state. EidosNode does not broker raw data between plugins.
+Factor plugins turn sensor data into GTSAM factors for the SLAM graph. Each plugin owns its subscriptions, publishers and internal state. EidosNode does not pass raw data between plugins.
 
-## Pure Virtual Methods
+## Pure virtual methods
 
 ```cpp
 virtual void onInitialize() = 0;
@@ -12,26 +12,26 @@ virtual void activate() = 0;
 virtual void deactivate() = 0;
 ```
 
-## Virtual Methods (override as needed)
+## Virtual methods (override as needed)
 
 ```cpp
 virtual StampedFactorResult produceFactor(gtsam::Key key, double timestamp);
+virtual StampedFactorResult latchFactor(const LatchContext& ctx);  // default: latchFactor(ctx.key, ctx.timestamp)
 virtual StampedFactorResult latchFactor(gtsam::Key key, double timestamp);
 virtual bool isReady() const;  // default: true
+virtual void onTrackingBegin(const TrackingStart& start);  // default: onTrackingBegin(start.pose)
 virtual void onTrackingBegin(const gtsam::Pose3& pose);
 virtual void onOptimizationComplete(const gtsam::Values& values, bool graph_corrected);
 ```
 
+[PLUGINS.md](../../../PLUGINS.md#factorplugin-api) says when each hook is called, lists the further optional hooks (`checkConfiguration`, `createsStates`, `trackingLost`, `flush`, `readyForLatch`, `notReadyReason`, `onCleanup`), and gives the rules for parameters, callbacks and callback groups.
+
 ## Lifecycle
 
-1. **`initialize()`** -- Called once by the framework. Sets `node_`, `tf_`, `callback_group_`, `map_manager_`, `estimator_pose_`, and `state_`, then calls `onInitialize()`.
-2. **`onInitialize()`** -- Declare parameters, create subscriptions and publishers, register data formats with MapManager.
-3. **`activate()` / `deactivate()`** -- Called on lifecycle transitions.
-4. **`produceFactor(key, timestamp)`** -- Called every SLAM tick. Only state-creating plugins (e.g. LISO) override this. Set `result.timestamp` to signal a new state; return empty if no data.
-5. **`latchFactor(key, timestamp)`** -- Called after a new state is created. Latching plugins (e.g. GPS, loop closure) attach constraints to states created by others.
-6. **`isReady()`** -- Called during WARMING_UP to check if the plugin has completed any required warmup (e.g. IMU stationarity detection). Default returns `true`. The system stays in WARMING_UP until all factor plugins report ready.
-7. **`onTrackingBegin(pose)`** -- Called once when TRACKING begins with the initial pose.
-8. **`onOptimizationComplete(values, graph_corrected)`** -- Called after each ISAM2 optimization with the full optimized values and a flag indicating whether a significant graph correction occurred (loop closure or GPS correction).
+1. **`initialize()`**. The framework calls it on every configure, because each configure creates the plugins again. It sets `node_`, `tf_`, `callback_group_`, `map_manager_`, `estimator_pose_` and `state_`, then calls `onInitialize()`.
+2. **`onInitialize()`**. Declare parameters with `eidos::declareParameterOnce()`, create subscriptions and publishers, and register data formats with MapManager.
+3. **`produceFactor(key, timestamp)`**, every SLAM tick. Set `result.timestamp` to create a new state. Only one plugin, such as LISO, may do so, and its `createsStates()` must return true. Factors without a timestamp go between existing states, such as a loop closure. Return an empty result when there is no data.
+4. **`latchFactor(ctx)`**, after a new state is created. Latching plugins, such as GPS and odometry, attach factors to states that other plugins created.
 
 ## StampedFactorResult
 
@@ -41,30 +41,32 @@ The return type for both `produceFactor()` and `latchFactor()`:
 |---|---|---|
 | `timestamp` | `std::optional<double>` | If set, EidosNode creates a new ISAM2 state at this timestamp. If nullopt, factors are latched onto an existing state. |
 | `factors` | `vector<NonlinearFactor::shared_ptr>` | GTSAM factors to add to the graph. |
-| `values` | `gtsam::Values` | Initial values for any new variables introduced (only used by state-creating plugins). |
+| `values` | `gtsam::Values` | Initial values for any new variables introduced. |
 | `loop_closure` | `bool` | When `true`, the optimizer runs extra iterations for loop closure convergence. |
 | `correction` | `bool` | When `true` (and `loop_closure` is `false`), extra correction iterations run (e.g. GPS). |
+| `loose_link_variance` | `double` | Set when the new state was placed at a guess: translation variance (m^2) of its link to the state before. Latching plugins get it in `LatchContext`. Default 0. |
 
-## Lock-Free Pose Outputs
+## Pose outputs
+
+Only plugins that estimate a pose, such as LISO, set these. The rules for writing them are in [PLUGINS.md](../../../PLUGINS.md#pose-outputs).
 
 ```cpp
 // Protected (called by plugin from sensor callbacks):
-void setMapPose(const gtsam::Pose3& pose);
+void setMapPose(const gtsam::Pose3& pose, double stamp);  // a measurement and its sensor time
+void clearMapPose();                                      // at a session start
 void setOdomPose(const gtsam::Pose3& pose);
 
-// Public (lock-free read, non-blocking):
+// Public (read from any thread):
 std::optional<gtsam::Pose3> getMapPose() const;
 std::optional<gtsam::Pose3> getOdomPose() const;
 ```
 
-These are used for lock-free pose sharing within eidos. Not every factor plugin needs to set these -- only plugins that produce pose estimates (e.g. LISO).
+## Registering a new factor plugin
 
-## Registering a New Factor Plugin
-
-1. Create a class inheriting `eidos::FactorPlugin`
+1. Create a class that inherits `eidos::FactorPlugin`.
 2. Add the class to `factor_plugins.xml`:
 
-```xml
+   ```xml
    <library path="eidos_plugins">
      <class type="your_ns::YourPlugin" base_class_type="eidos::FactorPlugin">
        <description>Your plugin description</description>
@@ -72,24 +74,20 @@ These are used for lock-free pose sharing within eidos. Not every factor plugin 
    </library>
    ```
 
-1. Add `PLUGINLIB_EXPORT_CLASS(your_ns::YourPlugin, eidos::FactorPlugin)` at the bottom of the `.cpp`
-2. List the plugin name in your config YAML under `factor_plugins`
+3. Add `PLUGINLIB_EXPORT_CLASS(your_ns::YourPlugin, eidos::FactorPlugin)` at the bottom of the `.cpp`.
+4. List the plugin name in your config YAML under `factor_plugins`.
 
-## Registering Data Formats for Persistence
+## Registering data formats for persistence
 
-To persist plugin data in `.map` files, register formats in `onInitialize()`:
+To save plugin data in `.map` files, register its formats in `onInitialize()`:
 
 ```cpp
 map_manager_->registerKeyframeFormat("my_plugin/cloud", "pcl_pcd_binary");
 map_manager_->registerGlobalFormat("my_plugin/calibration", "raw_double5");
 ```
 
-Then store data per-keyframe via `map_manager_->store(key, "my_plugin/cloud", cloud_ptr)`.
+Then store data per keyframe with `map_manager_->store(key, "my_plugin/cloud", cloud_ptr)`. The format list is in [DEVELOPING.md](../../../DEVELOPING.md#adding-a-new-format).
 
-## Built-in Factor Plugins
+## Built-in factor plugins
 
-- [LisoFactor](liso_factor.md) -- LiDAR-Inertial Submap Odometry (GICP scan-to-submap matching)
-- [GpsFactor](gps_factor.md) -- Unary GPS position constraints
-- [EuclideanDistanceLoopClosureFactor](loop_closure_factor.md) -- KD-tree + GICP loop closure detection
-- [ImuFactor](imu_factor.md) -- IMU preintegration factor
-- [MotionModelFactor](motion_model_factor.md) -- Cross-plugin BetweenFactor bridging via eidos_transform predict service
+The plugin table is in [PLUGINS.md](../../../PLUGINS.md#plugin-documentation).

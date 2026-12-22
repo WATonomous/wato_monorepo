@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -26,26 +27,15 @@ namespace eidos::formats
 {
 
 /**
- * @brief Format for small_gicp::PointCloud::Ptr.
+ * @brief Format for small_gicp::PointCloud::Ptr: a uint64 point count, then the points as packed
+ *        Eigen::Vector4d, 32 bytes per point.
  *
- * Serializes as: uint64 num_points + packed Eigen::Vector4d array (32 bytes per point).
- * Only stores point positions — normals/covariances are recomputed after deserialization
- * by the consumer if needed (via small_gicp::preprocess_points).
+ * Only the points are stored. A consumer that needs normals or covariances recomputes them, for example
+ * with small_gicp::preprocess_points. A null or empty cloud serializes to no bytes.
  */
 class SmallGicpBinary : public Format
 {
 public:
-  /**
-   * @brief Serialize a small_gicp point cloud to bytes.
-   *
-   * Wire format: uint64_t point count, followed by packed Eigen::Vector4d
-   * (32 bytes per point: x, y, z, w).
-   *
-   * @param data std::any containing a small_gicp::PointCloud::Ptr.
-   * @return Byte buffer, or empty if the cloud is null/empty.
-   * @note Only positions are serialized. Normals and covariances must be
-   *       recomputed after deserialization if needed.
-   */
   std::vector<uint8_t> serialize(const std::any & data) override
   {
     auto cloud = std::any_cast<small_gicp::PointCloud::Ptr>(data);
@@ -62,12 +52,6 @@ public:
     return buf;
   }
 
-  /**
-   * @brief Deserialize bytes into a small_gicp point cloud.
-   * @param bytes Buffer previously produced by serialize().
-   * @return std::any containing small_gicp::PointCloud::Ptr, or empty
-   *         std::any if the buffer is too small or malformed.
-   */
   std::any deserialize(const std::vector<uint8_t> & bytes) override
   {
     if (bytes.size() < sizeof(uint64_t)) return std::any{};
@@ -76,13 +60,23 @@ public:
     if (bytes.size() < sizeof(uint64_t) + num * 4 * sizeof(double)) return std::any{};
 
     auto cloud = std::make_shared<small_gicp::PointCloud>();
-    cloud->resize(num);
+    // Not PointCloud::resize(), which would also allocate normals and covariances (160 B per point).
+    cloud->points.resize(num);
     for (uint64_t i = 0; i < num; i++) {
       double vals[4];
       std::memcpy(vals, bytes.data() + sizeof(uint64_t) + i * 4 * sizeof(double), 4 * sizeof(double));
       cloud->point(i) = Eigen::Vector4d(vals[0], vals[1], vals[2], vals[3]);
     }
     return cloud;
+  }
+
+  std::size_t memoryBytes(const std::any & data) const override
+  {
+    const auto * cloud = std::any_cast<small_gicp::PointCloud::Ptr>(&data);
+    if (!cloud || !*cloud) return 0;
+    const auto & c = **cloud;
+    return sizeof(c) + c.points.capacity() * sizeof(Eigen::Vector4d) + c.normals.capacity() * sizeof(Eigen::Vector4d) +
+           c.covs.capacity() * sizeof(Eigen::Matrix4d);
   }
 };
 
