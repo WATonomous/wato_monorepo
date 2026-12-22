@@ -240,7 +240,9 @@ TEST_F(TickCommitTest, FirstStateOfASessionGetsTheAnchor)
     auto out = commit(t);
     ASSERT_TRUE(out.optimized.has_value());
     EXPECT_TRUE(out.anchored);
-    if (anchor_due) EXPECT_EQ(out.bridged_states, 0u);
+    if (anchor_due) {
+      EXPECT_EQ(out.bridged_states, 0u);
+    }
     EXPECT_NEAR(xOf(out, 10), 5.0, 1e-6);
     EXPECT_EQ(out.owners, std::vector<std::string>{"prior"});
   }

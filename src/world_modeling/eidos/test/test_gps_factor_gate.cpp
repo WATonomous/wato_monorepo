@@ -307,7 +307,9 @@ TEST_F(GpsLooseLinkTest, AJumpRejectedBeforeTheLinkIsNotLetInByIt)
   for (const bool widened : {false, true}) {
     const double jump = widened ? 18.0 : 12.0;
     start(145.0);
-    if (widened) EXPECT_EQ(step(jump, kLink), 0u);
+    if (widened) {
+      EXPECT_EQ(step(jump, kLink), 0u);
+    }
     for (int k = 0; k < 5; ++k) ASSERT_EQ(step(jump), 0u);  // a GPS jump, rejected before the link
     EXPECT_EQ(step(jump, kLink), 0u);
     for (int k = 0; k < 20; ++k) EXPECT_EQ(step(jump), 0u) << "fix " << k << ", widened " << widened;
