@@ -97,6 +97,7 @@ The following are the base parameters for Eidos. These are no plugin-specific.
 |---|---|---|---|
 | `slam_rate` | `10.0` | `10.0` | Main SLAM loop frequency (Hz) |
 | `relocalization_timeout` | `30.0` | `30.0` | Seconds to wait for relocalization before giving up |
+| `state_reorder_delay` | `0.0` | `0.0` | Seconds a new state waits for an older one from another plugin, so states enter the graph in sensor-time order. Only needed when several plugins create states with different latencies; every state then enters the graph this much later. `0`: only states of the same tick are ordered |
 
 ### ISAM2 Optimizer
 

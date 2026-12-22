@@ -56,6 +56,7 @@ EidosNode::CallbackReturn EidosNode::on_configure(const rclcpp_lifecycle::State 
   // No global "mode" param — plugin behavior is controlled by per-plugin config.
   declare_parameter("slam_rate", 10.0);
   declare_parameter("relocalization_timeout", 30.0);
+  declare_parameter("state_reorder_delay", 0.0);
   declare_parameter("frames.map", std::string("map"));
   declare_parameter("frames.odometry", std::string("odom"));
   declare_parameter("frames.base_link", std::string("base_footprint"));
@@ -89,6 +90,7 @@ EidosNode::CallbackReturn EidosNode::on_configure(const rclcpp_lifecycle::State 
   get_parameter("slam_rate", slam_rate_);
   double relocalization_timeout;
   get_parameter("relocalization_timeout", relocalization_timeout);
+  get_parameter("state_reorder_delay", state_reorder_delay_);
   get_parameter("frames.map", map_frame_);
   get_parameter("frames.odometry", odom_frame_);
   get_parameter("frames.base_link", base_link_frame_);
@@ -266,6 +268,7 @@ void EidosNode::beginTracking(const gtsam::Pose3 & initial_pose)
   initial_pose_pub_->publish(initial);
 
   graph_optimizer_.reset();
+  waiting_states_.clear();
   has_prior_ = false;
   state_.store(SlamState::TRACKING, std::memory_order_release);
 
@@ -299,7 +302,8 @@ void EidosNode::handleTracking(double timestamp)
     if (result.timestamp.has_value()) {
       // State-creating plugin (e.g. LISO)
       auto key = graph_optimizer_.createState(result.timestamp.value(), plugin->getName());
-      new_states.push_back({key, result.timestamp.value(), std::move(result), plugin->getName()});
+      const double ts = result.timestamp.value();
+      waiting_states_.push_back({key, ts, std::move(result), plugin->getName()});
     } else {
       // Standalone factors between existing keys (e.g. loop closure).
       for (auto & f : result.factors) {
@@ -314,6 +318,19 @@ void EidosNode::handleTracking(double timestamp)
     }
   }
 
+  // States enter the graph in sensor-time order. Producers differ in latency (a camera's measurement
+  // takes longer than a scan match), so a state waits state_reorder_delay for an older one from
+  // another plugin (0: only states of the same tick are ordered).
+  std::sort(waiting_states_.begin(), waiting_states_.end(), [](const auto & a, const auto & b) {
+    return a.ts != b.ts ? a.ts < b.ts : a.owner < b.owner;
+  });
+  while (!waiting_states_.empty() &&
+         (state_reorder_delay_ <= 0.0 || waiting_states_.front().ts <= timestamp - state_reorder_delay_))
+  {
+    new_states.push_back(std::move(waiting_states_.front()));
+    waiting_states_.pop_front();
+  }
+
   // Nothing to optimize this tick
   if (new_states.empty() && new_factors.empty()) {
     publishPose();
@@ -321,8 +338,7 @@ void EidosNode::handleTracking(double timestamp)
     return;
   }
 
-  // Sort new states by timestamp, assign initial values, add prior, and latch plugins
-  std::sort(new_states.begin(), new_states.end(), [](auto & a, auto & b) { return a.ts < b.ts; });
+  // Assign initial values, add prior, and latch plugins
 
   auto current_pose = graph_optimizer_.getOptimizedPose().load().value_or(gtsam::Pose3::Identity());
 

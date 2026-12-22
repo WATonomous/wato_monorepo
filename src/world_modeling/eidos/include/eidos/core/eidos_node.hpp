@@ -18,6 +18,7 @@
 #include <tf2_ros/transform_listener.h>
 
 #include <atomic>
+#include <deque>
 #include <memory>
 #include <string>
 #include <vector>
@@ -218,6 +219,10 @@ private:
   double last_state_ts_{0.0};
   std::string last_state_owner_;
   bool has_last_state_{false};
+
+  // ---- States waiting for older ones of other plugins (state_reorder_delay) ----
+  std::deque<NewState> waiting_states_;
+  double state_reorder_delay_{0.0};
   bool has_prior_{false};  ///< the prior on the first state has been added
 
   // ---- Parameters ----
