@@ -91,6 +91,7 @@ void ImuFactor::onInitialize()
   node_->declare_parameter(prefix + ".prior.gyr_bias_sigma", gyr_bias_sigma_);
   node_->declare_parameter(prefix + ".max_data_gap", max_data_gap_);
   node_->declare_parameter(prefix + ".max_buffer", max_buffer_);
+  node_->declare_parameter(prefix + ".min_position_sigma", min_position_sigma_);
 
   bool add_factors = true;
   std::string odom_topic;
@@ -113,6 +114,7 @@ void ImuFactor::onInitialize()
   node_->get_parameter(prefix + ".prior.gyr_bias_sigma", gyr_bias_sigma_);
   node_->get_parameter(prefix + ".max_data_gap", max_data_gap_);
   node_->get_parameter(prefix + ".max_buffer", max_buffer_);
+  node_->get_parameter(prefix + ".min_position_sigma", min_position_sigma_);
   if (max_buffer_ < 2) {
     throw std::invalid_argument(name_ + ": max_buffer must be at least 2 samples");
   }
@@ -291,6 +293,13 @@ StampedFactorResult ImuFactor::latchFactor(gtsam::Key key, double timestamp)
     return result;
   }
 
+  if (min_position_sigma_ > 0.0) {
+    // Over a millisecond the integration noise alone claims micrometres, which no two sensors' stamps
+    // support and which leaves the linear system too ill-conditioned for ISAM2's Cholesky.
+    Eigen::Matrix<double, 15, 15> cov = pim.preintMeasCov();  // rotation, position, velocity, biases
+    cov.diagonal().segment<3>(3).array() += min_position_sigma_ * min_position_sigma_;
+    pim = gtsam::PreintegratedCombinedMeasurements(static_cast<const gtsam::PreintegrationType &>(pim), cov);
+  }
   result.factors.push_back(gtsam::make_shared<gtsam::CombinedImuFactor>(
     last_key_, velocityKey(last_key_), key, v_key, biasKey(last_key_), b_key, pim));
 

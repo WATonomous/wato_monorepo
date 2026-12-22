@@ -57,6 +57,7 @@ Noise parameters follow gtsam's convention: continuous-time covariances, i.e. no
 | `prior.gyr_bias_sigma` | double | `0.002` | First state's gyroscope bias prior around the warmup estimate (rad/s). |
 | `max_data_gap` | double | `1.0` | Longest hole in the IMU data (s) an IMU factor may span. A longer one starts a new chain. |
 | `max_buffer` | int | `5000` | IMU samples kept (40 s at 125 Hz, 25 s at 200 Hz). Must cover the longest time between two states, or the chain breaks there. |
+| `min_position_sigma` | double | `0.0` | Added in quadrature to the position noise of every IMU factor (m). Use `0.001` when several plugins create states, see [States close together](#states-close-together). |
 
 ## Warmup and `isReady()`
 
@@ -97,6 +98,12 @@ Samples go missing in two ways:
 When the longest hole between two states, counting the start and the end of the interval, is over `max_data_gap`, the plugin starts a new chain (see [Graph variables](#graph-variables)) and logs `hole in the IMU data`. A hole of a few samples (over 0.1 s) only logs `gap in the IMU data` and is integrated as before.
 
 Found by the lidar-outage test of `tools/eidos_regression` (July 7 2026 drive, lidar out 130–200 s): the 70 s IMU factor across the outage was built from its last 40 s. It turned the first state after the outage 72° from LISO+GPS, and raised the final ATE from 0.42 m to 0.95 m.
+
+## States close together
+
+When two plugins create states, some of them are only milliseconds apart. The integrated noise of an IMU factor over 1 ms is about 3 µm in position, while without GNSS the absolute position of the same states is only known to metres or tens of metres. Cholesky factorization squares that ratio, which leaves no correct digits in double precision: ISAM2 throws `IndeterminantLinearSystemException` although every variable is constrained, or returns a wrong step without throwing.
+
+`min_position_sigma: 0.001` keeps the ratio in range. It has little effect on longer factors: the integrated position noise is already 0.5 mm after 0.1 s and 8 mm after 0.6 s (Boreas noise parameters). `isam2.factorization: qr` avoids the squaring instead, at a higher cost per update.
 
 ## Notes
 
