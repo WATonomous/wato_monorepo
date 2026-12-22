@@ -90,6 +90,7 @@ void ImuFactor::onInitialize()
   node_->declare_parameter(prefix + ".prior.acc_bias_sigma", acc_bias_sigma_);
   node_->declare_parameter(prefix + ".prior.gyr_bias_sigma", gyr_bias_sigma_);
   node_->declare_parameter(prefix + ".max_data_gap", max_data_gap_);
+  node_->declare_parameter(prefix + ".max_buffer", max_buffer_);
 
   bool add_factors = true;
   std::string odom_topic;
@@ -111,6 +112,10 @@ void ImuFactor::onInitialize()
   node_->get_parameter(prefix + ".prior.acc_bias_sigma", acc_bias_sigma_);
   node_->get_parameter(prefix + ".prior.gyr_bias_sigma", gyr_bias_sigma_);
   node_->get_parameter(prefix + ".max_data_gap", max_data_gap_);
+  node_->get_parameter(prefix + ".max_buffer", max_buffer_);
+  if (max_buffer_ < 2) {
+    throw std::invalid_argument(name_ + ": max_buffer must be at least 2 samples");
+  }
   node_->get_parameter("frames.odometry", odom_frame_);
   node_->get_parameter("frames.base_link", base_link_frame_);
   add_factors_ = add_factors;
@@ -354,7 +359,7 @@ void ImuFactor::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
       return;  // duplicate or out of order
   }
   buffer_.push_back(sample);
-  while (buffer_.size() > kMaxImuBuffer) buffer_.pop_front();
+  while (static_cast<int>(buffer_.size()) > max_buffer_) buffer_.pop_front();
 
   if (!isReady()) {
     // Warmup: consecutive samples at rest

@@ -56,6 +56,7 @@ Noise parameters follow gtsam's convention: continuous-time covariances, i.e. no
 | `prior.acc_bias_sigma` | double | `0.1` | First state's accelerometer bias prior (m/s²). |
 | `prior.gyr_bias_sigma` | double | `0.002` | First state's gyroscope bias prior around the warmup estimate (rad/s). |
 | `max_data_gap` | double | `1.0` | Longest hole in the IMU data (s) an IMU factor may span. A longer one starts a new chain. |
+| `max_buffer` | int | `5000` | IMU samples kept (40 s at 125 Hz, 25 s at 200 Hz). Must cover the longest time between two states, or the chain breaks there. |
 
 ## Warmup and `isReady()`
 
@@ -91,7 +92,7 @@ An IMU factor holds each sample over the interval up to its stamp. If samples ar
 
 Samples go missing in two ways:
 - **The IMU drops out.**
-- **Consecutive states are further apart than the buffer holds** (5000 samples, 40 s at 125 Hz). This happens when nothing creates states for a while, e.g. LISO+IMU+GPS with the lidar out: LISO's next state comes after the outage, and the oldest samples have been trimmed.
+- **Consecutive states are further apart than the buffer holds** (`max_buffer`: 5000 samples, 40 s at 125 Hz). This happens when nothing creates states for a while, e.g. LISO+IMU+GPS with the lidar out: LISO's next state comes after the outage, and the oldest samples have been trimmed.
 
 When the longest hole between two states, counting the start and the end of the interval, is over `max_data_gap`, the plugin starts a new chain (see [Graph variables](#graph-variables)) and logs `hole in the IMU data`. A hole of a few samples (over 0.1 s) only logs `gap in the IMU data` and is integrated as before.
 

@@ -197,7 +197,7 @@ private:
   std::atomic<bool> active_{false};
   std::atomic<bool> add_factors_{true};
 
-  static constexpr size_t kMaxImuBuffer = 5000;
+  int max_buffer_ = 5000;  ///< IMU samples kept; must cover the longest time between two states
   static constexpr double kMaxImuDt = 0.1;
 };
 
