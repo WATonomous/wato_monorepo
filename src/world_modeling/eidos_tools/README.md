@@ -1,6 +1,6 @@
 # eidos CLI
 
-Command-line tool for inspecting and exporting eidos `.map` files. Available as `eidos` after sourcing the workspace.
+The `eidos` command reads Eidos `.map` files and exports their point clouds. It also converts lanelet2 maps to WGS84. It is on the path after you source the workspace.
 
 ## Commands
 
@@ -24,7 +24,7 @@ Output columns: `id, gtsam_key, x, y, z, roll, pitch, yaw, time, owner`
 
 ### `eidos map <map_file> --key <data_key> -o <output.pcd>`
 
-Build a combined world-frame point cloud from a specified keyframe data key.
+Merge the clouds stored under one keyframe data key into one map-frame point cloud.
 
 ```bash
 # Full resolution map from LISO clouds
@@ -37,7 +37,7 @@ eidos map /opt/watonomous/maps/wrestrc.map --key liso_factor/cloud -o map_ds.pcd
 eidos map /opt/watonomous/maps/wrestrc.map --key liso_factor/cloud -o map_sparse.pcd --skip 5
 ```
 
-Supports `pcl_pcd_binary` and `small_gicp_binary` point cloud formats. If `--key` is wrong, available keys are listed in the error output.
+It reads the `pcl_pcd_binary` and `small_gicp_binary` formats. If `--key` is wrong, the error lists the available keys.
 
 | Flag | Description |
 |---|---|
@@ -56,6 +56,10 @@ eidos graph /opt/watonomous/maps/wrestrc.map
 
 Output columns: `key_a, key_b, owner`
 
+### `eidos convert --input <in.osm> --output <out.osm> --origin-lat <lat> --origin-lon <lon>`
+
+Convert a lanelet2 OSM file from local coordinates (`local_x`/`local_y`) to WGS84 latitude and longitude. The origin must match the `UtmProjector` origin of the world model.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -66,7 +70,7 @@ Output columns: `key_a, key_b, owner`
 
 ## Bag converters
 
-`scripts/` holds Python scripts that turn recordings of other platforms into bags that Eidos can read. They are not installed: run them from the source directory in a container with ROS 2 sourced. `--help` lists all options. Input bags are only read.
+`scripts/` holds Python scripts that turn recordings of other platforms into bags that Eidos can read. They are not installed: run them from the source directory in a container with ROS 2 sourced. `--help` lists all options. The scripts never modify their input bags.
 
 | Script | Purpose |
 |---|---|

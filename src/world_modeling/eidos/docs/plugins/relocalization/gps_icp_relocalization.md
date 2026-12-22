@@ -3,13 +3,13 @@
 **Class:** `eidos::GpsIcpRelocalization`
 **XML:** `relocalization_plugins.xml`
 
-Finds the vehicle's pose in a prior map. GPS gives the approximate position, GICP of the live LiDAR scan against the map gives the pose. It does nothing without a prior map.
+Finds the vehicle's pose in a prior map. GPS gives the approximate position, and GICP of the live LiDAR scan against the map gives the pose. It does nothing without a prior map.
 
 The map must hold point clouds and a GPS anchor (see [GpsFactor](../factors/gps_factor.md#anchor-formats); both formats work).
 
 ## How an attempt works
 
-1. Take the latest scan and the usable GPS fix nearest to it. A fix is usable if it has a position, and a 3-sigma error within `gps_candidate_radius`.
+1. Take the latest scan and the usable GPS fix nearest to it. A fix is usable if it has a position and a 3-sigma error within `gps_candidate_radius`.
 2. Map the fix into the map frame through the stored anchor, and collect the keyframes of the prior map within `gps_candidate_radius`.
 3. Merge their clouds into a submap. It is reused while the set of keyframes stays the same.
 4. Run GICP from one or more yaw seeds. The initial guess is the GPS position minus the anchor's lever arm, the z of the nearest keyframe, and the IMU's roll and pitch.
@@ -87,13 +87,13 @@ The map must hold point clouds and a GPS anchor (see [GpsFactor](../factors/gps_
 
 ## Notes
 
-- IMU orientation is transformed to body frame using the `base_link` to `imu_frame` TF (resolved once on first message).
+- The IMU orientation is rotated into the body frame with the `base_link` to `imu_frame` TF, looked up once on the first message.
 - Only keyframes of the prior map are candidates. Those added while tracking may have been placed by a lost tracker.
 - The result is stamped with the scan's time. For an older scan of a vehicle that has not moved, it is the time of the newest fix.
 - An attempt runs on the SLAM thread and delays its tick. A GICP from a good seed takes about 20-40 ms on EVE, one from a wrong yaw 0.2-0.4 s.
 - Scans are buffered and processed only while relocalizing. Fixes are always buffered: `canRelocalize()` is true if a usable one is at most `max_fix_scan_dt` old, and the node does not leave TRACKING otherwise.
 - The plugin never changes the map's anchor. A correction from one fix would write that fix's error into the map.
 
-## Mapping vs Localization
+## Mapping vs localization
 
-This plugin is loaded in both modes. In mapping mode (when no prior map is loaded), `tryRelocalize()` returns immediately because `hasPriorMap()` is false — the system skips relocalization and starts from the origin. In localization mode, it actively relocalizes against the loaded prior map.
+The plugin is loaded in both modes. Without a prior map the node never enters RELOCALIZING and starts at the origin, and `tryRelocalize()` returns at once because `hasPriorMap()` is false. In localization it relocalizes against the loaded prior map.

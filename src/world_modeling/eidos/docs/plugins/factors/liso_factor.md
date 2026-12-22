@@ -4,7 +4,7 @@
 **Type:** Factor (state-creating via `produceFactor`)
 **XML:** `factor_plugins.xml`
 
-LiDAR-Inertial Submap Odometry: matches each LiDAR scan against a submap with GICP (small_gicp), starting from a guess made with the IMU.
+LiDAR-inertial submap odometry (LISO) matches each LiDAR scan against a submap with GICP (small_gicp), starting from a guess made with the IMU.
 
 - In **mapping** it creates the graph's states: every `min_scan_distance` the match becomes a new state, tied to the previous one by a `BetweenFactor<Pose3>`. The submap is built from the session's recent keyframes.
 - In **localization** it matches against the keyframe clouds of a loaded prior map and adds nothing to the graph.
@@ -72,12 +72,12 @@ Per keyframe it stores two clouds in base_link, which are saved with the map: `l
 
 Unknown option names and malformed sigmas fail configure with a message naming the parameter.
 
-## `isReady()` and IMU Warmup
+## `isReady()` and IMU warm-up
 
 Mapping needs roll and pitch for its first state, so LISO is ready (`isReady()`) once the TF to `imu_frame` resolves and
 
 - an IMU with orientation output (`orientation_covariance[0] >= 0`) has sent a sample, or
-- an IMU without it has filled a window of samples. Roll and pitch then come from the accelerometer, preferably while the vehicle stands still. While moving, the estimate can be tilted by a few degrees (WARN).
+- an IMU without it has filled a window of samples. Roll and pitch then come from the accelerometer, preferably while the vehicle stands still. An estimate made while moving can be tilted by a few degrees, and LISO logs a WARN.
 
 `notReadyReason()` says what it is waiting for. Localization starts from a given pose and is ready at once.
 
@@ -97,7 +97,7 @@ A relocalized pose refers to an earlier scan, so it is moved by the motion predi
 4. Check the result (see [Rejected matches](#rejected-matches)), then update the velocity and publish.
 5. If the vehicle moved far enough, cache the match as the next keyframe.
 
-Along a corridor or a straight road the scan does not constrain the travel: the result stays at the guess there. Such directions show up in the GICP Hessian (`degeneracy.*`), and the keyframe's factor is loosened along them.
+Along a corridor or a straight road the scan does not constrain the travel, so the result stays at the guess there. Such directions show up in the GICP Hessian (`degeneracy.*`), and LISO loosens the keyframe's factor along them.
 
 After every graph update the submap is rebuilt from the optimized keyframes and installed together with the correction of the newest state, so a scan never sees one without the other.
 
@@ -130,7 +130,7 @@ A match is rejected when
 - GICP did not converge, or there are fewer than `min_inliers` inliers,
 - it ends more than `max_correspondence_distance` from the predicted pose,
 - its error per inlier is above `max_error_per_inlier`,
-- it comes after a gap of more than 0.33 s and fits much worse than the last 20 accepted matches: less than 0.85 x the inlier fraction and more than 3 x the error. This is a safety net against false matches close to the guess.
+- it comes after a gap of more than 0.33 s and fits much worse than the last 20 accepted matches: less than 0.85 x the inlier fraction and more than 3 x the error. This test catches false matches close to the guess.
 - nothing has matched for `guess.max_gap` seconds.
 
 The last two apply only to a guess from the velocity of the last matches. Failures are summarized by reason in a WARN at most every 5 s; the DEBUG line `match quality` shows the compared values for every scan.
@@ -162,16 +162,11 @@ Scan stamps must increase. A scan up to 1 s older than the newest one, or with t
 
 ## Deterministic replays
 
-Two replays of a bag give the same result only if every scan sees the same samples and the same submap:
-
-- `tick_mode: on_data` on the node. LISO then waits before each scan for an IMU (and `guess.odom_topic`) sample at or after it, and after each keyframe for the graph step.
-- `lidar_qos`, `imu_qos` and `guess.odom_qos` `reliable`, with a player that publishes these topics reliable.
-- `num_threads: 1`, since multi-threaded GICP sums in varying order. Matching then takes two to three times as long.
-- A replay rate of 0.5x or slower.
+Two replays of a bag give the same result only if every scan sees the same samples and the same submap. The settings for that are in the [README](../../../README.md#deterministic-replays). With `tick_mode: on_data`, LISO waits before each scan for an IMU (and `guess.odom_topic`) sample at or after it, and after each keyframe for the graph step. `num_threads: 1` makes matching take two to three times as long.
 
 The wait for a sample is bounded: 0.2 s of ROS time past the scan for the IMU and 0.1 s for the odometry, or up to 3 s with `reliable` (but less than `tracking_lost.timeout`). It also ends after 2 s of wall time in which ROS time stands still and after 10 s in all. A wait that ends without the sample is logged.
 
-## Mapping vs Localization
+## Mapping vs localization
 
 | Parameter | Mapping | Localization |
 |---|---|---|
