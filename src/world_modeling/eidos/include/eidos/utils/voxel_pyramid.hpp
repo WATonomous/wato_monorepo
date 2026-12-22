@@ -40,13 +40,13 @@
 namespace eidos::reloc
 {
 
-// 21 bits/axis -> +/-1048km at 1m resolution, far beyond any plausible map extent.
+// 21 bits per axis: +/-1048 km at 1 m resolution.
 constexpr int kVoxelBits = 21;
 constexpr int64_t kVoxelBias = 1LL << (kVoxelBits - 1);
 constexpr int64_t kVoxelMask = (1LL << kVoxelBits) - 1;
 constexpr int64_t kVoxelIndexLimit = kVoxelBias - 1;
 
-// Packs signed voxel indices into one 64-bit key (ix low, iy mid, iz high bits).
+// Packs signed voxel indices into one 64-bit key: ix in the low bits, iy in the middle, iz in the high bits.
 inline int64_t packVoxel(int64_t ix, int64_t iy, int64_t iz)
 {
   return ((ix + kVoxelBias) & kVoxelMask) | (((iy + kVoxelBias) & kVoxelMask) << kVoxelBits) |
@@ -60,7 +60,7 @@ inline void unpackVoxel(int64_t key, int64_t & ix, int64_t & iy, int64_t & iz)
   iz = ((key >> (2 * kVoxelBits)) & kVoxelMask) - kVoxelBias;
 }
 
-// floor(), not a cast: casts truncate toward zero and misfile negative coordinates.
+// floor(), not a cast: a cast truncates toward zero and misfiles negative coordinates.
 inline int64_t voxelIndex(double v, double inv_resolution)
 {
   return static_cast<int64_t>(std::floor(v * inv_resolution));
@@ -80,22 +80,20 @@ struct VoxelHash
 
 using VoxelSet = std::unordered_set<int64_t, VoxelHash>;
 
-// Occupancy = ternary hit/free/unknown score. DistanceField (default) = continuous falloff
-// around the nearest occupied voxel; binary containment carries almost no alignment signal on
-// a vegetated scene (see CONTRACT_DF.md).
+// Occupancy: ternary hit/free/unknown score. DistanceField (default): continuous falloff around the nearest occupied
+// voxel. Binary containment carries almost no alignment signal on a vegetated scene.
 enum class ScoreMode
 {
   Occupancy,
   DistanceField
 };
 
-// Open-addressed voxel->score map, backed by two flat vectors instead of unordered_set nodes:
-// freeing millions of unordered_set nodes doesn't return memory to the OS, and RSS needs to
-// actually drop after a relocalization lock. Flat probing is also faster in the scoring hot path.
+// Open-addressed voxel-to-score map in two flat vectors. Freed unordered_set nodes do not return memory to the OS,
+// and RSS must drop after a relocalization lock.
 class VoxelScoreGrid
 {
 public:
-  static constexpr int64_t kEmptyKey = INT64_MIN;  // never a legal packed key (see packVoxel())
+  static constexpr int64_t kEmptyKey = INT64_MIN;  // never a packed key
   static constexpr double kMaxLoadFactor = 0.6;
 
   void reserve(std::size_t expected_elements)
@@ -107,7 +105,7 @@ public:
     if (target > capacity_) rehash(target);
   }
 
-  /// @brief grid[key] = max(grid[key], score). Returns true if `key` is new.
+  /// grid[key] = max(grid[key], score). Returns true if `key` is new.
   bool maxInsert(int64_t key, uint8_t score)
   {
     if (capacity_ == 0) rehash(kInitialCapacity);
@@ -125,7 +123,7 @@ public:
     return false;
   }
 
-  // Absent == 0, indistinguishable from a stored zero.
+  // An absent key reads 0, the same as a stored zero.
   uint8_t at(int64_t key) const
   {
     if (capacity_ == 0) return 0;
@@ -133,7 +131,7 @@ public:
     return keys_[idx] == kEmptyKey ? static_cast<uint8_t>(0) : values_[idx];
   }
 
-  // Warms the cache line for `key`; purely advisory (see scorePoseAtLevel()'s pipelining).
+  // Prefetches the cache line for `key`; does not change any result.
   void prefetch(int64_t key) const
   {
     if (capacity_ == 0) return;
@@ -145,23 +143,12 @@ public:
     return size_;
   }
 
-  std::size_t capacity() const
-  {
-    return capacity_;
-  }
-
   std::size_t memoryBytes() const
   {
     return capacity_ * (sizeof(int64_t) + sizeof(uint8_t));
   }
 
-  bool empty() const
-  {
-    return size_ == 0;
-  }
-
-  // Swap-with-empty, not vector::clear(): clear() keeps the buffer allocated, defeating the
-  // point of this class over a VoxelSet.
+  // Swap with an empty vector: vector::clear() keeps the buffer allocated.
   void clear()
   {
     std::vector<int64_t>().swap(keys_);
@@ -222,18 +209,18 @@ private:
   std::size_t size_ = 0;
 };
 
-// One resolution level. Non-leaf levels are normally pre-dilated by their 26-neighbourhood so a
-// lookup is a valid branch-and-bound upper bound; if dilation would exceed budget, the exact set
-// is kept and hitBound() probes the 27-neighbourhood on the fly instead.
+// One resolution level. Non-leaf levels are pre-dilated by their 26-neighbourhood so a lookup is a valid
+// branch-and-bound upper bound. If dilation would exceed the budget, the exact set is kept and hitBound() probes the
+// 27-neighbourhood instead.
 struct VoxelLevel
 {
   double resolution = 1.0;
   double inv_resolution = 1.0;
-  VoxelSet voxels;  // Occupied set, dilated when `dilated`.
+  VoxelSet voxels;  // occupied, dilated when `dilated`
   bool dilated = false;
-  VoxelSet free_voxels;  // Known-empty. Level 0 exact; level>0 eroded (see isFreeBound()).
+  VoxelSet free_voxels;  // known empty: exact at level 0, eroded above (see isFreeBound())
   bool has_free = false;
-  VoxelScoreGrid scores;  // Distance-field values; empty in Occupancy mode.
+  VoxelScoreGrid scores;  // distance-field values, empty in Occupancy mode
 
   bool hit(const Eigen::Vector3d & p) const
   {
@@ -270,8 +257,8 @@ struct VoxelLevel
              voxelIndex(p.z(), inv_resolution))) != free_voxels.end();
   }
 
-  // True only if free at level 0 for EVERY pose a descendant node can take (eroded by
-  // finalize(), the free-space mirror of occupied dilation).
+  // True only if free at level 0 for every pose a descendant node can take. finalize() erodes the free set as the
+  // mirror of occupied dilation.
   bool isFreeBound(const Eigen::Vector3d & p) const
   {
     if (!has_free) return false;
@@ -283,7 +270,7 @@ struct VoxelLevel
     return scores.at(scoreKey(p));
   }
 
-  // Split from scoreAt() so a caller can prefetch ahead of scoring.
+  // Key for scoreAtKey(), so a caller can prefetch before scoring.
   int64_t scoreKey(const Eigen::Vector3d & p) const
   {
     return packVoxel(
@@ -295,15 +282,13 @@ struct VoxelLevel
     return scores.at(key);
   }
 
-  // Levels > 0 are pre-max-pooled/dilated by buildDistanceField(), so one lookup is already a
-  // valid upper bound -- unlike hitBound() there's no on-the-fly fallback needed.
+  // buildDistanceField() max-pools and dilates levels above 0, so one lookup is a valid upper bound.
   uint8_t scoreBound(const Eigen::Vector3d & p) const
   {
     return scoreAt(p);
   }
 
-  // Estimate, not exact (unordered_set node/bucket accounting); free_voxels counted too since
-  // it's a volume that can rival the occupied surface.
+  // Estimate from unordered_set node and bucket sizes.
   std::size_t memoryBytes() const
   {
     const auto set_bytes = [](const VoxelSet & s) {
@@ -313,10 +298,9 @@ struct VoxelLevel
   }
 };
 
-// Multi-resolution sparse occupancy pyramid over a prior point cloud map. Level 0 (finest) is
-// kept exact/undilated as the branch-and-bound leaf; coarser levels double in resolution and are
-// derived from the level-0 index set by bit-shift (exact, since resolutions are power-of-two
-// multiples anchored at the origin, and far cheaper than rebuilding from raw points).
+// Multi-resolution sparse occupancy pyramid over a prior point cloud map. Level 0, the finest, is the exact,
+// undilated branch-and-bound leaf. Each coarser level doubles the voxel size and is derived from the level-0 indices
+// by bit shift, which is exact because the resolutions are power-of-two multiples anchored at the origin.
 class VoxelPyramid
 {
 public:
@@ -324,27 +308,25 @@ public:
   {
     double min_voxel_size = 1.0;
     int num_levels = 6;
-    double max_height = 6.0;  // Discards points above this map-frame z; <= 0 disables.
-    std::size_t max_voxels_per_level = 8000000;  // Dilation budget per level.
+    double max_height = 6.0;  // drops points above this map-frame z; <= 0 disables
+    std::size_t max_voxels_per_level = 8000000;  // dilation budget per level
 
-    bool build_free_space = false;  // false => byte-identical to the pre-free-space pyramid.
+    bool build_free_space = false;
     double free_max_range = 40.0;
-    double free_end_margin = 1.0;  // Stop short of the ray endpoint; the surface itself isn't free.
-    double free_min_height = 0.0;  // Band on (voxel z - ray origin z); both 0 disables it.
+    double free_end_margin = 1.0;  // stop short of the ray endpoint; the surface itself is not free
+    double free_min_height = 0.0;  // band on (voxel z - ray origin z); both 0 disables it
     double free_max_height = 0.0;
-    bool free_clear_near_occupied = true;  // Also clear free voxels 26-adjacent to occupied
-      // ones, so registration jitter isn't penalised.
-    std::size_t max_free_voxels = 20000000;  // On overflow, abandon free space (always sound).
+    /// Also clear free voxels 26-adjacent to occupied ones, so registration jitter is not penalised.
+    bool free_clear_near_occupied = true;
+    std::size_t max_free_voxels = 20000000;  // on overflow, free space is abandoned
 
-    ScoreMode score_mode = ScoreMode::DistanceField;  // Under DistanceField, insertRay()/
-      // buildFreeSpace() are no-ops -- the falloff already
-      // covers what the ternary free state approximated.
-    double df_sigma = 1.0;  // Falloff std-dev (m); ~registration offset to absorb.
-    int df_truncation_voxels = 2;  // Kernel radius in level-0 voxels; beyond it, score 0.
-    std::size_t max_score_voxels = 40000000;  // On overflow, abandon the field and fall back to
-      // Occupancy (see distanceFieldAbandoned()).
-    int build_threads = 1;  // Threads for buildDistanceField()'s level-0 splat (the
-      // most expensive finalize() step). 1 = serial.
+    /// Under DistanceField, insertRay() and buildFreeSpace() do nothing.
+    ScoreMode score_mode = ScoreMode::DistanceField;
+    double df_sigma = 1.0;  // falloff standard deviation (m), about the registration offset to absorb
+    int df_truncation_voxels = 2;  // kernel radius in level-0 voxels; score 0 beyond it
+    /// On overflow, the field is abandoned and scoring falls back to Occupancy (distanceFieldAbandoned()).
+    std::size_t max_score_voxels = 40000000;
+    int build_threads = 1;  // threads for buildDistanceField()'s level-0 splat; 1 = serial
   };
 
   void beginInsert(const Config & cfg)
@@ -377,11 +359,8 @@ public:
     levels_[0].voxels.insert(packVoxel(ix, iy, iz));
   }
 
-  // Thread-safe insert(): writes into a caller-owned shard instead of the shared level-0 set, so
-  // any number of threads can call this concurrently (each with its own shard). Merge with
-  // mergeShardsIntoLevel0() once done -- union is commutative, so the result is bit-identical to
-  // serial insert() in any order. No free-space equivalent: insertRay() mutates shared state
-  // (free_space_abandoned_, the free set) this can't safely touch.
+  // Thread-safe insert() into a caller-owned shard, one shard per thread. mergeShardsIntoLevel0() then gives the same
+  // set as serial insert() in any order. Returns false for an out-of-range voxel index.
   bool insertIntoShard(const Eigen::Vector3d & p, VoxelSet & shard) const
   {
     if (cfg_.max_height > 0.0 && p.z() > cfg_.max_height) return true;
@@ -396,8 +375,8 @@ public:
     return true;
   }
 
-  // Unions per-thread shards into level 0. Call once, single-threaded, between beginInsert() and
-  // finalize(). Shards are drained (left empty) rather than copied.
+  // Unions per-thread shards into level 0 and empties them. Call once, single-threaded, between beginInsert() and
+  // finalize().
   void mergeShardsIntoLevel0(std::vector<VoxelSet> & shards, std::size_t out_of_range_points)
   {
     VoxelSet & dst = levels_[0].voxels;
@@ -411,9 +390,8 @@ public:
     out_of_range_points_ += out_of_range_points;
   }
 
-  // Marks voxels along origin->endpoint as known-free at level 0, via Amanatides-Woo DDA
-  // traversal. No-op unless build_free_space (or under DistanceField, or once free space is
-  // already abandoned). Not thread-safe (same contract as insert()).
+  // Marks the level-0 voxels from origin to endpoint as free (Amanatides-Woo traversal). Does nothing unless
+  // build_free_space is set, in DistanceField mode, or once free space is abandoned. Not thread-safe.
   void insertRay(const Eigen::Vector3d & origin, const Eigen::Vector3d & endpoint)
   {
     if (!cfg_.build_free_space || free_space_abandoned_ || cfg_.score_mode == ScoreMode::DistanceField) return;
@@ -494,8 +472,8 @@ public:
     }
   }
 
-  // Builds coarse levels, dilates them, and builds the free-space/distance-field channels. Call
-  // once after all points are inserted.
+  // Builds and dilates the coarse levels and builds the free-space or distance-field channel. Call once after all
+  // points are inserted.
   void finalize()
   {
     if (levels_.empty() || levels_[0].voxels.empty()) return;
@@ -515,7 +493,7 @@ public:
       }
     }
 
-    // Level 0 stays exact: it's the leaf, where the true score is what's wanted.
+    // Level 0 is the leaf and stays exact.
     for (int l = 1; l < cfg_.num_levels; ++l) {
       dilateLevel(levels_[static_cast<std::size_t>(l)], static_cast<std::size_t>(l));
     }
@@ -575,8 +553,7 @@ public:
     return df_entries_built_;
   }
 
-  // Actual mode this build ended up with -- differs from config().score_mode only after a
-  // DistanceField overflow fallback. Callers should read this, not config().score_mode.
+  // Mode this build ended with: Occupancy after a DistanceField overflow, else config().score_mode.
   ScoreMode effectiveScoreMode() const
   {
     return distance_field_abandoned_ ? ScoreMode::Occupancy : cfg_.score_mode;
@@ -600,8 +577,7 @@ public:
     df_entries_built_ = 0;
   }
 
-  // clear() plus malloc_trim(): glibc doesn't always hand freed arenas back to the OS on its
-  // own, and RSS needs to actually drop after a relocalization lock.
+  // clear() plus malloc_trim(): glibc does not always return freed arenas to the OS by itself.
   void releaseMemory()
   {
     clear();
@@ -616,7 +592,7 @@ public:
   }
 
 private:
-  // 26- not 6-neighbourhood: children displace diagonally, so 6-connected isn't a valid bound.
+  // 26-neighbourhood, not 6: children displace diagonally, so a 6-connected dilation is not a valid bound.
   void dilateLevel(VoxelLevel & lvl, std::size_t index)
   {
     VoxelSet out;
@@ -632,7 +608,6 @@ private:
         }
       }
       if (out.size() > cfg_.max_voxels_per_level) {
-        // Over budget: keep the exact set; hitBound() probes on the fly instead.
         if (index < dilation_skipped_.size()) dilation_skipped_[index] = true;
         lvl.dilated = false;
         return;
@@ -642,10 +617,9 @@ private:
     lvl.dilated = true;
   }
 
-  // Turns the level-0 raycast result into the per-level free-space channel: occupancy always
-  // wins (erase free voxels at/near occupied ones), then build+erode each coarser level's
-  // "fully free" set so a coarse reading stays a sound upper bound for every descendant -- the
-  // free-space mirror of occupied dilation (see buildDistanceField()'s soundness note).
+  // Builds the per-level free-space channel from the level-0 raycast. Occupancy wins: free voxels at or next to
+  // occupied ones are erased. Each coarser level keeps only fully free voxels, eroded by one voxel, so a coarse
+  // reading holds for every descendant.
   void buildFreeSpace()
   {
     if (!cfg_.build_free_space || cfg_.score_mode == ScoreMode::DistanceField) return;
@@ -724,13 +698,10 @@ private:
     }
   }
 
-  // Builds the level-0 distance field (max-dilate a falloff kernel around each occupied voxel)
-  // and its max-pooled, max-dilated coarse mirror -- same construction as dilateLevel(), with
-  // max replacing set union, so the same soundness argument applies: a node's descendants can't
-  // move a query point outside the stored level's dilated block, so the stored max upper-bounds
-  // every descendant's exact value. No-op outside DistanceField mode. On overflow
-  // (max_score_voxels), abandons the whole field and falls back to Occupancy rather than serve a
-  // partially-built one.
+  // Builds the level-0 distance field, a falloff kernel max-splatted around each occupied voxel, and max-pools and
+  // dilates it into the coarse levels as dilateLevel() does with set union. A node's descendants cannot move a query
+  // point outside the stored level's dilated block, so the stored max bounds every descendant's value. Does nothing
+  // outside DistanceField mode. Past max_score_voxels the whole field is abandoned (Occupancy is used).
   void buildDistanceField()
   {
     if (cfg_.score_mode != ScoreMode::DistanceField) return;
@@ -740,7 +711,7 @@ private:
     const double r0 = levels_[0].resolution;
     const double sigma = std::max(1e-9, cfg_.df_sigma);
 
-    // Kernel indexed by squared offset so the (2k+1)^3 cube shares exp() evaluations.
+    // Kernel indexed by squared offset, so the (2k+1)^3 cube shares exp() evaluations.
     const int max_sq = 3 * k * k;
     std::vector<uint8_t> kernel(static_cast<std::size_t>(max_sq) + 1, 0);
     for (int sq = 0; sq <= max_sq; ++sq) {
@@ -784,8 +755,7 @@ private:
       for (int t = 0; t < nthreads; ++t) {
         const int64_t lo = y_lo[static_cast<std::size_t>(t)];
         const int64_t hi = y_lo[static_cast<std::size_t>(t) + 1];
-        if (lo >= hi) continue;  // empty strip
-        // Inputs within k rows of the strip.
+        if (lo >= hi) continue;
         const int64_t in_lo = (t == 0) ? lo : lo - k;
         const int64_t in_hi = (t == nthreads - 1) ? hi : hi + k;
         const auto row_less = [](const std::array<int64_t, 3> & a, int64_t row) { return a[0] < row; };
@@ -798,7 +768,7 @@ private:
           const int64_t ix = (*it)[1];
           const int64_t iz = (*it)[2];
           for (int dy = -k; dy <= k; ++dy) {
-            if (iy + dy < lo || iy + dy >= hi) continue;  // in another strip
+            if (iy + dy < lo || iy + dy >= hi) continue;
             for (int dx = -k; dx <= k; ++dx) {
               for (int dz = -k; dz <= k; ++dz) {
                 const int sq = dx * dx + dy * dy + dz * dz;
@@ -835,7 +805,7 @@ private:
             for (int dz = -k; dz <= k; ++dz) {
               const int sq = dx * dx + dy * dy + dz * dz;
               const uint8_t val = kernel[static_cast<std::size_t>(sq)];
-              if (val == 0) continue;  // absent == 0, so skip storing it
+              if (val == 0) continue;
               lvl0.scores.maxInsert(packVoxel(ix + dx, iy + dy, iz + dz), val);
             }
           }
@@ -891,7 +861,7 @@ private:
   std::size_t out_of_range_points_ = 0;
   bool free_space_abandoned_ = false;
   bool distance_field_abandoned_ = false;
-  std::size_t df_entries_built_ = 0;  // see distanceFieldEntriesBuilt()
+  std::size_t df_entries_built_ = 0;
 };
 
 }  // namespace eidos::reloc

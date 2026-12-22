@@ -22,20 +22,16 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <filesystem>
 #include <memory>
 #include <optional>
-#include <queue>
 #include <stdexcept>
 #include <string>
 #include <tuple>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
 #include <pluginlib/class_list_macros.hpp>
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
-#include <small_gicp/registration/registration_helper.hpp>
 #include <small_gicp/util/downsampling_omp.hpp>
 
 #include "eidos/map/map_manager.hpp"
@@ -47,19 +43,16 @@ namespace eidos
 
 constexpr std::chrono::milliseconds kStepWait{2000};  // tick_mode on_data: longest wait for a keyframe's step
 constexpr size_t kImuQueueDepth = 200;  // imu_qos sensor_data: IMU messages queued while the IMU callback is busy
-// s; low-pass time constant of the velocity for the guess, so match noise divided by the scan interval does not feed
-// into the next guess at full strength
-constexpr double kVelocityTimeConstant = 0.25;
+constexpr double kVelocityTimeConstant = 0.25;  // s; low-pass time constant of the guess velocity
 constexpr double kMinVelocityDt = 1e-3;  // s; shorter intervals do not update the velocity
 constexpr double kGuessOdomSeconds = 60.0;  // guess.odom_topic samples kept
 constexpr size_t kGuessOdomQueueDepth = 100;  // guess.odom_qos sensor_data: messages queued while its callback is busy
 constexpr size_t kReliableLidarDepth = 200;  // lidar_qos reliable: scans queued while the callback is busy
-// imu_qos / guess.odom_qos reliable: 5 s of a 200 Hz IMU and of a 100 Hz odometry, more than the delivery stall a
-// scan waits through (liso::sampleWaitGap)
+// imu_qos / guess.odom_qos reliable: 5 s of a 200 Hz IMU and of a 100 Hz odometry
 constexpr size_t kReliableImuDepth = 1000;
 constexpr size_t kReliableGuessOdomDepth = 500;
-// twist.covariance[0] of a message without a twist: its pose goes on from the previous message's, or starts a new
-// segment
+// twist.covariance[0] of a message without a twist, read by eidos_transform: the pose continues from the previous
+// message's, or starts a new segment
 constexpr double kNoTwistCovariance = -1.0;
 constexpr double kNewSegmentCovariance = -2.0;
 constexpr double kQuatSquaredNormMin = 0.5;
@@ -79,15 +72,27 @@ bool isNonNegativePair(const std::vector<double> & v)
   return v.size() == 2 && std::all_of(v.begin(), v.end(), isFiniteNonNegative);
 }
 
-}  // namespace
+sensor_msgs::msg::PointCloud2 toPointCloud2(const small_gicp::PointCloud & cloud)
+{
+  pcl::PointCloud<PointType> pcl_cloud;
+  pcl_cloud.reserve(cloud.size());
+  for (size_t i = 0; i < cloud.size(); i++) {
+    PointType pt;
+    pt.x = static_cast<float>(cloud.point(i).x());
+    pt.y = static_cast<float>(cloud.point(i).y());
+    pt.z = static_cast<float>(cloud.point(i).z());
+    pt.intensity = 0.0f;
+    pcl_cloud.push_back(pt);
+  }
+  sensor_msgs::msg::PointCloud2 msg;
+  pcl::toROSMsg(pcl_cloud, msg);
+  return msg;
+}
 
-// ==========================================================================
-// Lifecycle
-// ==========================================================================
+}  // namespace
 
 void LisoFactor::onInitialize()
 {
-  // declareParameterOnce: the plugin is created again on every configure while its parameters stay declared
   const std::string prefix = name_ + ".";
   auto param = [&](const std::string & name, const auto & default_value) {
     return declareParameterOnce(node_, prefix + name, default_value);
@@ -204,7 +209,6 @@ void LisoFactor::onInitialize()
   odom_incremental_pub_ = node_->create_publisher<nav_msgs::msg::Odometry>(odom_inc_topic, 10);
   submap_pub_ = node_->create_publisher<sensor_msgs::msg::PointCloud2>("liso/submap", rclcpp::QoS(1).transient_local());
 
-  // Register data formats with MapManager for persistence
   map_manager_->registerKeyframeFormat("liso_factor/cloud", "pcl_pcd_binary");
   map_manager_->registerKeyframeFormat("liso_factor/gicp_cloud", "small_gicp_binary");
 
@@ -298,7 +302,7 @@ void LisoFactor::createSubscriptions(const std::string & lidar_topic)
     std::bind(&LisoFactor::imuCallback, this, std::placeholders::_1),
     imu_sub_opts);
 
-  // Same group as the IMU: light, and must not wait for GICP
+  // Same callback group as the IMU, so it does not wait for GICP
   const rclcpp::QoS guess_odom_qos =
     stream_qos("guess.odom_qos", guess_odom_qos_value, kGuessOdomQueueDepth, kReliableGuessOdomDepth);
   if (!guess_odom_topic_.empty()) {
@@ -377,17 +381,15 @@ void LisoFactor::onCleanup()
   imu_sub_.reset();
   guess_odom_sub_.reset();
   imu_callback_group_.reset();
-  // The publishers stay: a LiDAR callback that passed its active_ check before deactivate() may still use them. They
-  // go with the plugin, which is destroyed only once its callbacks have returned.
 }
 
 void LisoFactor::stopSubmapWorker()
 {
-  // A LiDAR callback starts workers only under this lock and while active_, so after this no worker runs or starts
+  // A LiDAR callback starts workers only under this lock and while active_
   std::lock_guard lock(submap_thread_mtx_);
   active_ = false;
-  // A LiDAR callback waiting for a sample re-checks active_ and returns. Taking each wait's mutex first means it is
-  // either before its check or in its wait, so the notification is not lost.
+  // Taking each wait's mutex before notifying: a LiDAR callback is then either before its active_ check or in its
+  // wait, so the notification is not lost
   {
     std::lock_guard imu_lock(imu_mtx_);
   }
@@ -398,10 +400,6 @@ void LisoFactor::stopSubmapWorker()
   guess_odom_cv_.notify_all();
   if (submap_rebuild_thread_.joinable()) submap_rebuild_thread_.join();
 }
-
-// ==========================================================================
-// onTrackingBegin — build initial submap when submap_source is "prior_map"
-// ==========================================================================
 
 void LisoFactor::onTrackingBegin(const TrackingStart & start)
 {
@@ -420,13 +418,10 @@ void LisoFactor::onTrackingBegin(const TrackingStart & start)
     static_cast<int>(start.source),
     submap_source_.c_str(),
     add_factors_);
-  // SLAM starts at the given pose only when a relocalization plugin placed the vehicle in a prior map, else at the
-  // gravity-aligned origin. Localization always starts from the given pose.
   const bool prior_map = submap_source_ == "prior_map";
   const bool seed = prior_map || start.source == InitSource::RELOCALIZED;
 
-  // A new session is a new graph in a new frame: nothing of the previous one may carry over. The LiDAR thread reads
-  // all of this under its shared submap lock, and drops a scan whose session changed.
+  // The LiDAR thread reads all of this under its shared submap_mtx_ and drops a scan whose session changed
   std::uint64_t session = 0;
   {
     std::unique_lock submap_lock(submap_mtx_);
@@ -434,7 +429,6 @@ void LisoFactor::onTrackingBegin(const TrackingStart & start)
       std::lock_guard publish_lock(publish_mtx_);  // after the last session's last message
       session = ++session_;
     }
-    // SLAM: the first scan becomes the first state. Localization: it is matched against the prior map.
     first_scan_.store(!prior_map);
     has_match_time_ = false;
     seed_stamp_ = start.pose_stamp;
@@ -483,7 +477,7 @@ void LisoFactor::onTrackingBegin(const TrackingStart & start)
     static_cast<float>(initial_pose.translation().z()));
   prior_map_tracking_ = true;
   if (!rebuildSubmapAtPosition(pos, session)) {
-    // Nothing to match against here; the build is retried every kSubmapRetrySeconds.
+    // lidarCallback retries the build every kSubmapRetrySeconds
     RCLCPP_ERROR(
       node_->get_logger(),
       "[%s] onTrackingBegin: no prior map submap at (%.2f, %.2f, %.2f); not localized, no map pose is published "
@@ -527,10 +521,6 @@ std::vector<std::string> LisoFactor::checkConfiguration(bool prior_map_loaded) c
   return problems;
 }
 
-// ==========================================================================
-// produceFactor — return BetweenFactor from cached GICP result
-// ==========================================================================
-
 StampedFactorResult LisoFactor::produceFactor(gtsam::Key key, double /*timestamp*/)
 {
   StampedFactorResult result;
@@ -540,9 +530,8 @@ StampedFactorResult LisoFactor::produceFactor(gtsam::Key key, double /*timestamp
   if (state_->load(std::memory_order_acquire) != SlamState::TRACKING) return result;
 
   if (reacquire_handed_out_ && reacquire_pending_.load()) {
-    // onOptimizationComplete clears both flags in the tick the state is handed out, unless it never reached the
-    // graph. The LiDAR thread would then drop every scan for good: chain on from the last state in the graph and
-    // re-acquire again with the next scan.
+    // onOptimizationComplete did not confirm the re-acquired state, so it never reached the graph: chain on from the
+    // last state in the graph and re-acquire with the next scan
     reacquire_handed_out_ = false;
     prev_liso_key_ = reacquire_prev_key_;
     prev_liso_pose_ = reacquire_prev_pose_;
@@ -556,7 +545,7 @@ StampedFactorResult LisoFactor::produceFactor(gtsam::Key key, double /*timestamp
       gtsam::DefaultKeyFormatter(reacquire_key_).c_str());
   }
 
-  // Take the cached match under the lock; no plugin lock is held across a MapManager call
+  // No plugin lock is held across a MapManager call
   small_gicp::RegistrationResult match;
   gtsam::Pose3 pose;
   small_gicp::PointCloud::Ptr cloud;
@@ -622,7 +611,6 @@ StampedFactorResult LisoFactor::produceFactor(gtsam::Key key, double /*timestamp
     segment_start_index_ = gtsam::Symbol(key).index();
   }
 
-  // Update tracking
   prev_liso_key_ = key;
   prev_liso_pose_ = pose;
   has_prev_liso_ = true;
@@ -645,15 +633,10 @@ StampedFactorResult LisoFactor::produceFactor(gtsam::Key key, double /*timestamp
   return result;
 }
 
-// ==========================================================================
-// onOptimizationComplete — re-anchor poses after graph correction
-// ==========================================================================
-
 void LisoFactor::onOptimizationComplete(const gtsam::Values & optimized_values, bool /*graph_corrected*/)
 {
-  // How far optimization moved the newest LISO state, as a map-frame transform. Scans may have been matched since
-  // that state was created, so the LiDAR thread's poses are moved by it, not reset to the state, and it reaches them
-  // only together with the submap rebuilt in the new frame (installSubmap).
+  // Scans may have matched since the newest LISO state was created, so the LiDAR thread's poses are moved by the
+  // correction, not reset to the state
   gtsam::Pose3 correction;
   if (has_prev_liso_ && optimized_values.exists(prev_liso_key_)) {
     const gtsam::Pose3 corrected = liso::renormalized(optimized_values.at<gtsam::Pose3>(prev_liso_key_));
@@ -700,8 +683,6 @@ bool LisoFactor::installSubmap(
   }
   if (correction.equals(gtsam::Pose3())) return true;
 
-  // A match cached since the last produceFactor() and the keyframe gate's reference are still in the old frame: both
-  // move with the submap, as the LiDAR thread sees the new frame from its next scan on
   {
     std::lock_guard lock(result_mtx_);
     if (has_cached_result_) cached_pose_ = liso::renormalized(correction * cached_pose_);
@@ -727,19 +708,15 @@ void LisoFactor::applyPendingCorrection()
   }
 }
 
-// ==========================================================================
-// LiDAR callback — GICP scan matching + odometry publishing
-// ==========================================================================
-
 void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
   // Read before the active_ check: deactivate() clears active_ first, so if this is still the current activation when
   // the result is published, the plugin has been active throughout
   const std::uint64_t activation = activation_.load();
   if (!active_) return;
-  // Stamps must grow: the prediction, the velocity and re-acquiring measure time from the last match's stamp. A scan
-  // a little older than the newest one is out of order, one as old a repeated message: dropped, and no sign of a live
-  // LiDAR. One much older means the clock went back.
+  // Stamps must grow: the prediction, the velocity and re-acquiring measure time from the last match. A scan up to
+  // kClockJumpBack older than the newest is out of order or repeated and is dropped; an older one means the clock went
+  // back.
   const double header_stamp = rclcpp::Time(msg->header.stamp).seconds();
   const double back = newest_scan_stamp_ ? *newest_scan_stamp_ - header_stamp : 0.0;
   if (newest_scan_stamp_ && back >= 0.0 && back <= kClockJumpBack) {
@@ -790,7 +767,6 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
     restartScanTime(scan_time, session);
   }
 
-  // Resolve base_link ← lidar TF (once)
   if (!has_tf_) {
     try {
       auto tf_msg = tf_->lookupTransform(base_link_frame_, lidar_frame_, tf2::TimePointZero);
@@ -817,7 +793,6 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
   // Re-acquired: wait until its state is in the graph and the submap is rebuilt from it
   if (reacquire_pending_.load()) return;
 
-  // Convert + transform to body frame
   std::string cloud_error;
   PointTimes point_times;
   auto raw_cloud = readScan(*msg, point_times, cloud_error);
@@ -849,7 +824,6 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
   // deactivate() ends the waits: drop the scan rather than match it for a plugin that is shutting down
   if (!active_) return;
 
-  // Preprocess: downsample + normals + covariances
   auto [scan, scan_tree] = preprocessPoints(
     *raw_cloud, scan_ds_resolution_, num_neighbors_, num_threads_, usePlanarCovariances(*raw_cloud, true));
   if (static_cast<int>(scan->size()) < std::max(min_inliers_, 1)) {
@@ -877,13 +851,11 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
       std::shared_lock lock(submap_mtx_);
       needed = session == session_.load() && session_seeded_ && !velocity_filter_.hasVelocity();
       since = has_match_time_ ? last_match_time_ : seed_stamp_.value_or(scan_time);
-      if (scan_time - since > kImuBufferSeconds) since = scan_time;  // not used as a start either (see below)
+      if (scan_time - since > kImuBufferSeconds) since = scan_time;  // beyond the IMU buffer
     }
     if (needed) seedHandoffVelocity(*previous_msg, *scan, scan_time, since, session);
   }
 
-  // SLAM on a prior map: the start pose refers to an earlier scan than the session's first one, so that is placed by
-  // the motion predicted since and a match against the prior map
   std::optional<gtsam::Pose3> first_pose;
   std::string first_pose_how;
   liso::ImuMotion first_motion;
@@ -894,13 +866,11 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
   std::shared_lock submap_lock(submap_mtx_);
   if (session != session_.load()) return;  // a new session began while this scan was converted
 
-  // First scan: cache and return
   if (first_scan_) {
     std::unique_lock lock(result_mtx_);
     cached_cloud_ = scan;
     cached_raw_cloud_ = raw_cloud;
     cached_timestamp_ = scan_time;
-    // Relocalized pose if available, otherwise the gravity-aligned origin
     if (has_last_match_) {
       if (first_pose) last_matched_pose_ = *first_pose;
       cached_pose_ = last_matched_pose_;
@@ -953,8 +923,7 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
   }
 
   if (!has_match_time_) {
-    // Localization: the first scan is matched from the start pose, which is where the vehicle was at the scan
-    // relocalization used (seed_stamp_): the prediction covers the time since then
+    // Localization: the start pose is where the vehicle was at seed_stamp_, so the prediction starts there
     const double age = seed_stamp_ ? scan_time - *seed_stamp_ : 0.0;
     const bool use_stamp = seed_stamp_ && age >= 0.0 && age <= kImuBufferSeconds;
     has_match_time_ = true;
@@ -975,11 +944,9 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
     }
   }
 
-  // Move the previous matches into the frame of the current submap
   applyPendingCorrection();
 
-  // Initial guess: the last match moved by the motion predicted since its scan. Rejected scans do not move
-  // last_match_time_, so the guess keeps following the vehicle while matching fails.
+  // Rejected scans do not move last_match_time_, so the guess keeps following the vehicle while matching fails
   const double since_match = scan_time - last_match_time_;
   GuessSource guess_source = GuessSource::kNone;
   liso::ImuMotion imu_motion;
@@ -1004,7 +971,6 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
     return;
   }
 
-  // GICP scan-to-submap matching
   if (!cached_submap_ || !cached_submap_tree_ || cached_submap_->empty()) {
     ++scans_without_submap_;
     {
@@ -1019,8 +985,7 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
       name_.c_str(),
       scans_without_submap_,
       prior_map_tracking_ ? ": not localized, the prior map has no usable keyframe near the pose" : "");
-    // Localization: retry the build now and then where the vehicle is predicted to be, so one that started outside
-    // the map is found once it has driven into it
+    // Localization: retry the build at the predicted pose, for a vehicle that started outside the map
     submap_lock.unlock();
     if (prior_map_tracking_ && !submap_rebuilding_.load() && submapRetryDue(scan_time, session)) {
       maybeRecenterPriorMapSubmap(predicted.translation(), session, true);
@@ -1058,7 +1023,6 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
   // EidosNode publishes it as slam/pose while the graph has no state (localization)
   setMapPose(matched_pose, scan_time);
 
-  // Cache for produceFactor (when add_factors is enabled)
   bool cached_keyframe = false;
   if (add_factors_) {
     std::lock_guard lock(result_mtx_);
@@ -1099,9 +1063,8 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
     incremental_pose_ = incremental_pose_.compose(delta);
     has_delta = true;
   } else if (odom_started_) {
-    // A later session: the incremental pose goes on from where the last one left it, marked as the start of a segment
-    // as the motion in between is not in it; eidos_transform keeps odom continuous there. Roll and pitch are absolute
-    // (both frames are gravity-aligned), so they are this match's: the vehicle may stand on another grade now.
+    // A later session: the incremental pose continues from where the last one left it and starts a new segment. Both
+    // frames are gravity-aligned, so roll and pitch are this match's.
     const gtsam::Rot3 & R = matched_pose.rotation();
     incremental_pose_ = gtsam::Pose3(
       gtsam::Rot3::RzRyRx(R.roll(), R.pitch(), incremental_pose_.rotation().yaw()), incremental_pose_.translation());
@@ -1124,7 +1087,6 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
   std::unique_lock publish_lock(publish_mtx_);
   if (activation != activation_.load() || session != session_.load()) return;
 
-  // Write odom-frame pose (lock-free)
   setOdomPose(incremental_pose_);
 
   // Without a twist covariance[0] says how the pose relates to the previous message's: kNoTwistCovariance after a gap
@@ -1166,7 +1128,6 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
     odom_incremental_pub_->publish(odom_inc_msg);
   }
 
-  // Publish map-frame odometry
   if (odom_pub_->is_activated()) {
     auto q = matched_pose.rotation().toQuaternion();
     nav_msgs::msg::Odometry odom_msg;
@@ -1186,7 +1147,6 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
   }
   publish_lock.unlock();
 
-  // Prior map: async distance-based submap rebuild
   if (submap_source_ == "prior_map" && prior_map_tracking_) {
     maybeRecenterPriorMapSubmap(matched_pose.translation(), session);
   }
@@ -1195,8 +1155,6 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
 
 void LisoFactor::stepForKeyframe(std::uint64_t ticket)
 {
-  // Called without any lock a SLAM hook takes: the step runs produceFactor() and onOptimizationComplete() on the step
-  // thread
   if (ticket == 0) return;
   if (!waitForStep(ticket, kStepWait)) {
     RCLCPP_WARN_THROTTLE(
@@ -1258,10 +1216,6 @@ void LisoFactor::maybeRecenterPriorMapSubmap(const gtsam::Point3 & position, std
   });
 }
 
-// ==========================================================================
-// IMU and odometry input of the guess
-// ==========================================================================
-
 std::string LisoFactor::notReadyReason() const
 {
   if (isReady()) return "";
@@ -1298,7 +1252,6 @@ void LisoFactor::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
   imu_msgs_received_.fetch_add(1, std::memory_order_relaxed);
   double current_time = rclcpp::Time(msg->header.stamp).seconds();
 
-  // Resolve base_link ← imu TF (once)
   if (!has_imu_tf_) {
     try {
       auto tf_msg = tf_->lookupTransform(base_link_frame_, imu_frame_, tf2::TimePointZero);
@@ -1387,10 +1340,6 @@ pcl::PointCloud<PointType>::Ptr LisoFactor::toStoredCloud(const small_gicp::Poin
   return out;
 }
 
-// ==========================================================================
-// Submap management
-// ==========================================================================
-
 void LisoFactor::rebuildSubmap(const gtsam::Pose3 & correction)
 {
   if (state_->load(std::memory_order_acquire) != SlamState::TRACKING) return;
@@ -1438,20 +1387,8 @@ void LisoFactor::rebuildSubmap(const gtsam::Pose3 & correction)
 
   installSubmap(submap, submap_tree, correction);
 
-  // Publish submap for visualization
   if (submap_pub_->is_activated()) {
-    pcl::PointCloud<PointType> pcl_submap;
-    pcl_submap.reserve(submap->size());
-    for (size_t i = 0; i < submap->size(); i++) {
-      PointType pt;
-      pt.x = static_cast<float>(submap->point(i).x());
-      pt.y = static_cast<float>(submap->point(i).y());
-      pt.z = static_cast<float>(submap->point(i).z());
-      pt.intensity = 0.0f;
-      pcl_submap.push_back(pt);
-    }
-    sensor_msgs::msg::PointCloud2 submap_msg;
-    pcl::toROSMsg(pcl_submap, submap_msg);
+    sensor_msgs::msg::PointCloud2 submap_msg = toPointCloud2(*submap);
     submap_msg.header.stamp = node_->now();
     submap_msg.header.frame_id = map_frame_;
     submap_pub_->publish(submap_msg);
@@ -1566,20 +1503,8 @@ bool LisoFactor::rebuildSubmapAtPosition(const Eigen::Vector3f & position, std::
     return false;
   }
 
-  // Publish submap for visualization
   if (submap_pub_->is_activated()) {
-    pcl::PointCloud<PointType> pcl_submap;
-    pcl_submap.reserve(submap->size());
-    for (size_t i = 0; i < submap->size(); i++) {
-      PointType pt;
-      pt.x = static_cast<float>(submap->point(i).x());
-      pt.y = static_cast<float>(submap->point(i).y());
-      pt.z = static_cast<float>(submap->point(i).z());
-      pt.intensity = 0.0f;
-      pcl_submap.push_back(pt);
-    }
-    sensor_msgs::msg::PointCloud2 submap_msg;
-    pcl::toROSMsg(pcl_submap, submap_msg);
+    sensor_msgs::msg::PointCloud2 submap_msg = toPointCloud2(*submap);
     submap_msg.header.stamp = node_->now();
     submap_msg.header.frame_id = map_frame_;
     submap_pub_->publish(submap_msg);
@@ -1599,7 +1524,6 @@ bool LisoFactor::rebuildSubmapAtPosition(const Eigen::Vector3f & position, std::
 std::vector<std::size_t> LisoFactor::collectRecentStates(
   const std::vector<gtsam::Key> & keys, const pcl::PointCloud<PoseType> & poses, double radius) const
 {
-  // Walk back chronologically from the newest keyframe, collecting states within radius of it
   std::vector<std::size_t> collected;
   const std::size_t n = std::min(keys.size(), poses.size());
   if (n == 0) return collected;

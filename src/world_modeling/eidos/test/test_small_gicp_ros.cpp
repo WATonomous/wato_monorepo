@@ -29,8 +29,6 @@ namespace
 
 using Vector6 = Eigen::Matrix<double, 6, 1>;
 
-// ---- Reading a PointCloud2 ----
-
 using sensor_msgs::msg::PointCloud2;
 using sensor_msgs::msg::PointField;
 
@@ -242,9 +240,6 @@ TEST(FromRosMsg, MissingOrUnreadableTimeFieldStillReadsTheCloud)
   EXPECT_TRUE(times.values.empty());
 }
 
-// ---- Scan matching ----
-
-// Exactly the result of a start that is already the optimum counts as converged.
 TEST(StuckAtOptimum, OnlyAnUnchangedPoseWithNearlyAllInliersAndNoIteration)
 {
   Eigen::Isometry3d start = Eigen::Isometry3d::Identity();
@@ -267,8 +262,6 @@ TEST(StuckAtOptimum, OnlyAnUnchangedPoseWithNearlyAllInliersAndNoIteration)
   EXPECT_FALSE(eidos::stuckAtOptimum(other, start, 1000));
 }
 
-// ---- Keyframe storage ----
-
 TEST(PositionsOnly, DropsFeaturesAndSpareCapacity)
 {
   small_gicp::PointCloud cloud;
@@ -282,8 +275,6 @@ TEST(PositionsOnly, DropsFeaturesAndSpareCapacity)
   EXPECT_TRUE(copy->covs.empty());
   EXPECT_TRUE(copy->point(7).isApprox(cloud.point(7)));
 }
-
-// ---- Planar (2D-scan) covariances ----
 
 /// 2D corridor at z = 0: walls along x at y = +-1 from x = -10 to 10, optionally an end wall at x = 6.
 /// The walls have 0.5 mm of deterministic roughness, so a wall's normal is not as flat as the scan plane.
@@ -306,11 +297,11 @@ small_gicp::PointCloud::Ptr corridor(bool end_wall, double shift_x = 0.0)
 TEST(PlanarScan, PlaneRmsSeparatesFlatFrom3dClouds)
 {
   EXPECT_LT(eidos::planeRms(*corridor(true)), 1e-6);
-  // Tilted copy is still one plane
+  // A tilted copy is still one plane
   auto tilted = corridor(true);
   const Eigen::Matrix3d R = gtsam::Rot3::RzRyRx(0.2, -0.1, 0.5).matrix();
   for (auto & p : tilted->points) p.head<3>() = R * p.head<3>() + Eigen::Vector3d(1, 2, 3);
-  EXPECT_LT(eidos::planeRms(*tilted), 1e-6);  // rounding only; the auto threshold is 1 mm
+  EXPECT_LT(eidos::planeRms(*tilted), 1e-6);  // rounding only
   // The same corridor with 1 m high walls is not
   auto walls = corridor(true);
   for (size_t i = 0, n = walls->size(); i < n; ++i) {
@@ -380,8 +371,6 @@ TEST(PlanarScan, CorridorAxisShowsUpAsDegenerate)
   EXPECT_GT(std::abs(info.min_direction.x()), 0.99);
 }
 
-// ---- Motion prior of the scan match (guess.prior_sigma) ----
-
 TEST(MotionPrior, InformationFollowsThePredictedMotion)
 {
   const std::vector<double> sigma = {2e-4, 5e-3};
@@ -403,7 +392,7 @@ TEST(MotionPrior, InformationFollowsThePredictedMotion)
   I = eidos::liso::motionPriorInformation(motion, false, 0.0, sigma, per_motion, 0.3);
   EXPECT_DOUBLE_EQ(I(3, 3), 0.0);
   EXPECT_GT(I(0, 0), 0.0);
-  // Off
+  // Both sigmas 0: no prior
   EXPECT_TRUE(eidos::liso::motionPriorInformation(motion, true, 0.0, {0.0, 0.0}, per_motion, 0.3).isZero(0.0));
   // Rotation only
   I = eidos::liso::motionPriorInformation(motion, true, 0.0, {1e-3, 0.0}, per_motion, 0.3);
@@ -456,8 +445,8 @@ TEST(MotionPrior, WithoutInformationItIsSmallGicpAlign)
 
 TEST(MotionPrior, CorridorAxisStaysAtThePredictionAndTheWallsFixTheRest)
 {
-  // A corridor without an end wall: the scan fixes y and yaw, nothing fixes x. The body is 5 cm left of
-  // where the prediction puts it; the prediction says 10 cm along the corridor.
+  // A corridor without an end wall: the scan fixes y and yaw, nothing fixes x. The body is 5 cm left of where the
+  // prediction puts it, and the prediction says 10 cm along the corridor.
   auto [target, target_tree] = eidos::preprocessPoints(*corridor(false), 0.1, 10, 2, true);
   auto [source, source_tree] = eidos::preprocessPoints(*corridorSeenFrom(false, 0.3, 0.05), 0.1, 10, 2, true);
   const auto setting = corridorSetting();
@@ -484,7 +473,8 @@ TEST(MotionPrior, CorridorAxisStaysAtThePredictionAndTheWallsFixTheRest)
 
 TEST(MotionPrior, AnEndWallOutweighsALoosePriorAndNotATightOne)
 {
-  // The end wall (about 20 points, ~500 each across it) fixes x; the body is 10 cm ahead of the prediction
+  // The end wall (about 20 points, about 500 information each across it) fixes x. The body is 10 cm ahead of the
+  // prediction.
   auto [target, target_tree] = eidos::preprocessPoints(*corridor(true), 0.1, 10, 2, true);
   auto [source, source_tree] = eidos::preprocessPoints(*corridorSeenFrom(true, 0.1, 0.0), 0.1, 10, 2, true);
   const auto setting = corridorSetting();

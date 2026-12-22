@@ -24,7 +24,6 @@
 #include <Eigen/Core>
 #include <Eigen/Eigenvalues>
 #include <Eigen/Geometry>
-#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -32,29 +31,23 @@
 
 #include "eidos/utils/odometry_buffer.hpp"
 
-/// ROS-free building blocks of LisoFactor, kept here so they can be unit-tested.
+/// ROS-free helpers of LisoFactor.
 namespace eidos::liso
 {
 
 constexpr double kGravity = 9.80665;
 
-/**
- * @brief Re-orthonormalize a pose's rotation.
- *
- * Graph corrections are built from earlier poses and multiplied into later ones, which compounds rounding until the
- * rotation is no longer one.
- */
+/// Re-orthonormalize a pose's rotation. Corrections multiplied into later poses compound rounding error.
 inline gtsam::Pose3 renormalized(const gtsam::Pose3 & pose)
 {
   return gtsam::Pose3(gtsam::Rot3(pose.rotation().toQuaternion().normalized()), pose.translation());
 }
 
 /**
- * @brief Map-frame correction that optimization applied to a state: corrected = C * before.
+ * @brief Map-frame correction C that optimization applied to a state: corrected = C * before.
  *
- * Left-multiplying a later pose from the old frame by C moves it rigidly with that state. Right-multiplying by
- * before.between(corrected) does not: that correction is expressed in the state's own frame and only valid at the
- * state.
+ * C * (a later pose in the old frame) moves that pose rigidly with the state. before.between(corrected) is expressed
+ * in the state's own frame and is valid only at the state.
  */
 inline gtsam::Pose3 leftCorrection(const gtsam::Pose3 & before, const gtsam::Pose3 & corrected)
 {
@@ -62,10 +55,10 @@ inline gtsam::Pose3 leftCorrection(const gtsam::Pose3 & before, const gtsam::Pos
 }
 
 /**
- * @brief The pose at the origin with @p pose's roll and pitch and no yaw.
+ * @brief The pose at the origin with @p pose's roll and pitch and zero yaw.
  *
- * Where localization starts its odom-frame pose: map->odom is then a yaw and a translation only, so the odom frame
- * keeps the map's gravity-aligned z axis.
+ * Localization starts its odom-frame pose here, so map to odom is a yaw and a translation and the odom frame keeps the
+ * map's gravity-aligned z axis.
  */
 inline gtsam::Pose3 levelled(const gtsam::Pose3 & pose)
 {
@@ -92,17 +85,14 @@ struct ImuMotion
 };
 
 /**
- * @brief Integrate a body that moves at the body-frame @p velocity at @p t0 up to @p t1, from time-ordered IMU
- *        samples.
+ * @brief Integrate time-ordered IMU samples from @p t0 to @p t1 for a body with body-frame @p velocity at @p t0.
  *
- * Each sample's rate and acceleration cover the time since the sample before it (the first one after t0: since t0).
- * Past the newest sample they are held for at most @p max_gap. Time within a gap longer than @p max_gap, past that
- * hold, or without any sample is uncovered: there the rate is @p fallback_rate if given (e.g. the angular velocity of
- * the last scan matches), else zero.
+ * Each sample's rate and acceleration cover the time since the previous sample (for the first one after t0, since
+ * t0). Past the newest sample they are held for at most @p max_gap. Time in a gap longer than @p max_gap, past that
+ * hold, or with no samples is uncovered: there the rate is @p fallback_rate if given, else zero.
  *
- * Over a sample with an acceleration the velocity changes by it alone: it keeps its direction in space while the body
- * turns. Without one (none measured, or time not covered) it is constant in the body frame, so it turns with the
- * body.
+ * Over a sample with an acceleration, the velocity changes by that acceleration and keeps its direction in space
+ * while the body turns. Without one, the velocity is constant in the body frame and turns with the body.
  */
 inline ImuMotion integrateMotion(
   const std::deque<ImuSample> & samples,
@@ -169,9 +159,9 @@ inline gtsam::Rot3 integrateGyro(
 /**
  * @brief Motion of an odometry source from @p t0 to @p t1 (T(t0)^-1 T(t1)) for the GICP guess.
  *
- * As OdometryBuffer::relative(), except that @p t1 may lie up to @p max_extrapolation past the newest sample: the
- * source's rate over its newest @p rate_window seconds is then held. A scan is typically stamped a few ms after the
- * last sample of a 50 Hz odometry, which would otherwise never cover it.
+ * As OdometryBuffer::relative(), but @p t1 may lie up to @p max_extrapolation past the newest sample, where the
+ * source's rate over its newest @p rate_window seconds is held. A scan is often stamped a few ms after the newest
+ * sample of a 50 Hz odometry.
  *
  * @return kOk with @p out set, or the status of the plain relative() call.
  */
@@ -201,10 +191,8 @@ inline OdometryBuffer::Status odometryMotion(
   return OdometryBuffer::Status::kOk;
 }
 
-/**
- * @brief Body-frame velocity that moves @p from to @p to in @p dt, taken at the mid-interval
- *        orientation (the inverse of constantVelocityMotion()).
- */
+/// Body-frame velocity, at the mid-interval orientation, that moves @p from to @p to in @p dt. Inverse of
+/// constantVelocityMotion().
 inline Eigen::Vector3d bodyVelocity(const gtsam::Pose3 & from, const gtsam::Pose3 & to, double dt)
 {
   const gtsam::Pose3 rel = from.between(to);
@@ -213,9 +201,8 @@ inline Eigen::Vector3d bodyVelocity(const gtsam::Pose3 & from, const gtsam::Pose
 }
 
 /**
- * @brief Motion over @p dt (pose at the end in the body frame at the start) for a body that turns by
- *        @p rotation while moving at the constant body-frame @p velocity: the translation follows the
- *        mid-interval orientation.
+ * @brief Motion over @p dt, the end pose in the body frame at the start, for a body that turns by @p rotation at the
+ *        constant body-frame @p velocity. The translation follows the mid-interval orientation.
  */
 inline gtsam::Pose3 constantVelocityMotion(const gtsam::Rot3 & rotation, const Eigen::Vector3d & velocity, double dt)
 {
@@ -223,20 +210,18 @@ inline gtsam::Pose3 constantVelocityMotion(const gtsam::Rot3 & rotation, const E
   return gtsam::Pose3(rotation, gtsam::Point3(mid.rotate(gtsam::Point3(velocity * dt))));
 }
 
-/// Interval (s) over which a published twist is computed. The upper bound lies between whole scan periods at 10, 20
-/// and 40 Hz, so stamp jitter does not decide; over longer intervals the mean velocity is too far off the velocity
-/// now.
+/// Bounds (s) of the scan interval a published twist is computed over. 0.52 lies between whole scan periods at 10, 20
+/// and 40 Hz, so stamp jitter does not decide. Over longer intervals the mean velocity is too far from the current one.
 constexpr double kMaxTwistDt = 0.52;
 constexpr double kMinTwistDt = 0.01;
 
 /**
- * @brief Twist [angular; linear] in the body frame at the end of a scan interval, for the published odometry: the
- *        constant body twist that moves the previous match to the current one, Logmap(@p delta) / @p dt.
+ * @brief Body-frame twist [angular; linear] for the published odometry: Logmap(@p delta) / @p dt, the constant twist
+ *        that moves the previous match to the current one.
  *
- * On an arc its linear part points along the heading; the chord, delta's translation over dt, would lean into the
+ * On an arc its linear part points along the heading. The chord, delta's translation over dt, would lean into the
  * turn by v * w * dt / 2.
- * @return nullopt for an interval outside [@p min_dt, @p max_dt]: a gap's mean velocity is not the velocity now, and
- *        pose noise over a tiny interval is a spike.
+ * @return nullopt for an interval outside [@p min_dt, @p max_dt].
  */
 inline std::optional<gtsam::Vector6> scanTwist(const gtsam::Pose3 & delta, double dt, double min_dt, double max_dt)
 {
@@ -251,10 +236,8 @@ struct PairVelocity
   Eigen::Vector3d angular_velocity = Eigen::Vector3d::Zero();
 };
 
-/**
- * @brief Body velocity from the pose of a scan in the frame of the scan @p dt before it, in the conventions of
- *        bodyVelocity() and integrateGyro().
- */
+/// Body velocity from a scan's pose in the frame of the scan @p dt before it, in the conventions of bodyVelocity() and
+/// integrateGyro().
 inline PairVelocity pairVelocity(const gtsam::Pose3 & previous_to_current, double dt)
 {
   PairVelocity out;
@@ -264,11 +247,11 @@ inline PairVelocity pairVelocity(const gtsam::Pose3 & previous_to_current, doubl
   return out;
 }
 
-constexpr double kMaxSpeed =
-  40.0;  ///< m/s; a velocity measured without a prediction to compare it with is at most this
+/// m/s; upper bound on a velocity measured without a prediction to compare it with.
+constexpr double kMaxSpeed = 40.0;
 constexpr double kHandoffMinDt = 0.02;  ///< s; over less, centimetres of match noise are metres per second
 constexpr double kHandoffMaxDt = 0.25;  ///< s; the scans of a hand-off pair are at most this far apart
-constexpr double kHandoffMinSpeed = 0.5;  ///< m/s; slower, a guess standing still costs less than a noisy velocity
+constexpr double kHandoffMinSpeed = 0.5;  ///< m/s; below this, a standing-still guess costs less than a noisy velocity
 
 /// Whether a pair of scans @p dt apart that shows @p speed gives a session its first velocity.
 inline bool usableHandoff(double dt, double speed)
@@ -280,21 +263,20 @@ inline bool usableHandoff(double dt, double speed)
  * @brief base_link velocity and angular velocity for the GICP guess, low-pass filtered over scan matches.
  *
  * The velocity belongs to the current pose (the last match, or a re-acquired prediction). The next match moves it to
- * the velocity predicted there (integrateMotion()) and corrects that by the difference between the measured and the
- * predicted mean velocity over the interval. Without an acceleration both are the constant velocity itself.
+ * the velocity predicted there (integrateMotion()) and corrects it by the difference between the measured and the
+ * predicted mean velocity over the interval.
  *
- * Measured only between two matched poses: an unmatched pose (a session's start pose, a re-acquired prediction) can
- * be off by an error e, and e divided by one scan interval would become a large velocity.
+ * Velocity is measured only between two matched poses. An unmatched pose (a session's start pose, a re-acquired
+ * prediction) can be off by an error e, and e over one scan interval is a large velocity.
  *
- * A measurement that differs from the prediction (zero before the first) by more than max_step / dt is refused: it
- * lies farther from the guess than GICP can move a scan. Before the first measurement that would refuse a session
- * started at speed for good, so there two such measurements in a row that agree with each other, at a plausible
- * speed, are taken as the velocity.
+ * A measurement that differs from the prediction (zero before the first) by more than max_step / dt is refused, since
+ * GICP cannot move a scan that far from the guess. Before the first measurement this rule would lock out a session
+ * started at speed, so there two consecutive such measurements that agree, at a plausible speed, are accepted.
  *
- * Before two scans matched, seed() can supply a velocity from two consecutive scans registered with each other; the
- * first matched pair replaces it.
+ * Before two scans have matched, seed() can supply a velocity from two consecutive scans registered with each other.
+ * The first matched pair replaces it.
  *
- * The angular velocity stands in for the gyro where the IMU samples do not cover an interval (fallback_rate).
+ * The angular velocity is the fallback_rate where IMU samples do not cover an interval.
  */
 class VelocityFilter
 {
@@ -375,9 +357,8 @@ public:
         return false;
       }
     }
-    // Body rate R(t) = R_from * Exp(w t), the convention of integrateGyro()
+    // R(t) = R_from * Exp(w t), the convention of integrateGyro()
     const Eigen::Vector3d w = gtsam::Rot3::Logmap(from.rotation().between(to.rotation())) / dt;
-    // The first matched pair is taken whole, also over a seed(): matches measure it better
     const double gain = measured_ ? 1.0 - std::exp(-dt / time_constant_) : 1.0;
     velocity_ += gain * (v - predicted_mean);
     angular_velocity_ += gain * (w - angular_velocity_);
@@ -410,12 +391,12 @@ public:
   }
 
 private:
-  /// A first velocity above max_step / dt repeats within this fraction of max_step (and is at most kMaxSpeed)
+  /// Two first measurements beyond max_step / dt are accepted when they agree within this fraction of max_step.
   static constexpr double kCandidateAgreement = 0.25;
 
   double time_constant_;
   double min_dt_;
-  /// The last measurement, if it was refused for lying beyond max_step before there was a velocity
+  /// The last measurement refused for lying beyond max_step before the first accepted one.
   std::optional<Eigen::Vector3d> first_candidate_;
   Eigen::Vector3d velocity_ = Eigen::Vector3d::Zero();
   Eigen::Vector3d angular_velocity_ = Eigen::Vector3d::Zero();
@@ -428,9 +409,8 @@ private:
  * @brief Decides when LISO can no longer place the vehicle (FactorPlugin::trackingLost()).
  *
  * Lost once no scan has matched for `timeout` seconds of scan time since the last match (or the session's first
- * scan), for whatever reason, or once no scan has arrived for `timeout` seconds of node time. Scan stamps and node
- * time are never compared with each other, so an unsynchronized LiDAR clock does not matter.
- * Not thread-safe: guard it with a mutex.
+ * scan), or once no scan has arrived for `timeout` seconds of node time. Scan stamps are never compared with node
+ * time, so the LiDAR clock need not be synchronized. Not thread-safe.
  */
 class TrackingMonitor
 {
@@ -457,7 +437,6 @@ public:
   {
     last_receipt_ = now;
     latest_stamp_ = stamp;
-    // From the session's first scan, or from here if the clock went back (bag loop)
     if (!has_reference_ || stamp < reference_stamp_ - kClockJumpBack) {
       reference_stamp_ = stamp;
       has_reference_ = true;
@@ -507,7 +486,7 @@ private:
   double timeout_ = 0.0;
   double last_receipt_ = 0.0;  ///< node time of the last scan (or of reset())
   bool has_reference_ = false;
-  double reference_stamp_ = 0.0;  ///< stamp of the last match, or of the session's first scan
+  double reference_stamp_ = 0.0;  ///< stamp of the last match, the session's first scan, or the scan after a clock jump
   double latest_stamp_ = 0.0;
   std::size_t failed_ = 0;
   std::size_t no_submap_ = 0;
@@ -547,7 +526,7 @@ inline bool azimuthTimes(
   std::string & why,
   double * swept = nullptr)
 {
-  constexpr double kMinAxisDistance = 0.3;  // m; closer to the axis the azimuth is noise
+  constexpr double kMinAxisDistance = 0.3;  // m
   constexpr std::size_t kMinPoints = 100;
   constexpr double kTwoPi = 2.0 * M_PI;
   times.clear();
@@ -604,14 +583,14 @@ inline bool azimuthTimes(
   times.resize(points.size());
   for (std::size_t i = 0; i < points.size(); ++i) {
     const double t = sign * (unwrapped[i] - ref) / kTwoPi * period;
-    // Lasers of the last (first) firing point a few degrees around it: not after the end (before the start)
+    // The lasers of one firing spread a few degrees in azimuth; keep them within the sweep
     times[i] = stamp_at_end ? std::min(t, 0.0) : std::max(t, 0.0);
   }
   return true;
 }
 
-/// Sweep period of a rotating LiDAR from consecutive header stamps: the median of the last intervals,
-/// so a dropped scan (a doubled interval) or a late one does not move it.
+/// Sweep period of a rotating LiDAR: the median of the last header stamp intervals, so a dropped or late scan does not
+/// move it.
 class SweepPeriod
 {
 public:
@@ -621,7 +600,7 @@ public:
     if (has_last_) {
       const double d = stamp - last_;
       if (d < 0.0) {
-        intervals_.clear();  // time went back
+        intervals_.clear();
       } else if (d > kMinInterval && d <= kMaxInterval) {
         intervals_.push_back(d);
         if (intervals_.size() > kWindow) intervals_.pop_front();
@@ -662,10 +641,10 @@ struct SweepTimes
 /**
  * @brief Turn a cloud's per-point time values (s, as stored in the field) into absolute times.
  *
- * Values all within @p max_sweep of zero are offsets from @p header_stamp (either sign: drivers stamp the start or
- * the end of the sweep); otherwise values within @p max_sweep of @p header_stamp are absolute stamps. With a clock
- * that starts at 0, absolute stamps of the first @p max_sweep seconds look like offsets; the sweep shape is still
- * right, its time off by the stamp.
+ * Values all within @p max_sweep of zero are offsets from @p header_stamp, of either sign because drivers stamp the
+ * start or the end of the sweep. Otherwise values within @p max_sweep of @p header_stamp are absolute stamps. With a
+ * clock that starts at 0, absolute stamps in the first @p max_sweep seconds read as offsets: the sweep shape is right
+ * but its time is off by the stamp.
  *
  * @return false, with @p why, when the values cannot describe a sweep: none, non-finite, all equal, spanning more
  *        than @p max_sweep (wrong unit), or neither offsets nor near the header stamp.
@@ -717,8 +696,8 @@ inline bool resolveSweepTimes(
   return true;
 }
 
-/// Body motion across a sweep, sampled for deskew(): entry k maps a point measured at t0 + k * dt
-/// into the body frame at the sweep's reference time.
+/// Body motion across a sweep, sampled for deskew(): entry k maps a point measured at t0 + k * dt into the body frame
+/// at the sweep's reference time.
 struct SweepMotion
 {
   double t0 = 0.0;
@@ -728,8 +707,8 @@ struct SweepMotion
 
 /**
  * @brief Sample the body motion over [@p t_min, @p t_ref] at @p intervals + 1 times.
- * @param motion Callable double t -> gtsam::Pose3: the body pose at t_ref in the body frame at t,
- *        T(t)^-1 T(t_ref) (what the GICP guess predicts over that interval).
+ * @param motion Callable taking double t and returning the gtsam::Pose3 T(t)^-1 T(t_ref), the body pose at t_ref in
+ *        the body frame at t.
  */
 template <typename Motion>
 SweepMotion sweepMotion(double t_min, double t_ref, int intervals, Motion && motion)
@@ -747,9 +726,9 @@ SweepMotion sweepMotion(double t_min, double t_ref, int intervals, Motion && mot
 }
 
 /**
- * @brief Motion-compensate a sweep: move every point from the body frame at its own time to the body
- *        frame at the reference time, interpolating linearly between the samples of @p motion.
- * @param points Points (x, y, z, 1), modified in place; e.g. small_gicp::PointCloud::points.
+ * @brief Motion-compensate a sweep: move every point from the body frame at its own time to the body frame at the
+ *        reference time, interpolating linearly between the samples of @p motion.
+ * @param points Points (x, y, z, 1), modified in place, e.g. small_gicp::PointCloud::points.
  * @param times Absolute time of each point (s), same order.
  */
 template <typename Points>
@@ -770,22 +749,23 @@ void deskew(Points & points, const std::vector<double> & times, const SweepMotio
   }
 }
 
-/// What a scan callback waiting (tick_mode on_data) for a sample stamped at or after its scan should do.
+/// What a scan callback in tick_mode on_data, waiting for a sample stamped at or after its scan, should do.
 enum class SampleWait
 {
   kReady,  ///< the sample is there
-  kNotLive,  ///< nothing buffered, or the newest sample is older than the scan by more than max_gap: none is coming
+  kNotLive,  ///< nothing buffered, or the newest sample is more than max_gap older than the scan
   kDataDeadline,  ///< the data clock is max_gap past the scan: the sample was lost or never sent
-  kWallCap,  ///< waited wall_cap of wall time: the data clock stands still (paused or finished bag)
+  kWallCap,  ///< waited wall_cap of wall time while the data clock stood still (paused or finished bag)
   kWait
 };
 
 /**
  * @brief tick_mode on_data: whether to keep waiting for a sample of a stream (gyro, odometry) stamped at or after @p
- *        scan_time, so that a replay integrates the same samples whatever its rate and the arrival order.
+ *        scan_time, so that a replay integrates the same samples at any rate and arrival order.
  *
- * The wait is bounded in data time (@p now, the node's ROS time), not wall time: at half speed a sample arrives twice
- * as late. @p waited_wall, the wall time since ROS time last advanced, only ends a wait when ROS time stands still.
+ * The wait is bounded in data time (@p now, the node's ROS time), not wall time, since at half speed a sample arrives
+ * twice as late. @p waited_wall, the wall time since ROS time last advanced, ends a wait only while ROS time stands
+ * still.
  *
  * @param newest Stamp of the newest buffered sample, if any.
  * @param max_gap (s) The stream counts as live while its newest sample is within this of the scan, and the wait ends
@@ -807,16 +787,16 @@ inline SampleWait sampleWaitState(
   return SampleWait::kWait;
 }
 
-/**
- * @brief The gap a tick_mode on_data wait allows a stream (sampleWaitState's max_gap).
- *
- * sensor_data QoS: @p base_gap; a sample later than that is lost. reliable QoS: samples are never lost, only delayed
- * by transport stalls of up to a few seconds, so the wait allows kReliableSampleMaxGap, but less than @p
- * tracking_lost_timeout (> 0), so a scan held in the wait does not make the plugin report tracking lost.
- */
 constexpr double kReliableSampleMaxGap = 3.0;
 constexpr double kReliableSampleLostShare = 0.9;
 
+/**
+ * @brief The max_gap a tick_mode on_data wait allows a stream (sampleWaitState()).
+ *
+ * sensor_data QoS: @p base_gap, after which a sample is lost. reliable QoS never loses samples but transport stalls
+ * delay them by up to a few seconds, so the wait allows kReliableSampleMaxGap, capped below @p tracking_lost_timeout
+ * (> 0) so a scan held in the wait does not report tracking lost.
+ */
 inline double sampleWaitGap(bool reliable, double base_gap, double tracking_lost_timeout)
 {
   if (!reliable) return base_gap;
@@ -826,16 +806,15 @@ inline double sampleWaitGap(bool reliable, double base_gap, double tracking_lost
 }
 
 /**
- * @brief Information matrix ([rot, trans], body frame) of the motion prior of a scan match: how far the match may
- *        leave the predicted pose.
+ * @brief Information matrix ([rot, trans], body frame) of a scan match's motion prior: how far the match may leave
+ *        the predicted pose.
  *
- * The standard deviations are sqrt(sigma^2 + (sigma_per_motion * predicted motion)^2): a floor per scan and a share
- * of the predicted motion, so a prediction over a longer time or a faster motion is held less tightly. @p
- * rotation_sigma_per_s_without_gyro times @p gyro_uncovered is added to the rotation's, as that part of the
- * prediction is not from the gyro.
+ * The standard deviations are sqrt(sigma^2 + (sigma_per_motion * predicted motion)^2), so a longer or faster
+ * predicted motion is held less tightly. @p rotation_sigma_per_s_without_gyro times @p gyro_uncovered is added to the
+ * rotation's, for the part of the prediction that is not from the gyro.
  *
- * No rotation prior when sigma[0] <= 0; no translation prior when sigma[1] <= 0 or @p translation_predicted is false
- * (the guess then assumes standing still, which is not a prediction). Zero matrix: no prior at all.
+ * No rotation prior when sigma[0] <= 0. No translation prior when sigma[1] <= 0 or @p translation_predicted is false
+ * (the guess then assumes standing still). A zero matrix means no prior.
  *
  * @param motion Predicted motion since the last match.
  * @param sigma [rotation rad, translation m]
@@ -877,10 +856,10 @@ struct MatchInformation
  * @brief Analyse a GICP information matrix and build a degeneracy-aware factor covariance.
  *
  * @p H is small_gicp's Gauss-Newton information of T_target_source for a right (body-frame) perturbation in [rot,
- *        trans] order, the GTSAM Pose3 tangent of the matched pose. The rotation is marginalized out (Schur
- *        complement) and the 3x3 translation information divided by the inlier count, which makes it comparable
- *        across scans: with small_gicp's covariances a surface point contributes about 500 across the surface and 0.5
- *        along it, so a direction near 0.5 is constrained by almost no point (a corridor or a straight road).
+ * trans] order, the GTSAM Pose3 tangent. The rotation is marginalized out (Schur complement) and the 3x3 translation
+ * information is divided by the inlier count to compare across scans. With small_gicp's covariances a surface point
+ * contributes about 500 across the surface and 0.5 along it, so a direction near 0.5 is constrained by almost no
+ * point (a corridor or a straight road).
  *
  * The covariance is diag(@p base_variances) plus @p degenerate_sigma^2 along every translation direction whose
  * information per inlier is below @p min_information_per_inlier (<= 0: no inflation).
@@ -922,14 +901,13 @@ struct MatchLevel
   double inlier_fraction = 0.0;
 };
 
-constexpr double kGapMinFractionRatio = 0.85;  ///< x the recent inlier fraction
-/// x the recent error per inlier: a match beyond both this and the inlier limit is a misfit
+/// A misfit has an inlier fraction below kGapMinFractionRatio times the recent one and an error per inlier above
+/// kMisfitErrorRatio times the recent one, floored at kMisfitMinErrorLevel, below which the ratio measures noise.
+constexpr double kGapMinFractionRatio = 0.85;
 constexpr double kMisfitErrorRatio = 3.0;
-/// The recent error counts as at least this: below it the ratio measures noise
 constexpr double kMisfitMinErrorLevel = 0.10;
 constexpr double kGapMaxLevelAge = 10.0;  ///< s after which a level that no accepted match confirmed refuses nothing
 
-/// Fits much worse than the recent matches in both respects.
 inline bool isMisfit(const MatchLevel & match, const MatchLevel & level)
 {
   return match.inlier_fraction < kGapMinFractionRatio * level.inlier_fraction &&
@@ -937,10 +915,10 @@ inline bool isMisfit(const MatchLevel & match, const MatchLevel & level)
 }
 
 /**
- * @brief Recent level of the fit: medians over the last kSize accepted matches; none below kMinSize.
+ * @brief Recent level of the fit: medians over the last kSize accepted matches, none below kMinSize.
  *
- * A misfit is not added, or the matches of a wrong lock would become the level and nothing would refuse them any
- * more. If the scene really changed, every match is left out: after kGapMaxLevelAge of that the level starts over.
+ * Misfits are not added, so the matches of a wrong lock cannot become the level. If the scene really changed, every
+ * match is left out, and after kGapMaxLevelAge of that the level starts over.
  */
 class MatchLevelWindow
 {
@@ -975,7 +953,7 @@ public:
   }
 
 private:
-  /// Only matches that were left out since the last one added; a gap without any match does not outdate the level.
+  /// Outdated only by matches left out since the last one added, not by a gap without matches.
   bool outdated(double stamp) const
   {
     return left_out_ && stamp - last_added_ > kGapMaxLevelAge;
@@ -996,18 +974,17 @@ private:
   bool left_out_ = false;
 };
 
-/// s since the last match; a longer interval is a gap. Lies between whole scan periods at 10, 20 and 40 Hz, so stamp
-/// jitter does not decide.
+/// s since the last match beyond which the interval is a gap. Lies between whole scan periods at 10, 20 and 40 Hz, so
+/// stamp jitter does not decide.
 constexpr double kMatchGapSeconds = 0.33;
 
 /**
- * @brief Whether a match after a gap is refused because it fits much worse than the ones before: a false optimum,
- *        however close to the guess.
+ * @brief Whether a match after a gap is refused as a false optimum because it fits much worse than the ones before,
+ *        however close it is to the guess.
  *
- * A safety net. On recorded drives, wrong matches after a gap had at least 3.7 x the recent error per inlier and at
- * most 0.81 x the recent inlier fraction; right ones were not beyond both limits (one exception in 2439). Fewer
- * inliers alone are no misfit: a truck alongside lowers the inlier fraction of a right match, but the rest of the
- * scan still fits.
+ * On recorded drives, wrong matches after a gap had at least 3.7 x the recent error per inlier and at most 0.81 x the
+ * recent inlier fraction. Right ones were not beyond both limits, with one exception in 2439. Fewer inliers alone are
+ * no misfit: a truck alongside lowers the inlier fraction of a right match, but the rest of the scan still fits.
  *
  * @param since_match s since the last match; up to kMatchGapSeconds nothing is refused.
  * @param velocity_guess The guess is the last matches' velocity (not an odometry's motion, nor standing still).
@@ -1023,15 +1000,15 @@ inline bool isOffLevel(
  * @brief IMU warm-up: roll and pitch of base_link from a window of IMU samples, preferably while the IMU is still,
  *        but also while it moves (a node restarted while driving).
  *
- * Still: the RMS of the gyro norm over the window is below `gyr_threshold`, so a single noisy sample does not restart
- * the wait. Not bias-compensated: an IMU whose gyro bias exceeds the threshold needs a higher one. Roll and pitch
- * come from the mean orientation output when every sample has one, else from the mean accelerometer reading (gravity
- * reaction) if it is within 0.5-1.5 g, else base_link is taken as level.
+ * Still: the RMS of the gyro norm over the window is below `gyr_threshold`. It is not bias-compensated, so an IMU
+ * whose gyro bias exceeds the threshold needs a higher one. Roll and pitch come from the mean orientation output when
+ * every sample has one, else from the mean accelerometer reading (gravity reaction) if it is within 0.5-1.5 g, else
+ * base_link is taken as level.
  *
  * Moving: once the window is full and the IMU has not been still for `max_still_wait` seconds, roll and pitch come
  * from the newest orientation output when every sample has one, else from the mean accelerometer reading while it is
- * close to 1 g and the gyro RMS is below kMovingMaxGyroRms (a tilt of a few degrees remains possible), else level if
- * the acceleration is gravity-compensated. moving() tells which.
+ * within kMovingMaxAccelDeviation of 1 g and the gyro RMS is below kMovingMaxGyroRms (a tilt of a few degrees can
+ * remain), else level if the acceleration is gravity-compensated. moving() tells which case applied.
  */
 class ImuWarmup
 {
@@ -1044,9 +1021,9 @@ public:
     kLevel
   };
 
-  /// Moving accelerometer estimate: gyro RMS limit (rad/s; centripetal acceleration v * w tilts it) ...
+  /// rad/s; above it, centripetal acceleration v * w tilts the moving accelerometer estimate.
   static constexpr double kMovingMaxGyroRms = 0.05;
-  /// ... and largest deviation of the mean |accel| from 1 g (fraction; linear acceleration tilts it)
+  /// Fraction of 1 g; a larger deviation of the mean |accel| means linear acceleration tilts the estimate.
   static constexpr double kMovingMaxAccelDeviation = 0.05;
 
   /**
@@ -1103,9 +1080,8 @@ public:
       return true;
     }
 
-    // Not still: after max_still_wait, estimate while moving where the data allow it
     if (max_still_wait_ < 0.0 || !std::isfinite(t)) return false;
-    if (!full_since_ || t < *full_since_) full_since_ = t;  // (or the clock went back)
+    if (!full_since_ || t < *full_since_) full_since_ = t;
     if (t - *full_since_ < max_still_wait_) return false;
     if (!estimateMoving(R_base_imu)) return false;
     complete_ = true;
@@ -1118,7 +1094,7 @@ public:
     return complete_;
   }
 
-  /// The estimate was made while the IMU was moving (see the class comment), valid once complete().
+  /// The estimate was made while the IMU was moving, valid once complete().
   bool moving() const
   {
     return moving_;
@@ -1213,8 +1189,7 @@ private:
     }
     accel_norm_ = (accel_sum / static_cast<double>(window_.size())).norm();
     if (all_orientation) {
-      // The newest output: the IMU's own filter already smooths it, and a mean over a turning window
-      // would mix headings
+      // The newest output, not the mean: the IMU's filter already smooths it, and a mean over a turn mixes headings
       const gtsam::Rot3 R_world_base(
         window_.back().orientation->normalized().toRotationMatrix() * R_base_imu.transpose());
       orientation_ = gtsam::Rot3::RzRyRx(R_world_base.roll(), R_world_base.pitch(), 0.0);
@@ -1222,7 +1197,7 @@ private:
       return true;
     }
     if (accel_norm_ < 0.5 * kGravity) {
-      // Gravity-compensated and no orientation: nothing tells the tilt, moving or not
+      // Below 0.5 g the acceleration is gravity-compensated and carries no tilt
       orientation_ = gtsam::Rot3();
       source_ = Source::kLevel;
       return true;
@@ -1262,7 +1237,7 @@ private:
     double roll = 0.0;
     double pitch = 0.0;
     if (all_orientation) {
-      // Quaternion mean, each sample on the first one's hemisphere
+      // q and -q are the same rotation: flip each sample onto the first one's hemisphere before averaging
       const Eigen::Quaterniond ref = window_.front().orientation->normalized();
       Eigen::Vector4d sum = Eigen::Vector4d::Zero();
       for (const auto & s : window_) {

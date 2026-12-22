@@ -43,8 +43,8 @@ std::optional<gtsam::Rot3> LisoFactor::estimateAttitude(
     const auto source = warmup_.source();
     const bool moving = warmup_.moving();
     const double accel_norm = warmup_.accelNorm();
-    // Windows follow each other, so a session started later gets a recent attitude. An estimate made while moving can
-    // be tilted by the acceleration: it does not replace an earlier one.
+    // A new window starts, so a later session gets a recent attitude. An estimate made while moving can be tilted by
+    // the acceleration and does not replace an earlier one.
     warmup_.reset();
     if (!first) return moving ? std::nullopt : std::make_optional(attitude);
     if (moving) {
@@ -111,8 +111,7 @@ const char * LisoFactor::toString(GuessSource source)
 
 gtsam::Pose3 LisoFactor::predictMotion(double t0, double t1, GuessSource & source, liso::ImuMotion & imu)
 {
-  // Through an IMU dropout the rotation continues at the angular velocity of the last matches: a turn would otherwise
-  // be lost from the guess
+  // Through an IMU dropout the rotation continues at the angular velocity of the last matches
   const Eigen::Vector3d * fallback_rate =
     velocity_filter_.hasVelocity() ? &velocity_filter_.angularVelocity() : nullptr;
   {

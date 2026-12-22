@@ -31,8 +31,6 @@
 namespace
 {
 
-// ---- Per-point times and motion compensation ----
-
 TEST(SweepTimes, OffsetsAbsoluteStampsAndUnusableFields)
 {
   eidos::liso::SweepTimes sweep;
@@ -111,8 +109,6 @@ TEST(Deskew, RecoversTheSweepOfAMovingTurningSensor)
   eidos::liso::deskew(still, times, eidos::liso::sweepMotion(0.0, t_ref, 4, [](double) { return gtsam::Pose3(); }));
   EXPECT_LT((still[123] - points[123]).norm(), 1e-12);
 }
-
-// ---- ImuWarmup ----
 
 using eidos::liso::ImuWarmup;
 
@@ -305,8 +301,6 @@ TEST(ImuWarmup, StillWindowIsPreferredAndNegativeWaitNeverEstimatesMoving)
   }
 }
 
-// ---- Graph-correction hand-over ----
-
 TEST(LeftCorrection, ReanchorsALaterScanWithItsKeyframe)
 {
   using gtsam::Point3;
@@ -342,8 +336,6 @@ TEST(LeftCorrection, ComposesAcrossTwoOptimizations)
   const Pose3 pending = eidos::liso::leftCorrection(K1, K2) * eidos::liso::leftCorrection(K, K1);
   EXPECT_TRUE((pending * S).equals(K2 * K.between(S), 1e-9));
 }
-
-// ---- Gyro integration by stamp ----
 
 using eidos::liso::ImuSample;
 using eidos::liso::integrateGyro;
@@ -469,8 +461,6 @@ TEST(Levelled, MapToOdomIsYawAndTranslationOnly)
   EXPECT_NEAR(map_to_odom.rotation().yaw(), 2.3, 1e-12);
 }
 
-// ---- Constant-velocity prediction ----
-
 TEST(ConstantVelocity, BodyVelocityInvertsTheMotionModel)
 {
   const gtsam::Pose3 from(gtsam::Rot3::Ypr(0.3, 0.05, -0.02), gtsam::Point3(5.0, -2.0, 0.3));
@@ -485,8 +475,6 @@ TEST(ConstantVelocity, BodyVelocityInvertsTheMotionModel)
   EXPECT_NEAR((straight.translation() - v * 0.25).norm(), 0.0, 1e-12);
 }
 
-// ---- Velocity for the guess ----
-
 gtsam::Pose3 atX(double x)
 {
   return gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(x, 0.0, 0.0));
@@ -494,8 +482,8 @@ gtsam::Pose3 atX(double x)
 
 TEST(VelocityFilter, NotMeasuredFromAnUnmatchedStartPose)
 {
-  // Localization at 40 Hz: the session starts at a seed 0.3 m ahead of the vehicle, which stands still.
-  // seed -> first match would be -12 m/s, taken whole, and the guesses would run away with it.
+  // Localization at 40 Hz: the session starts at a seed 0.3 m ahead of the vehicle, which stands still. From the seed
+  // to the first match would be -12 m/s, taken whole, and the guesses would run away with it.
   eidos::liso::VelocityFilter filter(0.25, 1e-3);
   filter.reset();
   EXPECT_FALSE(filter.matched(atX(0.3), atX(0.0), 0.025, 2.0));
@@ -533,8 +521,8 @@ TEST(VelocityFilter, ReacquiredPredictionIsNotAMeasurement)
 
 TEST(VelocityFilter, ImplausibleStepIsNotUsed)
 {
-  // A first matched pair 3 m apart in 0.1 s: farther from the (standing-still) guess than the 2 m GICP
-  // can reach, so a false match, not a velocity
+  // A first matched pair 3 m apart in 0.1 s is farther from the standing-still guess than the 2 m GICP can reach: a
+  // false match, not a velocity
   eidos::liso::VelocityFilter filter(0.25, 1e-3);
   filter.reset();
   filter.matched(atX(0.0), atX(0.0), 0.1, 2.0);
@@ -602,8 +590,6 @@ TEST(VelocityFilter, AngularVelocityCarriesATurnThroughAnImuDropout)
   EXPECT_NEAR(filter.angularVelocity().norm(), 0.0, 1e-12);
 }
 
-// ---- Tracking lost ----
-
 TEST(TrackingMonitor, LostAfterTimeoutWithoutAMatch)
 {
   eidos::liso::TrackingMonitor monitor;
@@ -667,8 +653,6 @@ TEST(TrackingMonitor, DisabledOrClockJumpBack)
   EXPECT_TRUE(monitor.lost(2.1).has_value());
 }
 
-// ---- Match information / degeneracy ----
-
 using Matrix6 = Eigen::Matrix<double, 6, 6>;
 using Vector6 = Eigen::Matrix<double, 6, 1>;
 
@@ -714,8 +698,6 @@ TEST(AnalyzeMatch, WellConstrainedOrDisabledKeepsTheBaseCovariance)
   EXPECT_NEAR(info.min_information, 0.01, 1e-12);
   EXPECT_TRUE(info.covariance.isApprox(base_cov, 0.0));
 }
-
-// ---- Hand-off velocity ----
 
 TEST(VelocityFilter, HandoffSeedMovesTheGuessUntilTheFirstMatchedPairReplacesIt)
 {
@@ -823,8 +805,6 @@ TEST(PairVelocity, TwoConsecutiveScansOfAMovingVehicleGiveItsVelocity)
   EXPECT_NEAR(eidos::liso::pairVelocity(moved, 0.0).velocity.norm(), 0.0, 1e-12);
 }
 
-// ---- Published twist ----
-
 TEST(ScanTwist, ArcGivesTheBodyVelocityWithoutTheChordsLateralTerm)
 {
   // 10 m/s on a 30 m radius, scans 0.1 s apart
@@ -852,8 +832,6 @@ TEST(ScanTwist, ArcGivesTheBodyVelocityWithoutTheChordsLateralTerm)
   EXPECT_TRUE(scan_twist(delta, 0.3025).has_value());
   EXPECT_TRUE(scan_twist(delta, 0.504).has_value());
 }
-
-// ---- Per-point times from the azimuth ----
 
 /// Organized sweep like a VLP-32C's at 1200 rpm: `firings` firings in time order, 32 lasers each a few degrees apart
 /// in azimuth, turning by `turns` from `start` in the given direction. Returns the LiDAR-frame points in firing order
@@ -969,8 +947,6 @@ TEST(SweepPeriod, MedianOfTheHeaderStampIntervals)
   EXPECT_EQ(period.period(), 0.0);
 }
 
-// ---- tick_mode on_data: waiting for the sample at or after a scan ----
-
 TEST(SampleWait, EndsInDataTimeNotWallTime)
 {
   using eidos::liso::SampleWait;
@@ -1011,8 +987,6 @@ TEST(SampleWait, ReliableStreamsWaitThroughAStall)
   EXPECT_EQ(sampleWaitState(100.01, 100.0, 101.6, 0.0, gap, 2.0), SampleWait::kReady);
   EXPECT_EQ(sampleWaitState(98.5, 100.0, 101.8, 0.0, gap, 2.0), SampleWait::kDataDeadline);
 }
-
-// ---- The fit after a gap ----
 
 using eidos::liso::isOffLevel;
 using eidos::liso::MatchLevel;
@@ -1178,8 +1152,6 @@ TEST(MatchLevelWindow, MedianOfTheLastTwentyFromFiveOn)
   EXPECT_FALSE(window.level(25.0).has_value());
 }
 
-// ---- The guess over a gap ----
-
 using eidos::liso::ImuMotion;
 using eidos::liso::integrateMotion;
 
@@ -1277,7 +1249,7 @@ TEST(IntegrateMotion, HoldsTheVelocityWhereSamplesAreMissing)
   EXPECT_NEAR(m.motion.x(), 6.0 + 7.0 + 8.0, 1e-9);
 }
 
-// A hand-off velocity is measured at the scan, the prediction starts earlier: seedHandoffVelocity() takes it back with
+// seedHandoffVelocity() measures a velocity at the scan and takes it back to the earlier start of the prediction with
 // `carried` and the change from zero.
 TEST(IntegrateMotion, TheStartVelocityFollowsFromTheOneAtTheEnd)
 {

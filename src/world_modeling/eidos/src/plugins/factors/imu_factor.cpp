@@ -36,16 +36,11 @@ namespace eidos
 static constexpr double kMaxImuDt = 0.1;
 static constexpr double kStalledImuSec = 1.0;  // readyForLatch does not wait for an IMU this far behind the state
 
-// ==========================================================================
-// Lifecycle
-// ==========================================================================
-
 void ImuFactor::onInitialize()
 {
   const std::string & prefix = name_;
   const std::string var_layout = "[x, y, z] variances";
 
-  // declareParameterOnce: the plugin is created again on every configure while its parameters stay declared.
   imu_topic_ = declareParameterOnce(node_, prefix + ".imu_topic", std::string("/imu/data"));
   imu_frame_ = declareParameterOnce(node_, prefix + ".imu_frame", std::string("imu_link"));
   add_factors_ = declareParameterOnce(node_, prefix + ".add_factors", add_factors_);
@@ -123,8 +118,7 @@ void ImuFactor::onInitialize()
   warmup_.configure(warmup_samples_, stationary_gyr_threshold_, max_still_wait_);
   setStatus("no IMU message on '" + imu_topic_ + "' yet");
 
-  // Set up GTSAM preintegration params
-  auto p = gtsam::PreintegrationParams::MakeSharedU(gravity_);  // returns boost::shared_ptr
+  auto p = gtsam::PreintegrationParams::MakeSharedU(gravity_);
   p->accelerometerCovariance = Eigen::Vector3d(acc_cov_[0], acc_cov_[1], acc_cov_[2]).asDiagonal();
   p->gyroscopeCovariance = Eigen::Vector3d(gyr_cov_[0], gyr_cov_[1], gyr_cov_[2]).asDiagonal();
   p->integrationCovariance =
@@ -134,7 +128,6 @@ void ImuFactor::onInitialize()
   odom_integrator_ = std::make_unique<gtsam::PreintegratedImuMeasurements>(p, warmup_bias_);
   chain_.reset(warmup_bias_);
 
-  // IMU subscription
   rclcpp::SubscriptionOptions sub_opts;
   sub_opts.callback_group = callback_group_;
   imu_sub_ = node_->create_subscription<sensor_msgs::msg::Imu>(
@@ -192,11 +185,8 @@ void ImuFactor::onCleanup()
 
 void ImuFactor::onTrackingBegin(const gtsam::Pose3 & /*pose*/)
 {
-  // The new graph lacks the previous session's keys. The warm-up result (gravity-aligned orientation, gyro bias)
-  // describes the sensor and is kept.
   chain_.reset(warmup_bias_);
   last_key_time_ = 0.0;
-  // The yaw estimate describes the mount and is kept; only its open block ends with the session
   if (yaw_calibration_.breakBlock()) reportYawEstimate();
   std::lock_guard lock(imu_mtx_);
   integrator_->resetIntegrationAndSetBias(warmup_bias_);
@@ -218,8 +208,8 @@ bool ImuFactor::readyForLatch(double timestamp) const
   if (!active_.load() || !add_factors_) return true;
   std::lock_guard lock(imu_mtx_);
   if (imu_buffer_.empty()) return true;
-  // A sample at or after the state's stamp closes the window (its reading also covers the tail). An IMU that stopped
-  // publishing is not waited for: latchFactor's window check then reports the gap.
+  // A sample at or after the state's stamp closes the window, because its reading also covers the tail. A stalled IMU
+  // is not waited for; latchFactor's window check reports the gap.
   const double newest = imu_buffer_.back().t;
   return newest >= timestamp || newest < timestamp - kStalledImuSec;
 }
@@ -232,7 +222,6 @@ void ImuFactor::setStatus(const std::string & status)
 
 int ImuFactor::integrateWindow(double timestamp)
 {
-  // The drain keeps its own sample clock: last_imu_time_ belongs to the odometry output
   const Eigen::Matrix3d yaw_rotation = Eigen::AngleAxisd(yaw_calibration_.applied(), Eigen::Vector3d::UnitZ()).matrix();
   int n_integrated = 0;
   {
@@ -255,8 +244,8 @@ int ImuFactor::integrateWindow(double timestamp)
       }
       imu_buffer_.pop_front();
     }
-    // The tail up to the state's stamp, with the next sample's reading (or the last one's if none arrived yet): the
-    // ImuFactor's v_i * dt needs the full interval. The next window starts at this stamp.
+    // Integrate the tail up to the state's stamp with the next sample's reading, or the last one's if none arrived
+    // yet. The ImuFactor's v_i * dt term needs the full interval.
     const double tail = timestamp - prev_sample_time;
     if (n_integrated > 0 && tail > 0.0 && tail < kMaxImuDt) {
       const ImuSample & hold = !imu_buffer_.empty() ? imu_buffer_.front() : *last_sample;
@@ -266,16 +255,11 @@ int ImuFactor::integrateWindow(double timestamp)
   return n_integrated;
 }
 
-// ==========================================================================
-// latchFactor — attach ImuFactor between previous and current state
-// ==========================================================================
-
 StampedFactorResult ImuFactor::latchFactor(const LatchContext & ctx)
 {
   StampedFactorResult result;
   if (!active_.load() || !add_factors_) return result;
   if (!chain_.hasLast()) {
-    // First state of the session: the first IMU window starts here
     chain_.skip(ctx.key, ctx.initial_pose);
     yaw_calibration_.breakBlock();
     last_key_time_ = ctx.timestamp;
@@ -288,9 +272,8 @@ StampedFactorResult ImuFactor::latchFactor(const LatchContext & ctx)
   gtsam::Symbol curr_x(ctx.key);
   const double interval = ctx.timestamp - last_key_time_;
   const double integrated_dt = integrator_->deltaTij();
-  last_key_time_ = ctx.timestamp;  // the next window starts at this state whatever happens below
+  last_key_time_ = ctx.timestamp;
 
-  // See checkImuWindow(). The chain then restarts at the new state.
   const ImuWindowCheck check =
     checkImuWindow(n_integrated, integrated_dt, interval, integrator_->preintMeasCov(), kMaxImuDt);
   if (check != ImuWindowCheck::kOk) {
@@ -316,7 +299,6 @@ StampedFactorResult ImuFactor::latchFactor(const LatchContext & ctx)
     return result;
   }
 
-  // See ImuSampleRateCheck: a burst's readings belong to other moments
   if (rate_check_.isBurst(n_integrated, integrated_dt)) {
     chain_.skip(ctx.key, ctx.initial_pose);
     ++windows_skipped_;
@@ -342,8 +324,6 @@ StampedFactorResult ImuFactor::latchFactor(const LatchContext & ctx)
   }
   rate_check_.accept(n_integrated, integrated_dt);
 
-  // From the previous state's optimised pose to the new state's initial estimate (for LISO exactly the measurement of
-  // its own BetweenFactor)
   const gtsam::Pose3 previous_pose = chain_.state().pose();
   const gtsam::Pose3 creator_relative = previous_pose.between(ctx.initial_pose);
   const CreatorRotationAnchor::Result anchor = CreatorRotationAnchor::make(
@@ -404,19 +384,13 @@ StampedFactorResult ImuFactor::latchFactor(const LatchContext & ctx)
   return result;
 }
 
-// ==========================================================================
-// onOptimizationComplete
-// ==========================================================================
-
 void ImuFactor::onOptimizationComplete(const gtsam::Values & optimized_values, bool /*graph_corrected*/)
 {
   if (!chain_.hasLast()) return;
-  // If the last state's IMU factor did not enter the graph the chain restarts there at the next factor
   chain_.update(optimized_values);
 
-  // Re-anchor the odometry output at the last state and re-integrate the samples received since its stamp (still
-  // buffered: latchFactor drains only up to it). Also on ticks without a new state (loop closure, GPS), so the
-  // correction is applied and the motion since the last state kept.
+  // latchFactor drains the buffer only up to the last state, so the samples since then are still here. This also runs
+  // on ticks without a new state, such as a loop closure, so the odometry output keeps the motion since that state.
   std::lock_guard lock(imu_mtx_);
   reference_state_ = chain_.state();
   odom_bias_ = chain_.bias();
@@ -438,7 +412,7 @@ void ImuFactor::reportYawEstimate()
   const double sigma = yaw_calibration_.sigma();
   const double deg = 180.0 / M_PI;
   const char * base = yaw_correction_ != 0.0 ? " + extrinsic.yaw_correction" : "";
-  // The first estimate, then every change of 0.1 deg
+  // Log the first estimate, then every change of 0.002 rad, about 0.1 deg
   if (yaw_calibration_.blocks() <= 1 || std::abs(yaw - yaw_reported_) >= 0.002) {
     yaw_reported_ = yaw;
     RCLCPP_INFO(
@@ -455,7 +429,6 @@ void ImuFactor::reportYawEstimate()
       yaw_calibration_.rejectedBlocks(),
       yaw_calibration_.poseNoise());
   }
-  // Clearly off: say once what to configure, so that the first windows of the next run are right as well
   if (!yaw_warned_ && yaw_calibration_.blocks() >= 3 && std::abs(yaw) > std::max(3.0 * sigma, 1.0 / deg)) {
     yaw_warned_ = true;
     RCLCPP_WARN(
@@ -474,21 +447,15 @@ void ImuFactor::reportYawEstimate()
   }
 }
 
-// ==========================================================================
-// IMU callback
-// ==========================================================================
-
 void ImuFactor::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
 {
   if (!active_.load()) return;
 
-  // Resolve base_link ← imu TF (once)
   if (!has_imu_tf_) {
     try {
       auto tf_msg = tf_->lookupTransform(base_link_frame_, imu_frame_, tf2::TimePointZero);
       const auto & t = tf_msg.transform.translation;
       const auto & r = tf_msg.transform.rotation;
-      // The TF's rotation, then extrinsic.yaw_correction about base_link z
       R_base_imu_ = Eigen::AngleAxisd(yaw_correction_, Eigen::Vector3d::UnitZ()).matrix() *
                     Eigen::Quaterniond(r.w, r.x, r.y, r.z).toRotationMatrix();
       t_base_imu_ = Eigen::Vector3d(t.x, t.y, t.z);
@@ -522,8 +489,6 @@ void ImuFactor::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
 
   if (!warmup_complete_.load(std::memory_order_acquire)) warmup(*msg, acc_imu, gyr_imu, gyr);
 
-  // Buffer for latchFactor; live preintegration for the odometry output while tracking. Both integrate the specific
-  // force at base_link's origin.
   std::optional<gtsam::NavState> odom_state;
   {
     std::lock_guard lock(imu_mtx_);
@@ -572,10 +537,6 @@ void ImuFactor::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
   }
 }
 
-// ==========================================================================
-// Warm-up
-// ==========================================================================
-
 void ImuFactor::warmup(
   const sensor_msgs::msg::Imu & msg,
   const Eigen::Vector3d & acc_imu,
@@ -600,7 +561,7 @@ void ImuFactor::warmup(
 
   initial_gravity_orientation_ = warmup_.orientation();
   // If the vehicle stood still for the whole window, the mean gyro reading is the gyro bias. A window taken while
-  // moving holds the vehicle's rotation: prior zero.
+  // moving holds the vehicle's rotation, so the bias prior is zero.
   const bool still = gyroStill(warmup_gyr_, stationary_gyr_threshold_);
   Eigen::Vector3d gyr_bias = Eigen::Vector3d::Zero();
   if (still) {

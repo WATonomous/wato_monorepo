@@ -26,20 +26,17 @@
 #include <Eigen/Core>
 #include <string>
 #include <utility>
-#include <vector>
 
 namespace eidos
 {
-
-// ROS-free checks used by the relative-motion factor plugins (MotionModelFactor, ImuFactor).
 
 /// Outcome of checking a relative motion predicted by eidos_transform before it becomes a factor.
 enum class PredictionCheck
 {
   kOk,
-  kNonFinite,  ///< a position or quaternion component, or dt, is NaN/inf
+  kNonFinite,  ///< a position or quaternion component, or dt, is NaN or infinite
   kBadQuaternion,  ///< quaternion norm differs from 1 by more than 1e-3
-  kTooFast  ///< the implied mean speed exceeds the plausibility bound
+  kTooFast  ///< the implied mean speed exceeds max_speed
 };
 
 inline const char * toString(PredictionCheck c)
@@ -61,8 +58,8 @@ inline const char * toString(PredictionCheck c)
  * @brief Validate a predicted relative pose and convert it to a gtsam::Pose3.
  * @param t Translation (x, y, z) in metres.
  * @param q_wxyz Rotation quaternion (w, x, y, z); renormalised when accepted.
- * @param dt Interval the motion covers (s), > 0.
- * @param max_speed Largest plausible mean speed |t| / dt (m/s); <= 0 disables the check.
+ * @param dt Interval in s that the motion covers, > 0.
+ * @param max_speed Largest plausible mean speed |t| / dt in m/s; <= 0 disables the check.
  * @param out Set only when kOk is returned.
  */
 inline PredictionCheck checkPredictedMotion(
@@ -80,8 +77,8 @@ inline PredictionCheck checkPredictedMotion(
 /**
  * @brief Wrap a noise model in a robust kernel.
  * @param base Gaussian noise model.
- * @param kernel "none", "huber" or "cauchy" (callers validate the name; anything else gives huber).
- * @param k Kernel parameter, in units of whitened error (sigmas).
+ * @param kernel "none", "huber" or "cauchy". Any other name gives huber.
+ * @param k Kernel parameter, in sigmas of whitened error.
  */
 inline gtsam::SharedNoiseModel makeRobust(const gtsam::SharedNoiseModel & base, const std::string & kernel, double k)
 {
@@ -120,14 +117,14 @@ inline std::string validateDistanceNoise(const DistanceNoise & n)
 /**
  * @brief Noise model of a relative-motion between-factor.
  *
- * The error of a motion integrated over an interval grows with the distance driven (wheel slip, scale, heading
- * error), not with the time it took.
+ * The sigmas grow with the distance driven, not with time, because wheel slip, scale and heading errors add up per
+ * metre.
  *
  * @param n Base sigmas and their growth per metre.
- * @param distance Length of the measured translation (m).
+ * @param distance Length of the measured translation in m.
  * @param kernel Robust kernel name, see makeRobust().
  * @param k Robust kernel parameter.
- * @return Sigmas [rot3, trans3] (GTSAM Pose3 tangent order) in a robust kernel.
+ * @return Sigmas in GTSAM's Pose3 tangent order [rot3, trans3], in a robust kernel.
  */
 inline gtsam::SharedNoiseModel motionModelNoise(
   const DistanceNoise & n, double distance, const std::string & kernel, double k)
@@ -166,7 +163,7 @@ inline ResponseCovariance relativeCovarianceToGtsam(
   if (!ros.allFinite()) return ResponseCovariance::kInvalid;
   if ((ros.array() == 0.0).all()) return ResponseCovariance::kNotEstimated;
 
-  static constexpr int kFromRos[6] = {3, 4, 5, 0, 1, 2};  // GTSAM index -> ROS index
+  static constexpr int kFromRos[6] = {3, 4, 5, 0, 1, 2};  // ROS index of each GTSAM index
   Eigen::Matrix<double, 6, 6> permuted;
   for (int i = 0; i < 6; ++i) {
     for (int j = 0; j < 6; ++j) permuted(i, j) = ros(kFromRos[i], kFromRos[j]);
@@ -186,7 +183,7 @@ inline ResponseCovariance relativeCovarianceToGtsam(
 enum class ImuWindowCheck
 {
   kOk,
-  kTooFewSamples,  ///< fewer than two samples integrated (or none with a positive dt)
+  kTooFewSamples,  ///< fewer than two samples integrated, or none with a positive dt
   kPoorCoverage,  ///< the integrated samples leave too much of the interval uncovered
   kBadCovariance  ///< the covariance is not finite and positive definite
 };
@@ -213,11 +210,11 @@ inline const char * toString(ImuWindowCheck c)
  * window with a sensor dropout covers only part of the interval and silently claims the rest had no motion.
  *
  * @param n_samples Samples integrated.
- * @param integrated_dt Time the integrated samples cover (PreintegratedImuMeasurements::deltaTij), s.
- * @param interval Time between the two states, s.
- * @param cov Covariance the factor would carry (e.g. preintMeasCov(), any size).
- * @param max_sample_dt Largest single IMU step the integrator accepts (s). An uncovered stretch up to max(10 % of the
- *        interval, max_sample_dt) is tolerated.
+ * @param integrated_dt Time in s the integrated samples cover, PreintegratedImuMeasurements::deltaTij().
+ * @param interval Time in s between the two states.
+ * @param cov Covariance the factor would carry, such as preintMeasCov(), of any size.
+ * @param max_sample_dt Largest single IMU step in s that the integrator accepts. An uncovered stretch up to
+ *        max(10 % of the interval, max_sample_dt) is tolerated.
  */
 inline ImuWindowCheck checkImuWindow(
   int n_samples, double integrated_dt, double interval, const Eigen::MatrixXd & cov, double max_sample_dt)
@@ -233,9 +230,9 @@ inline ImuWindowCheck checkImuWindow(
 /**
  * @brief Flags IMU windows that hold far more samples than the IMU's rate allows for their length.
  *
- * Such a window is a burst of late samples stamped on arrival (a driver or transport catching up): its readings
+ * Such a window is a burst of late samples that a catching-up driver or transport stamped on arrival. Its readings
  * belong to other moments, so its preintegrated rotation is wrong. The reference rate is learnt from the last
- * `history` accepted windows, so it needs no rate parameter; until `min_windows` were accepted nothing is flagged.
+ * `history` accepted windows, so it needs no rate parameter. Nothing is flagged until `min_windows` were accepted.
  */
 class ImuSampleRateCheck
 {
@@ -264,13 +261,13 @@ public:
     return sum_n_ / sum_dt_;
   }
 
-  /// Samples a window of integrated_dt s should hold at the reference rate (0 while unknown).
+  /// Samples a window of integrated_dt s should hold at the reference rate; 0 while the rate is unknown.
   double expected(double integrated_dt) const
   {
     return rate() * integrated_dt;
   }
 
-  /// Whether a window of n_samples over integrated_dt s is a burst (never while the check is off or the rate unknown).
+  /// Whether a window of n_samples over integrated_dt s is a burst; false while the check is off or the rate unknown.
   bool isBurst(int n_samples, double integrated_dt) const
   {
     if (!(burst_ratio_ > 0.0)) return false;
@@ -296,7 +293,7 @@ private:
   double burst_ratio_;
   std::size_t min_windows_;
   std::size_t history_;
-  std::deque<std::pair<double, double>> windows_;  ///< (samples, integrated time) of the accepted windows
+  std::deque<std::pair<double, double>> windows_;  ///< samples and integrated time of each accepted window
   double sum_n_ = 0.0;
   double sum_dt_ = 0.0;
 };

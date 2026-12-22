@@ -34,14 +34,15 @@ namespace eidos
 {
 
 /**
- * @brief Between-factor plugin for an external odometry source (e.g. visual odometry).
+ * @brief Between-factor plugin for an external odometry source such as visual odometry.
  *
- * Buffers the source's poses and constrains every pair of consecutive SLAM states with the source's relative motion
- * between the two state timestamps (a BetweenFactor<Pose3> with a robust, distance-scaled noise model).
+ * Buffers the source's poses and constrains every pair of consecutive SLAM states with a BetweenFactor<Pose3> that
+ * holds the source's relative motion between the two state timestamps. The noise model is robust and scales with
+ * distance.
  *
- * The source usually lags the state-creating sensor, so the factor for states (k-1, k) is delivered on a later
- * latchFactor() call, once the odometry covers state k's timestamp. Buffer gaps (tracking loss) and jumps (a reset of
- * the source without a time gap) are never bridged.
+ * The source usually lags the state-creating sensor, so the factor for states k-1 and k is delivered on a later
+ * latchFactor() call, once the odometry covers state k's timestamp. Buffer gaps, where the source lost tracking, and
+ * jumps, where the source reset without a time gap, are never bridged.
  */
 class OdometryFactor : public FactorPlugin
 {
@@ -61,14 +62,14 @@ public:
   /// @brief Drop the subscription and publisher before the plugin is destroyed.
   void onCleanup() override;
 
-  /// @brief New tracking session: drop pending state pairs and cached poses (their keys are not in the new graph).
+  /// @brief New tracking session: drop pending state pairs and cached poses, whose keys are not in the new graph.
   void onTrackingBegin(const gtsam::Pose3 & pose) override;
 
   /**
    * @brief Queue the new state and deliver factors for earlier state pairs the odometry now covers.
    * @param key GTSAM key of the newly created state.
-   * @param timestamp Timestamp of the new state (seconds).
-   * @return BetweenFactor<Pose3> for each covered pair (possibly none).
+   * @param timestamp Timestamp of the new state, in seconds.
+   * @return One BetweenFactor<Pose3> per covered pair; can be empty.
    */
   StampedFactorResult latchFactor(gtsam::Key key, double timestamp) override;
 
@@ -86,21 +87,19 @@ private:
 
   void logCounters();
 
-  // ---- ROS ----
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp_lifecycle::LifecyclePublisher<geometry_msgs::msg::PoseStamped>::SharedPtr residual_pub_;
 
-  // ---- Odometry buffer (written by the subscription, read by latchFactor) ----
+  // Guarded by buffer_mtx_: written by the subscription, read by latchFactor.
   std::mutex buffer_mtx_;
   std::optional<OdometryBuffer> buffer_;
   std::optional<gtsam::Pose3> T_base_child_;
   std::string source_frame_;
 
-  // ---- SLAM-thread state ----
+  // SLAM thread only.
   KeyframePairQueue pairs_;
   std::map<gtsam::Key, gtsam::Pose3> graph_poses_;
 
-  // ---- Parameters ----
   std::string odom_topic_;
   std::string base_link_frame_;
   double time_offset_ = 0.0;
@@ -123,7 +122,6 @@ private:
   /// Written by the lifecycle hooks, read by the odometry callback (its own callback group) and the SLAM thread.
   std::atomic<bool> active_{false};
 
-  // ---- Counters ----
   struct Counters
   {
     std::size_t emitted = 0;
