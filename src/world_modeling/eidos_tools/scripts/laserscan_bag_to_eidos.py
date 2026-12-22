@@ -44,7 +44,7 @@ from sensor_msgs.msg import Imu, LaserScan, PointCloud2, PointField
 from tf2_msgs.msg import TFMessage
 
 
-# ---------------------------------------------------------------- quaternion helpers (x, y, z, w)
+# Quaternions are (x, y, z, w) tuples.
 def q_mul(a, b):
     ax, ay, az, aw = a
     bx, by, bz, bw = b
@@ -79,7 +79,6 @@ def q_from_rpy(roll, pitch, yaw):
     )
 
 
-# ---------------------------------------------------------------- bag helpers
 def open_reader(uri, topics=None):
     reader = rosbag2_py.SequentialReader()
     reader.open(
@@ -149,7 +148,7 @@ def scan_to_cloud(scan, heights=(0.0,)):
     keep = np.isfinite(r) & (r >= scan.range_min) & (r <= scan.range_max)
     n = int(keep.sum())
     pts = np.zeros((n * len(heights), 3), dtype=np.float32)
-    for i, h in enumerate(heights):  # one copy of the scan per height, layer by layer
+    for i, h in enumerate(heights):
         pts[i * n : (i + 1) * n, 0] = r[keep] * np.cos(ang[keep])
         pts[i * n : (i + 1) * n, 1] = r[keep] * np.sin(ang[keep])
         pts[i * n : (i + 1) * n, 2] = h
@@ -223,7 +222,6 @@ def main():
     args = ap.parse_args()
     cloud_topic = args.scan_topic.rstrip("/") + "_points"
 
-    # ---- Pass 1: IMU rest periods -> gravity-aligned orientation per period
     print("==> Pass 1: IMU rest periods")
     reader = open_reader(args.input, [args.imu_topic])
     imu_frame, stamps, acc, gyr = None, [], [], []
@@ -260,7 +258,7 @@ def main():
     q_base_imu = static_rotation(args.input, args.base_frame, imu_frame)
     period_of = np.full(
         len(acc), -1
-    )  # index into q_world_imu per IMU sample, -1 = no orientation
+    )  # index into q_world_imu per IMU sample, -1 means no orientation
     q_world_imu = []
     for k, (start, end, best) in enumerate(used):
         f_base = q_to_rot(q_base_imu) @ np.mean(
@@ -282,7 +280,6 @@ def main():
             "IMU stream; LISO stays in WARMING_UP until then"
         )
 
-    # ---- Pass 2: write the output bag
     print(f"==> Pass 2: writing {args.output}")
     reader = open_reader(
         args.input, [args.scan_topic, args.imu_topic, "/tf_static", *args.copy]

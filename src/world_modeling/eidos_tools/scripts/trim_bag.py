@@ -56,7 +56,7 @@ def main():
         writer.create_topic(m)
     imu_topics = {m.name for m in metas.values() if m.type == "sensor_msgs/msg/Imu"}
     t0 = cut = None
-    static, counts = {}, {}  # static: child frame -> its last transform before the cut
+    static, counts = {}, {}  # static: child frame to its last transform before the cut
     oriented = {
         t: [0, 0] for t in imu_topics
     }  # IMU samples with orientation: [dropped, kept]

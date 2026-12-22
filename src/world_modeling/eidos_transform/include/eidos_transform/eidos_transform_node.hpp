@@ -30,7 +30,6 @@
 #include <string>
 #include <vector>
 
-#include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <pluginlib/class_loader.hpp>
@@ -48,19 +47,13 @@
 namespace eidos_transform
 {
 
-/**
- * @brief Unified measurement source descriptor.
- *
- * Supports both nav_msgs/Odometry and sensor_msgs/Imu topics via the
- * `type` field. Can appear in odom_sources, map_sources, or both.
- */
+/** @brief One odom or map source: a nav_msgs/Odometry or sensor_msgs/Imu topic, chosen by `type`. */
 struct MeasurementSource
 {
   std::string name;
   std::string type = "odom";  ///< "odom" or "imu"
   std::string topic;
 
-  // ---- Common: per-DOF masks and noise ----
   std::array<bool, 6> pose_mask = {false, false, false, false, false, false};
   std::array<bool, 6> twist_mask = {false, false, false, false, false, false};
   gtsam::Vector6 pose_noise = gtsam::Vector6::Ones();
@@ -75,7 +68,6 @@ struct MeasurementSource
   /// compared with the EKF's velocity at the middle of that interval
   bool twist_interval_mean = false;
 
-  // ---- Odom-type state ----
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub;
   nav_msgs::msg::Odometry::SharedPtr latest_odom;
   nav_msgs::msg::Odometry::SharedPtr last_used_odom;  ///< Last message turned into a record, to skip repeats
@@ -96,7 +88,6 @@ struct MeasurementSource
   /// latest_odom follows a dropped message and its twist is the difference to that pose: the twist is not fused
   bool follows_spike = false;
 
-  // ---- IMU-type config ----
   std::string imu_frame = "imu_link";
   bool use_orientation = true;
   bool use_angular_velocity = true;
@@ -109,7 +100,6 @@ struct MeasurementSource
   gtsam::Vector6 linear_velocity_noise = gtsam::Vector6::Ones();  ///< Deprecated: [3..5] = accelerometer noise
   Eigen::Vector3d linear_acceleration_noise = Eigen::Vector3d::Constant(0.1);  ///< Accelerometer sigma (m/s^2)
 
-  // ---- IMU-type state ----
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub;
   sensor_msgs::msg::Imu::SharedPtr latest_imu;
   Eigen::Matrix3d R_base_imu = Eigen::Matrix3d::Identity();
@@ -119,7 +109,6 @@ struct MeasurementSource
   double last_imu_time = 0.0;
   double last_used_imu_stamp = -1.0;  ///< Stamp of the last message turned into a record (to skip re-publications)
 
-  // ---- Common state ----
   bool has_new_data = false;
   bool logged_first_msg = false;
   bool frame_warned = false;  ///< A frame_id mismatch was already reported
@@ -138,12 +127,10 @@ struct MeasurementSource
 /**
  * @brief Dual-EKF lifecycle node for multi-source odometry fusion and TF broadcasting.
  *
- * Architecture (robot_localization style):
- * - Local EKF (odom frame): fuses odom_sources, broadcasts odom->base_link, publishes /odom
- * - Global EKF (map frame): fuses odom_sources + map_sources, derives map->odom via TF lookup
- *
- * map->odom is computed as: global_ekf_pose * inv(odom->base_link from TF)
- * This eliminates timestamp matching issues -- TF provides time-indexed lookups.
+ * As in robot_localization:
+ * - Local EKF, odom frame: fuses odom_sources, broadcasts odom->base_link, publishes /odom.
+ * - Global EKF, map frame: fuses odom_sources and map_sources. map->odom = global_ekf_pose * inv(local_ekf_pose),
+ *   both from the same tick.
  *
  * The tick, the predict service and the subscriptions run in different callback groups. tick_mutex_ is held for a whole
  * tick and by on_deactivate, on_cleanup and on_shutdown, sources_mutex_ for the sources' received messages and the
@@ -197,7 +184,6 @@ private:
    */
   void utmToMapCallback(const geometry_msgs::msg::TransformStamped::SharedPtr msg);
 
-  /** @brief PredictRelativeTransform service callback. */
   void predictRelativeTransformCallback(
     const std::shared_ptr<eidos_msgs::srv::PredictRelativeTransform::Request> request,
     std::shared_ptr<eidos_msgs::srv::PredictRelativeTransform::Response> response);
@@ -205,17 +191,13 @@ private:
   static gtsam::Pose3 odomMsgToPose3(const nav_msgs::msg::Odometry & msg);
   static gtsam::Vector6 odomMsgToTwist(const nav_msgs::msg::Odometry & msg);
 
-  // ---- Dual EKF (loaded via pluginlib) ----
   pluginlib::ClassLoader<EKFModelPlugin> ekf_loader_;
-  std::shared_ptr<EKFModelPlugin> local_ekf_;  ///< Odom frame: odom→base_link
-  std::shared_ptr<EKFModelPlugin> global_ekf_;  ///< Map frame: derives map→odom
+  std::shared_ptr<EKFModelPlugin> local_ekf_;  ///< Odom frame
+  std::shared_ptr<EKFModelPlugin> global_ekf_;  ///< Map frame
 
-  // ---- Measurement sources ----
-  std::vector<MeasurementSource> odom_sources_;  ///< Fed to BOTH EKFs
-  std::vector<MeasurementSource> map_sources_;  ///< Fed to global EKF ONLY
+  std::vector<MeasurementSource> odom_sources_;  ///< Fused into both EKFs
+  std::vector<MeasurementSource> map_sources_;  ///< Fused into the global EKF only
   std::mutex sources_mutex_;
-
-  // ---- Rewind-replay for delayed measurements (global EKF only) ----
 
   /**
    * @brief One received message with its source, replayable into either EKF.
@@ -286,14 +268,14 @@ private:
 
   /**
    * @brief Replace the recorded message of the same source and stamp by rec, a re-publication with a changed value
-   *        (e.g. a corrected pose), instead of fusing both.
+   *        such as a corrected pose, instead of fusing both.
    * @return false if there is none.
    */
   bool replaceRepublished(MeasurementRecord & rec);
 
   /**
-   * @brief Whether this record completes a run of outlier_accept_after consistent outlier poses of a gated source, i.e.
-   *        confirms that the source jumped.
+   * @brief Whether this record completes a run of outlier_accept_after consistent outlier poses of a gated source,
+   *        which confirms that the source jumped.
    * @param ekf_time Time of the EKF's state, which is moved to the record's stamp along its velocity for the test.
    */
   bool confirmsJump(
@@ -303,7 +285,7 @@ private:
     double ekf_time,
     const char * label);
 
-  /** @brief Build a record from a source's latest message. Returns false if nothing new and usable. */
+  /** @brief Build a record from a source's latest message. False if there is nothing new and usable. */
   bool makeRecord(MeasurementSource & src, bool odom_frame, MeasurementRecord & rec);
 
   /**
@@ -345,7 +327,7 @@ private:
   /** @brief Whether a record is older than the global EKF can replay (counted, with a throttled warning). */
   bool dropBeyondHistory(const MeasurementRecord & rec, double now_sec);
 
-  /** @brief Rewind the global EKF and replay with delayed measurement inserted. */
+  /** @brief Rewind the global EKF to delayed_time and replay its recorded measurements. */
   void rewindAndReplay(double delayed_time);
 
   std::deque<StateSnapshot> global_state_history_;
@@ -354,7 +336,6 @@ private:
   double history_window_ = 5.0;
   size_t dropped_measurements_ = 0;
 
-  // ---- TF ----
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
   std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_tf_broadcaster_;  ///< utm->map (latched /tf_static)
   std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
@@ -370,7 +351,6 @@ private:
   std::optional<MeasurementRecord> last_start_pose_;  ///< The newest of them (odom unset: its segment has ended)
   bool map_reanchored_ = false;  ///< One of them was fused while the global linear velocity was observed
 
-  // ---- Source liveness ----
   /** @brief When an EKF last fused a measurement that observes its motion (ROS time, <0: never). */
   struct MotionLiveness
   {
@@ -503,31 +483,26 @@ private:
   /// not use the EKFs, sources and publishers that on_cleanup destroys. Lock before sources_mutex_
   std::mutex tick_mutex_;
 
-  // ---- Timer ----
   rclcpp::TimerBase::SharedPtr tick_timer_;
   rclcpp::CallbackGroup::SharedPtr tick_callback_group_;
   rclcpp::Time last_tick_time_;
   bool first_tick_ = true;
 
-  // ---- Publishers ----
   rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
   rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::Odometry>::SharedPtr map_odom_pub_;  ///< Global EKF, map frame
   /// Whether map->odom is broadcast (latched)
   rclcpp_lifecycle::LifecyclePublisher<std_msgs::msg::Bool>::SharedPtr map_valid_pub_;
   int map_valid_state_ = -1;  ///< Last value published on map_valid_pub_ (-1: none yet)
 
-  // ---- Subscribers ----
   rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr utm_to_map_sub_;
   /// TF listeners may hold a utm->map sent since the last withdrawal, or by this node before it was reconfigured or
   /// restarted
   bool utm_to_map_may_be_latched_ = true;
   bool utm_to_map_nonfinite_warned_ = false;
 
-  // ---- Service ----
   rclcpp::Service<eidos_msgs::srv::PredictRelativeTransform>::SharedPtr predict_srv_;
   rclcpp::CallbackGroup::SharedPtr predict_callback_group_;  ///< Own group: does not wait for subscriptions
 
-  // ---- Parameters ----
   double tick_rate_;
   bool tick_on_ros_time_ = true;  ///< tick_mode ros_time: tick timer on the ROS clock; wall: steady-clock timer
   double odom_source_timeout_ = 0.5;  ///< Seconds without an observing source before an EKF's motion is stale

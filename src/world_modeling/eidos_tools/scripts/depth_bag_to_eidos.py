@@ -88,7 +88,7 @@ def make_cloud(depth_msg, color, K_d, K_c, R_cd, t_cd, args):
     z = z / (1.0 + args.disparity_offset * z)
     if args.bottom_rows:
         valid[-args.bottom_rows :] = False
-    # Depth edges: compare with the 5x5 neighbourhood (invalid pixels count as no information)
+    # Depth edges: compare with the 5x5 neighbourhood. Invalid pixels carry no information.
     far = np.where(valid, z, 0).astype(np.float32)
     near = np.where(valid, z, 1e3).astype(np.float32)
     k = np.ones((5, 5), np.uint8)
@@ -220,7 +220,6 @@ def main():
     )
     args = ap.parse_args()
 
-    # ---- Pass 1: calibration and color image stamps
     reader = open_reader(args.original, [args.depth_info, args.color_info])
     info = {}
     while reader.has_next() and len(info) < 2:
@@ -254,7 +253,6 @@ def main():
     color.sort(key=lambda c: c[0])
     color_t = np.array([c[0] for c in color])
 
-    # ---- Pass 2: merge the eidos input bag and the new cloud, in log-time order
     base = open_reader(args.eidos_input)
     depth = open_reader(args.original, [args.depth_topic])
     metas = {m.name: m for m in base.get_all_topics_and_types()}

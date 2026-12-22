@@ -23,8 +23,6 @@
 #include <utility>
 #include <vector>
 
-#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
-
 #include "eidos_transform/measurement_utils.hpp"
 #include "eidos_transform/parameters.hpp"
 #include "eidos_transform/pose_history.hpp"
@@ -33,8 +31,8 @@
 namespace eidos_transform
 {
 
-/// A backwards ROS-time step larger than this (s) is a time jump (bag loop/seek, sim reset) and resets the EKFs;
-/// smaller steps (clock jitter) are waited out.
+/// A backwards ROS-time step larger than this (s) is a time jump from a bag loop or seek or a sim reset, and resets the
+/// EKFs. Smaller steps, clock jitter, are waited out.
 static constexpr double kMaxTimeStepBack = 1.0;
 
 /// Largest spacing (s) between consecutive local-pose history samples that PredictRelativeTransform answers across. A
@@ -54,17 +52,13 @@ static constexpr int kOutageReanchorPoses = 2;
 /// sigma of 1 of a reset velocity.
 static constexpr double kPosePairVelocitySigma = 0.1;
 
-/// Tick periods by which PredictRelativeTransform continues the last tick's motion past the newest tick: a request for
-/// "now" is up to one period (plus timer jitter) ahead of it.
+/// Tick periods by which PredictRelativeTransform continues the last tick's motion past the newest tick. A request for
+/// "now" is up to one period plus timer jitter ahead of it.
 static constexpr double kPredictExtrapolationTicks = 2.0;
 
 /// A linear velocity change (m/s) above this over the latency of a measurement is a reset or hold of the EKF's
 /// velocity, not motion: the velocity history is then not used.
 static constexpr double kMaxTwistLagChange = 3.0;
-
-// ---------------------------------------------------------------------------
-// Constructor / Destructor
-// ---------------------------------------------------------------------------
 
 EidosTransformNode::EidosTransformNode(const rclcpp::NodeOptions & options)
 : rclcpp_lifecycle::LifecycleNode("eidos_transform_node", options)
@@ -75,10 +69,6 @@ EidosTransformNode::EidosTransformNode(const rclcpp::NodeOptions & options)
 
 EidosTransformNode::~EidosTransformNode() = default;
 
-// ---------------------------------------------------------------------------
-// Helper: parse a list of MeasurementSource entries from parameters
-// ---------------------------------------------------------------------------
-
 /// Linear speed (m/s) of an odometry message over the axes a source fuses.
 static double fusedLinearSpeed(const nav_msgs::msg::Odometry & msg, const std::array<bool, 6> & twist_mask)
 {
@@ -86,8 +76,8 @@ static double fusedLinearSpeed(const nav_msgs::msg::Odometry & msg, const std::a
   return std::hypot(twist_mask[3] ? l.x : 0.0, twist_mask[4] ? l.y : 0.0, twist_mask[5] ? l.z : 0.0);
 }
 
-/// Read a 6-entry noise list ([rx, ry, rz, tx, ty, tz] sigmas); false (with an ERROR naming it) if it has the wrong
-/// size or a non-finite or non-positive entry on an axis the source fuses (`used`).
+/// Read a 6-entry list of sigmas [rx, ry, rz, tx, ty, tz]. False, with an ERROR naming it, if it has the wrong size or
+/// a non-finite or non-positive entry on an axis the source fuses (`used`).
 static bool readNoiseParam(
   rclcpp_lifecycle::LifecycleNode * node,
   const std::string & param,
@@ -107,10 +97,9 @@ static bool readNoiseParam(
   return true;
 }
 
-/// Read the noise parameters of an IMU source; false (with an ERROR) if one is unusable.
+/// Read the noise parameters of an IMU source. False, with an ERROR, if one is unusable.
 static bool readImuNoise(rclcpp_lifecycle::LifecycleNode * node, MeasurementSource & src, const std::string & label)
 {
-  // A wrong size, or an unusable sigma on an axis this source fuses, fails configure
   const bool o = src.use_orientation, w = src.use_angular_velocity, a = src.use_linear_acceleration;
   declareParameterOnce(node, src.name + ".linear_acceleration_noise", std::vector<double>{});
   std::vector<double> acc_noise;
@@ -138,7 +127,7 @@ static bool readImuNoise(rclcpp_lifecycle::LifecycleNode * node, MeasurementSour
   {
     return false;
   }
-  // Accelerometer noise; falls back to the deprecated linear_velocity_noise[3..5]
+  // Falls back to the deprecated linear_velocity_noise[3..5]
   if (!acc_noise.empty()) {
     const std::string bad = invalidNoiseList(acc_noise, {a, a, a});
     if (!bad.empty()) {
@@ -162,7 +151,7 @@ static bool readImuNoise(rclcpp_lifecycle::LifecycleNode * node, MeasurementSour
   return true;
 }
 
-/// Take a received message as the source's latest one, noting whether it starts a new segment; a message with an
+/// Take a received message as the source's latest one, noting whether it starts a new segment. A message with an
 /// implausible speed is dropped. Requires sources_mutex_.
 static void receiveOdometry(
   MeasurementSource & src,
@@ -218,7 +207,7 @@ static void receiveOdometry(
 }
 
 /// Declare and read the sources named in `list_param`, subscribe to them and append them to `out`. The callbacks write
-/// the latest message into `out` under `mtx`. False (with an ERROR) if a source is configured wrongly.
+/// the latest message into `out` under `mtx`. False, with an ERROR, if a source is configured wrongly.
 static bool parseSources(
   rclcpp_lifecycle::LifecycleNode * node,
   const std::string & list_param,
@@ -261,7 +250,6 @@ static bool parseSources(
     size_t idx = out.size();
 
     if (src.type == "imu") {
-      // IMU-specific params
       declareParameterOnce(node, src_name + ".imu_frame", std::string("imu_link"));
       declareParameterOnce(node, src_name + ".use_orientation", true);
       declareParameterOnce(node, src_name + ".use_angular_velocity", true);
@@ -298,7 +286,6 @@ static bool parseSources(
         src.imu_frame.c_str());
 
     } else {
-      // Odom-type params
       declareParameterOnce(node, src_name + ".pose_mask", std::vector<bool>{false, false, false, false, false, false});
       declareParameterOnce(node, src_name + ".twist_mask", std::vector<bool>{false, false, false, false, false, false});
 
@@ -343,7 +330,7 @@ static bool finite3(const geometry_msgs::msg::Vector3 & v)
   return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
 }
 
-/// Why an odometry message cannot be fused with this source's masks (nullptr if it can).
+/// Why an odometry message cannot be fused with this source's masks, or nullptr if it can.
 static const char * invalidOdometryField(const nav_msgs::msg::Odometry & msg, const MeasurementSource & src)
 {
   const auto & m = src.pose_mask;
@@ -373,15 +360,10 @@ static bool sameOdometry(const nav_msgs::msg::Odometry & a, const nav_msgs::msg:
   return a.header.stamp == b.header.stamp && a.pose.pose == b.pose.pose && a.twist.twist == b.twist.twist;
 }
 
-// ---------------------------------------------------------------------------
-// Lifecycle: on_configure
-// ---------------------------------------------------------------------------
-
 EidosTransformNode::CallbackReturn EidosTransformNode::on_configure(const rclcpp_lifecycle::State & /*state*/)
 {
   RCLCPP_INFO(get_logger(), "Configuring...");
 
-  // Parameters
   declareParameterOnce(this, "tick_rate", 200.0);
   declareParameterOnce(this, "tick_mode", std::string("ros_time"));
   declareParameterOnce(this, "history_window", 5.0);
@@ -441,7 +423,6 @@ EidosTransformNode::CallbackReturn EidosTransformNode::on_configure(const rclcpp
   std::string ekf_name;
   get_parameter("ekf.name", ekf_name);
 
-  // Load dual EKF plugins (same type, separate instances)
   try {
     local_ekf_ = ekf_loader_.createSharedInstance(ekf_plugin_name_);
     local_ekf_->initialize(ekf_name, shared_from_this());
@@ -467,19 +448,16 @@ EidosTransformNode::CallbackReturn EidosTransformNode::on_configure(const rclcpp
 
   warnConflictingSources();
 
-  // TF
   tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
   tf_buffer_ = std::make_shared<tf2_ros::Buffer>(get_clock());
   tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
-  // Odom publisher
   odom_pub_ = create_publisher<nav_msgs::msg::Odometry>(odom_topic_, 10);
   if (!map_odom_topic_.empty()) map_odom_pub_ = create_publisher<nav_msgs::msg::Odometry>(map_odom_topic_, 10);
   if (!map_valid_topic_.empty()) {
     map_valid_pub_ = create_publisher<std_msgs::msg::Bool>(map_valid_topic_, rclcpp::QoS(1).transient_local());
   }
 
-  // UTM to map subscriber
   if (!utm_to_map_topic_.empty()) {
     static_tf_broadcaster_ = std::make_unique<tf2_ros::StaticTransformBroadcaster>(*this);
     utm_to_map_may_be_latched_ = true;  // by this node before a cleanup or a restart
@@ -501,7 +479,6 @@ EidosTransformNode::CallbackReturn EidosTransformNode::on_configure(const rclcpp
     rclcpp::ServicesQoS(),
     predict_callback_group_);
 
-  // Tick callback group
   tick_callback_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
 
   warnUnusedParameters();
@@ -566,10 +543,6 @@ void EidosTransformNode::warnUnusedParameters()
   }
 }
 
-// ---------------------------------------------------------------------------
-// Lifecycle: on_activate / on_deactivate / on_cleanup / on_shutdown
-// ---------------------------------------------------------------------------
-
 EidosTransformNode::CallbackReturn EidosTransformNode::on_activate(const rclcpp_lifecycle::State & /*state*/)
 {
   RCLCPP_INFO(get_logger(), "Activating...");
@@ -585,8 +558,8 @@ EidosTransformNode::CallbackReturn EidosTransformNode::on_activate(const rclcpp_
   first_tick_ = true;
   resetEstimates();  // also after a deactivation: start anew, from messages received from now on
 
-  // On the ROS clock a replay gets tick_rate ticks per second of data at any playback rate (at most one per /clock
-  // update); on the wall clock the ticks per second of data depend on the playback rate
+  // On the ROS clock a replay gets tick_rate ticks per second of data at any playback rate, at most one per /clock
+  // update. On the wall clock the ticks per second of data depend on the playback rate
   if (tick_on_ros_time_) {
     tick_timer_ = rclcpp::create_timer(
       get_node_base_interface(),
@@ -659,13 +632,9 @@ EidosTransformNode::CallbackReturn EidosTransformNode::on_shutdown(const rclcpp_
   return CallbackReturn::SUCCESS;
 }
 
-// ---------------------------------------------------------------------------
-// Tick loop
-// ---------------------------------------------------------------------------
-
 void EidosTransformNode::tick()
 {
-  // Excludes on_deactivate / on_cleanup; after deactivation the members used here may be gone
+  // Excludes on_deactivate and on_cleanup. After deactivation the members used here may be gone
   std::lock_guard<std::mutex> tick_lock(tick_mutex_);
   if (!active_) return;
   rclcpp::Time now = this->now();
@@ -696,13 +665,10 @@ void EidosTransformNode::tick()
   // This stall is predicted over, but the velocity is stale by now and the messages under way are from before it
   if (dt > odom_source_timeout_ && has_map_source_data_ && map_source_timeout_ > 0.0) map_quiet_since_ = now_sec;
 
-  // Local EKF fuses odom sources immediately; the global EKF gets both odom and map sources via records.
-  // local_ekf_ is only touched under sources_mutex_ since the predict service reads it from another thread.
   std::vector<MeasurementRecord> new_measurements;
   {
     std::lock_guard<std::mutex> lock(sources_mutex_);
-    // Sum the pose uncertainty the motion model adds over this tick in odom-frame coordinates: the difference of the
-    // sum between two times is the covariance PredictRelativeTransform reports
+    // The difference of motion_cov_ between two times is the covariance PredictRelativeTransform reports
     const gtsam::Matrix6 cov_before = local_ekf_->poseCovariance();
     local_ekf_->predict(dt);
     const gtsam::Matrix6 Ad = local_ekf_->pose().AdjointMap();
@@ -741,7 +707,7 @@ void EidosTransformNode::tick()
       if (dropBeyondHistory(rec, now_sec)) continue;
       decideMapRecord(src, rec);
       has_map_source_data_ = true;
-      // A re-published old pose (e.g. of an idle keyframe) does not keep the map frame live
+      // A re-published old pose, such as an idle keyframe's, does not keep the map frame live
       if (now_sec - rec.time <= map_source_timeout_) {
         last_map_source_time_ = now_sec;
       }
@@ -762,15 +728,14 @@ void EidosTransformNode::tick()
     pose_history_.push(now_sec, local_ekf_->pose(), observed, motion_cov_);
   }
 
-  // ---- Global EKF: delayed measurement handling (rewind-replay) ----
   decideGlobalUpdates(new_measurements, now_sec);
   global_ekf_->predict(dt);
   global_ekf_time_ = now_sec;
   // Before this tick's snapshot, so that replays from it start without the stale velocity
   holdGlobalVelocity(now_sec);
 
-  // Snapshots hold the state at their time including every measurement stamped at or before it,
-  // so anything stamped at or before the latest snapshot must be replayed from an earlier one.
+  // A snapshot holds the state at its time including every measurement stamped at or before it, so anything stamped
+  // at or before the latest snapshot must be replayed from an earlier one
   const double latest_snapshot_time = global_state_history_.back().time;
   std::vector<MeasurementRecord> immediate;
   double oldest_delayed = now_sec;
@@ -799,8 +764,7 @@ void EidosTransformNode::tick()
     global_state_history_.push_back(global_ekf_->snapshot(now_sec));
   }
 
-  // Bound history to a time window; anything older can no longer be replayed. One snapshot at or before the window's
-  // start stays, to replay any measurement inside it from
+  // One snapshot at or before the window's start stays, to replay any measurement inside the window from
   const double cutoff = now_sec - history_window_;
   while (global_state_history_.size() > 1 && global_state_history_[1].time <= cutoff) {
     global_state_history_.pop_front();
@@ -811,7 +775,6 @@ void EidosTransformNode::tick()
 
   recoverNonFiniteState();
 
-  // Broadcast TF and publish odom
   broadcastOdomToBaseTF(now);
   const bool map_valid = !mapOutputQuiet(new_measurements, now_sec) && broadcastMapToOdomTF(now);
   publishOdometry(now);
@@ -842,10 +805,6 @@ void EidosTransformNode::fuseIntoLocal(MeasurementSource & src, const Measuremen
   if (src.type != "imu" && fusesPose(src)) local_pose_valid_ = true;
 }
 
-// ---------------------------------------------------------------------------
-// Rewind-Replay for delayed measurements
-// ---------------------------------------------------------------------------
-
 void EidosTransformNode::restartGlobalHistory(double now_sec)
 {
   global_measurement_history_.clear();
@@ -872,15 +831,13 @@ bool EidosTransformNode::dropBeyondHistory(const MeasurementRecord & rec, double
 
 void EidosTransformNode::rewindAndReplay(double delayed_time)
 {
-  // Discard snapshots at or after the delayed measurement; they are rebuilt during replay.
-  // tick() guarantees the oldest snapshot predates delayed_time.
+  // tick() keeps a snapshot older than delayed_time
   while (global_state_history_.size() > 1 && global_state_history_.back().time >= delayed_time) {
     global_state_history_.pop_back();
   }
   const StateSnapshot restore_point = global_state_history_.back();
   global_ekf_->restore(restore_point);
 
-  // Collect all measurements from restore_point time to now, sorted by time
   std::vector<MeasurementRecord> replay;
   for (const auto & rec : global_measurement_history_) {
     if (rec.time > restore_point.time) {
@@ -889,7 +846,6 @@ void EidosTransformNode::rewindAndReplay(double delayed_time)
   }
   std::stable_sort(replay.begin(), replay.end(), [](const auto & a, const auto & b) { return a.time < b.time; });
 
-  // Replay: predict between measurements, apply each one, re-snapshot after each distinct timestamp
   double last_time = restore_point.time;
   for (size_t i = 0; i < replay.size(); ++i) {
     const auto & rec = replay[i];
@@ -904,17 +860,12 @@ void EidosTransformNode::rewindAndReplay(double delayed_time)
     }
   }
 
-  // Predict to current time
   double final_dt = global_ekf_time_ - last_time;
   if (final_dt > 0.0 && final_dt <= kMaxTickStep) {
     global_ekf_->predict(final_dt);
   }
   global_state_history_.push_back(global_ekf_->snapshot(global_ekf_time_));
 }
-
-// ---------------------------------------------------------------------------
-// Build a measurement record from a source's latest message
-// ---------------------------------------------------------------------------
 
 bool EidosTransformNode::makeRecord(MeasurementSource & src, bool odom_frame, MeasurementRecord & rec)
 {
@@ -924,7 +875,6 @@ bool EidosTransformNode::makeRecord(MeasurementSource & src, bool odom_frame, Me
   if (src.type == "imu") {
     if (!src.latest_imu) return false;
 
-    // Resolve imu_frame → base_link rotation (once)
     if (!src.has_imu_tf) {
       try {
         auto tf = tf_buffer_->lookupTransform(base_link_frame_, src.imu_frame, tf2::TimePointZero);
@@ -984,7 +934,7 @@ bool EidosTransformNode::makeRecord(MeasurementSource & src, bool odom_frame, Me
 
     rec.imu = src.latest_imu;
     rec.time = rclcpp::Time(rec.imu->header.stamp).seconds();
-    // A re-publication (same stamp) carries no new information
+    // A re-publication with the same stamp carries no new information
     if (rec.time == src.last_used_imu_stamp) return false;
     src.last_used_imu_stamp = rec.time;
     if (src.use_linear_acceleration) {
@@ -999,7 +949,7 @@ bool EidosTransformNode::makeRecord(MeasurementSource & src, bool odom_frame, Me
     RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "Dropping '%s' odometry message: %s", src.name.c_str(), bad);
     return false;
   }
-  // A re-publication of the same pose (e.g. the last keyframe's while idle) carries no new information
+  // A re-publication of the same pose, such as the last keyframe's while idle, carries no new information
   if (src.last_used_odom && sameOdometry(*src.last_used_odom, *src.latest_odom)) return false;
   const nav_msgs::msg::Odometry::SharedPtr previous = std::exchange(src.last_used_odom, src.latest_odom);
   checkFrames(src, *src.latest_odom, odom_frame);
@@ -1020,7 +970,6 @@ bool EidosTransformNode::makeRecord(MeasurementSource & src, bool odom_frame, Me
     // Taken to a dropped message's pose: the way back from it, not motion
     if (src.follows_spike) rec.twist_unset = true;
     if (odom_frame && previous && (!rec.twist_unset || src.follows_spike)) checkReset(src, *previous, *rec.odom);
-    // Nothing left to fuse
     if (rec.twist_unset && std::none_of(src.pose_mask.begin(), src.pose_mask.end(), [](bool b) { return b; })) {
       return false;
     }
@@ -1031,10 +980,6 @@ bool EidosTransformNode::makeRecord(MeasurementSource & src, bool odom_frame, Me
   }
   return true;
 }
-
-// ---------------------------------------------------------------------------
-// Apply a measurement record to an EKF
-// ---------------------------------------------------------------------------
 
 /// Re-initialise velocity DOFs at v with sigma kPosePairVelocitySigma, or as unknown if v is zero.
 static void resetVelocityTo(EKFModelPlugin & ekf, const std::array<bool, 6> & mask, const gtsam::Vector6 & v)
@@ -1057,7 +1002,7 @@ void EidosTransformNode::fuseOdometryTwist(
   EKFModelPlugin & ekf, const MeasurementRecord & rec, bool global, const UpdateOptions & options) const
 {
   const MeasurementSource & src = *rec.src;
-  // The twist covariance is already about the child (base_link) axes
+  // The twist covariance is already about the child frame's axes, base_link's
   const gtsam::Vector6 noise =
     src.use_message_covariance
       ? sigmasFromRosCovariance(rec.odom->twist.covariance, Eigen::Matrix3d::Identity(), src.twist_noise)
@@ -1086,15 +1031,15 @@ void EidosTransformNode::applyMeasurement(
     return;
   }
   const MeasurementSource & src = *rec.src;
-  // Odom-frame absolute pose/yaw are not valid in the map frame; the global EKF only takes their motion
+  // An odom-frame absolute pose or yaw is not valid in the map frame. The global EKF only takes its motion
   const bool motion_only = global && rec.odom_frame;
   auto any = [](const std::array<bool, 6> & mask) {
     return std::any_of(mask.begin(), mask.end(), [](bool b) { return b; });
   };
-  // A pose measured `latency` ago is compared with the EKF state at its stamp (the current state moved back along the
-  // EKF's velocity) and then carried forward to now by the same motion, so that it does not drag the state back. The
-  // motion is the mean velocity over the latency, i.e. the current velocity minus half its change since the stamp: with
-  // the current velocity alone the pose is carried a*L^2/2 short (1.5 cm for 3 m/s^2 braking and L = 0.1 s)
+  // A pose measured `latency` ago is compared with the EKF state at its stamp, the current state moved back along the
+  // EKF's velocity, and then carried forward to now by the same motion, so that it does not drag the state back. The
+  // motion is the mean velocity over the latency: the current velocity minus half its change since the stamp. With the
+  // current velocity alone the pose is carried a*L^2/2 short, 1.5 cm for 3 m/s^2 braking and L = 0.1 s
   gtsam::Vector6 velocity = ekf->velocity();
   gtsam::Vector6 change;
   if (latency > 0.0 && velocityChangeSince(global, ekf->velocity(), rec.time, change)) velocity -= 0.5 * change;
@@ -1102,8 +1047,8 @@ void EidosTransformNode::applyMeasurement(
   UpdateOptions options = src.update_options;
   if (rec.ungated) options.outlier_threshold = 0.0;
   UpdateOptions pose_options = options;
-  // Map-frame pose steps (graph corrections, relocalisation) and jumps taken without the gate are not motion: they
-  // correct the pose only, unless nothing else observed the global motion when they arrived
+  // Map-frame pose steps from graph corrections or relocalisation, and jumps taken without the gate, are not motion.
+  // They correct the pose only, unless nothing else observed the global motion when they arrived
   pose_options.pose_only = global && !rec.odom_frame && (!rec.pose_drives_motion || rec.ungated);
   const bool pair = global && rec.pose_velocity.has_value();
   if (any(rec.reset_velocity)) {
@@ -1129,7 +1074,6 @@ void EidosTransformNode::applyMeasurement(
       return sigmasFromCovariance(C, src.R_base_imu.transpose(), fallback);
     };
 
-    // Angular velocity → twist update
     if (src.use_angular_velocity) {
       gtsam::Vector6 twist = gtsam::Vector6::Zero();
       twist(0) = gyr_base.x();
@@ -1141,9 +1085,9 @@ void EidosTransformNode::applyMeasurement(
       ekf->updateTwist(twist, mask, noise, options);
     }
 
-    // Orientation → pose update (rotation only). The global EKF has roll and pitch from the map poses; the IMU's differ
-    // by a few tenths of a degree and, fused in between, would swing map->odom. It takes them only if it removes
-    // gravity with its own attitude, which would otherwise rest on the gyro alone in a map outage
+    // The global EKF has roll and pitch from the map poses. The IMU's differ by a few tenths of a degree and, fused in
+    // between, would swing map->odom. It takes them only if it removes gravity with its own attitude, which would
+    // otherwise rest on the gyro alone in a map outage
     const bool global_gravity = src.use_linear_acceleration && !src.gravity_compensated;
     if (src.use_orientation && (!motion_only || global_gravity) && msg.orientation_covariance[0] >= 0.0) {
       Eigen::Quaterniond q_imu(msg.orientation.w, msg.orientation.x, msg.orientation.y, msg.orientation.z);
@@ -1151,8 +1095,8 @@ void EidosTransformNode::applyMeasurement(
         q_imu.normalize();
         Eigen::Matrix3d R_meas = q_imu.toRotationMatrix() * src.R_base_imu.transpose();
         gtsam::Rot3 R_world_base(R_meas);
-        // The IMU's absolute heading is not in the EKF's frame unless the source is declared to share it
-        // (use_absolute_yaw): fuse roll and pitch only. The global EKF never takes yaw from an odom source
+        // The IMU's absolute heading is not in the EKF's frame unless use_absolute_yaw declares it so. The global EKF
+        // never takes yaw from an odom source
         const bool fuse_yaw = !motion_only && src.use_absolute_yaw;
         if (!fuse_yaw) R_world_base = withYaw(R_world_base, state_at_stamp.rotation().yaw());
         // Use the EKF's translation, so that the innovation is the rotation error alone
@@ -1165,11 +1109,8 @@ void EidosTransformNode::applyMeasurement(
       }
     }
 
-    // Linear acceleration → gravity and lever-arm compensation, then the EKF integrates it as a control input
     if (src.use_linear_acceleration && rec.imu_dt > 0.0 && rec.imu_dt < 0.1) {
       Eigen::Vector3d acc_compensated = acc_base;
-
-      // Remove gravity if not already compensated by the sensor
       if (!src.gravity_compensated) {
         acc_compensated = removeGravity(acc_base, ekf->pose().rotation().matrix(), src.gravity);
       }
@@ -1226,10 +1167,6 @@ void EidosTransformNode::applyMeasurement(
   if (twist && !twist_first) fuseOdometryTwist(*ekf, rec, global, options);
 }
 
-// ---------------------------------------------------------------------------
-// TF broadcasting
-// ---------------------------------------------------------------------------
-
 void EidosTransformNode::broadcastOdomToBaseTF(const rclcpp::Time & stamp)
 {
   // Until the linear motion was observed once, the pose is the reset's identity, and the first pose of a source in its
@@ -1275,11 +1212,8 @@ bool EidosTransformNode::broadcastMapToOdomTF(const rclcpp::Time & stamp)
     map_started_ = true;
   }
 
-  // Use local EKF pose directly — both EKFs were just updated in the same tick,
-  // so this is exactly the odom→base_link we just broadcast. No TF lookup needed.
+  // The odom->base_link this tick broadcast
   gtsam::Pose3 odom_to_base = local_ekf_->pose();
-
-  // map_to_odom = map_to_base (global EKF) * inv(odom_to_base)
   gtsam::Pose3 map_to_odom = global_ekf_->pose().compose(odom_to_base.inverse());
 
   gtsam::Quaternion q = map_to_odom.rotation().toQuaternion();
@@ -1300,10 +1234,6 @@ bool EidosTransformNode::broadcastMapToOdomTF(const rclcpp::Time & stamp)
   tf_broadcaster_->sendTransform(tf_msg);
   return true;
 }
-
-// ---------------------------------------------------------------------------
-// Publish fused odometry (from local EKF)
-// ---------------------------------------------------------------------------
 
 /// Odometry message with an EKF's pose (parent <- base_link) and body twist.
 static nav_msgs::msg::Odometry toOdometry(
@@ -1356,10 +1286,6 @@ void EidosTransformNode::publishMapValid(bool valid)
   map_valid_pub_->publish(msg);
   map_valid_state_ = static_cast<int>(valid);
 }
-
-// ---------------------------------------------------------------------------
-// Callbacks
-// ---------------------------------------------------------------------------
 
 void EidosTransformNode::utmToMapCallback(const geometry_msgs::msg::TransformStamped::SharedPtr msg)
 {
@@ -1468,10 +1394,6 @@ void EidosTransformNode::predictRelativeTransformCallback(
   response->covariance = leftCovarianceToRos(cov, relative);
   response->success = true;
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 gtsam::Pose3 EidosTransformNode::odomMsgToPose3(const nav_msgs::msg::Odometry & msg)
 {

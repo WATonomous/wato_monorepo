@@ -25,25 +25,20 @@ namespace eidos_transform
 {
 
 /**
- * @brief 15-state holonomic EKF: pose (6) + velocity (6) + accel bias (3).
+ * @brief 15-state holonomic EKF.
  *
  * State layout:
- *   [0..5]  pose: rx, ry, rz, tx, ty, tz (Lie algebra, stored as Pose3)
- *   [6..11] velocity: angular_x, angular_y, angular_z, linear_x, linear_y, linear_z
+ *   [0..5]   pose: rx, ry, rz, tx, ty, tz, a right perturbation of the stored Pose3
+ *   [6..11]  velocity: angular_x, angular_y, angular_z, linear_x, linear_y, linear_z
  *   [12..14] accelerometer bias: bias_ax, bias_ay, bias_az
  *
- * Predict: constant-velocity model.
- *   pose = pose * Expmap(velocity * dt)
- *   velocity = velocity (unchanged by predict; updated by measurements)
- *   bias = bias (random walk, grows with process noise)
+ * Predict, constant velocity: pose = pose * Expmap(velocity * dt). The velocity is unchanged, the bias a random walk.
  *
- * Acceleration (updateAcceleration) is a control input integrated into the linear velocity over the IMU sample
- * interval with the rotating-frame kinematics dv/dt = (a - b) - omega x v; the bias is estimated through the
- * dv/db = -dt*I coupling when pose and twist measurements correct the velocity.
+ * updateAcceleration integrates the acceleration into the linear velocity over the IMU sample interval with
+ * dv/dt = (a - b) - omega x v. The bias is estimated through the dv/db = -dt * I coupling when pose and twist
+ * measurements correct the velocity.
  *
- * Update: full Kalman gain with 15x15 covariance. Cross-covariance between
- * pose, velocity, and bias allows pose corrections to adjust velocity and bias,
- * and vice versa.
+ * Updates use the full 15x15 covariance, so a pose correction also moves the velocity and bias.
  */
 class HolonomicEKF : public EKFModelPlugin
 {
@@ -89,7 +84,6 @@ public:
   StateSnapshot snapshot(double time) const override;
   void restore(const StateSnapshot & snap) override;
 
-  /** @brief State dimension. */
   static constexpr int kStateDim = 15;
 
 private:
@@ -104,11 +98,11 @@ private:
 
   Backup backup() const;
   bool stateFinite() const;
-  /** @brief Restore b if the state is no longer finite: one bad measurement must not poison the filter. */
+  /** @brief Restore b if the state is no longer finite. */
   void rollbackIfNonFinite(const Backup & b, const char * step);
   /**
-   * @brief Noise variance to use for one scalar update, inflated (Huber weight) when the normalised innovation
-   *        exceeds options.outlier_threshold.
+   * @brief Noise variance for one scalar update, inflated by a Huber weight when the normalised innovation exceeds
+   *        options.outlier_threshold.
    */
   double robustVariance(double innov, double P_ii, double R_i, const UpdateOptions & options, int dof) const;
   /** @brief Count one down-weighted update and log a periodic summary. */
@@ -120,18 +114,15 @@ private:
   mutable int largest_outlier_dof_ = -1;
   mutable double outlier_summary_start_ = 0.0;  ///< ROS time of the first outlier counted in the current summary
 
-  // ---- State ----
   gtsam::Pose3 pose_;
   gtsam::Vector6 velocity_ = gtsam::Vector6::Zero();
   Eigen::Vector3d accel_bias_ = Eigen::Vector3d::Zero();
 
-  // ---- Full 15x15 covariance ----
   Eigen::Matrix<double, kStateDim, kStateDim> P_ = Eigen::Matrix<double, kStateDim, kStateDim>::Identity();
 
   /// Sigma of the accelerometer bias (m/s^2) at start and after a reset
   double initial_bias_sigma_ = 1.0;
 
-  // ---- Process noise (15x15 diagonal) ----
   Eigen::Matrix<double, kStateDim, kStateDim> Q_ = Eigen::Matrix<double, kStateDim, kStateDim>::Identity();
 };
 

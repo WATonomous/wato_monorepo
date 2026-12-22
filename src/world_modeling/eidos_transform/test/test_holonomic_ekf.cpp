@@ -130,7 +130,7 @@ TEST_F(HolonomicEKFTest, PredictCoversAStallAndRefusesAnImplausibleSpeed)
   ekf_->predict(0.5);
   EXPECT_EQ(ekf_->pose().translation().norm(), 0.0);
   EXPECT_GT(ekf_->poseCovariance()(3, 3), var_before);
-  // ... and the twist that corrects it does not move the pose by it either
+  // The twist that corrects it does not move the pose by it either
   ekf_->updateTwist(twist(0.0, 10.0), kAll, gtsam::Vector6::Constant(0.1), {});
   EXPECT_LT(ekf_->pose().translation().norm(), 1e-9);
 }
@@ -205,10 +205,6 @@ TEST_F(HolonomicEKFTest, OutlierThresholdStillAbsorbsPersistentOffset)
   EXPECT_NEAR(ekf_->pose().translation().x(), x0 + 0.2 * 50 + 1.5, 0.05);
 }
 
-// ---------------------------------------------------------------------------
-// Acceleration as a control input
-// ---------------------------------------------------------------------------
-
 /// Truth profile: body-frame forward speed and yaw rate as functions of time, and their rates.
 struct Profile
 {
@@ -249,7 +245,6 @@ SimResult simulate(
   const int steps = static_cast<int>(std::round(duration / tick));
   for (int k = 1; k <= steps; ++k) {
     const double t = k * tick;
-    // Integrate truth with fine substeps
     for (int j = 0; j < 10; ++j) {
       const double tj = t - tick + (j + 0.5) * tick / 10.0;
       gtsam::Vector6 xi;
@@ -350,7 +345,7 @@ TEST_F(HolonomicEKFTest, InitialBiasSigmaKeepsTwistNoiseOutOfTheBias)
   ekf_->reset(Pose3());  // the same after a reset
   check();
 
-  // Invalid (negative, or its square is not finite): the default
+  // A negative sigma, or one whose square is not finite, gives the default
   for (const double sigma : {-1.0, 1e200}) {
     createEkf({rclcpp::Parameter("ekf.initial_bias_sigma", sigma)});
     EXPECT_EQ(ekf_->snapshot(0.0).P(12, 12), 1.0);
@@ -484,10 +479,6 @@ TEST_F(HolonomicEKFTest, MapPosesDriveTheVelocityOnlyWithFullGain)
   EXPECT_LT(worst, 0.02);
 }
 
-// ---------------------------------------------------------------------------
-// Bounded dead reckoning with a live IMU, and the first pose after a reset
-// ---------------------------------------------------------------------------
-
 struct StallResult
 {
   double step = 0.0;  ///< |EKF - truth| position just before the first odometry update after the stall
@@ -543,12 +534,12 @@ TEST_F(HolonomicEKFTest, LiveImuCarriesTheVelocityThroughAnOdometryStall)
   EXPECT_GT(held.step, 2.0);
   EXPECT_LT(carried.step, 0.1);
 
-  // Bounded: with every source gone (IMU too) the velocity is held after odom_source_timeout ...
+  // With every source gone, the IMU too, the velocity is held after odom_source_timeout
   SetUp();
   const StallResult blackout = stall(*ekf_, 100.0, 100.0, 2.0, 15.0);  // nothing resumes
   EXPECT_LT(blackout.moved, 0.6 * 12.5);
   EXPECT_EQ(blackout.final_speed, 0.0);
-  // ... and with only the IMU left, after dead_reckoning_timeout
+  // With only the IMU left, it is held after dead_reckoning_timeout
   SetUp();
   const StallResult imu_only = stall(*ekf_, 100.0, 0.0, 2.0, 15.0);
   EXPECT_GT(imu_only.moved, 1.8 * 12.5);
@@ -581,10 +572,6 @@ TEST_F(HolonomicEKFTest, FirstPoseAfterAResetSnapsOnlyWhenUngated)
   ekf_->updatePose(far, kAll, gtsam::Vector6::Constant(1e-3), gated);
   EXPECT_LT((ekf_->pose().translation() - far.translation()).norm(), 0.05);
 }
-
-// ---------------------------------------------------------------------------
-// Map-source gate with jump acceptance
-// ---------------------------------------------------------------------------
 
 /// Global-EKF-like loop at 10 m/s: LISO twist (motion only) at 20 Hz, map poses every 60 ms fused pose_only at 1e-3
 /// through the node's gate (outlier_threshold, outlier_accept_after). From t = 5 s the map pose is offset by `offset`
@@ -628,14 +615,14 @@ double mapGate(HolonomicEKF & ekf, double threshold, int accept_after, double of
 
 TEST_F(HolonomicEKFTest, MapGateBoundsAWrongPoseAndTakesAJump)
 {
-  // A single +20 m map pose is followed without the gate, and bounded with it ...
+  // A single +20 m map pose is followed without the gate, and bounded with it
   EXPECT_GT(mapGate(*ekf_, 0.0, 0, 20.0, false, 5.0), 15.0);
   SetUp();
   const double wrong = mapGate(*ekf_, 5.0, 3, 20.0, false, 5.0);
   std::cout << "single +20 m map pose through the gate: largest error " << wrong << " m" << std::endl;
   EXPECT_LT(wrong, 0.2);
-  // ... while a 3 m graph correction that persists is taken with the third map pose after it (with the Huber update
-  // alone the state would still be sliding towards it)
+  // A 3 m graph correction that persists is taken with the third map pose after it. With the Huber update alone the
+  // state would still be sliding towards it
   SetUp();
   EXPECT_GT(mapGate(*ekf_, 5.0, 0, 3.0, true, 5.165), 2.0);
   SetUp();
@@ -643,10 +630,6 @@ TEST_F(HolonomicEKFTest, MapGateBoundsAWrongPoseAndTakesAJump)
   std::cout << "3 m correction through the gate: largest error from the third pose on " << jump << " m" << std::endl;
   EXPECT_LT(jump, 0.05);
 }
-
-// ---------------------------------------------------------------------------
-// Resuming after a front-end gap longer than dead_reckoning_timeout
-// ---------------------------------------------------------------------------
 
 /// LISO messages of the resume runs (200 Hz tick index): 10 Hz until t = 5 s, then a 3 s gap (the IMU-carried
 /// velocity is held at zero from t = 7 s, dead_reckoning_timeout 2 s), the first message at t = 8.0 s with its twist
@@ -892,10 +875,6 @@ TEST_F(HolonomicEKFTest, OutlierThresholdKeepsNormalTrackingAndBoundsASpike)
   EXPECT_LT(worst_on, 0.1);
 }
 
-// ---------------------------------------------------------------------------
-// Latency compensation of late pose measurements
-// ---------------------------------------------------------------------------
-
 /// Local-EKF pipeline at 10 m/s with LISO-like poses (sigma 1e-3) and twists at 20 Hz, each stamped at scan time
 /// and fused `latency` s later. Returns the largest |EKF - truth| position error over the last 5 s.
 double lagAtSpeed(HolonomicEKF & ekf, double latency, bool compensate)
@@ -935,10 +914,6 @@ TEST_F(HolonomicEKFTest, LatencyCompensationRemovesSpeedTimesLatencyLag)
   EXPECT_LT(lagAtSpeed(*ekf_, 0.1, true), 0.05);
 }
 
-// ---------------------------------------------------------------------------
-// Interval-mean twists (twist_interval_mean)
-// ---------------------------------------------------------------------------
-
 /// Local-EKF pipeline under braking: 15 m/s, 3 m/s^2 from 5 s to 9 s, then 3 m/s. IMU (gyro + gravity-free
 /// acceleration) at 100 Hz; LISO-like messages at 10 Hz fused 0.1 s after their stamp: pose at the stamp (sigma
 /// 1e-3, carried over its latency as the node does) and the pose-difference twist, i.e. the mean velocity over the
@@ -948,7 +923,7 @@ double brakingVelocityError(HolonomicEKF & ekf, bool compensate, double twist_x)
   const double tick = 0.005, period = 0.1, latency = 0.1;
   const auto v = [](double t) { return t < 5.0 ? 15.0 : (t < 9.0 ? 15.0 - 3.0 * (t - 5.0) : 3.0); };
   const auto a = [](double t) { return (t >= 5.0 && t < 9.0) ? -3.0 : 0.0; };
-  // Distance travelled up to t (exact integral of v)
+  // Exact integral of v
   const auto x = [](double t) {
     if (t < 5.0) return 15.0 * t;
     if (t < 9.0) return 75.0 + 15.0 * (t - 5.0) - 1.5 * (t - 5.0) * (t - 5.0);
@@ -964,7 +939,6 @@ double brakingVelocityError(HolonomicEKF & ekf, bool compensate, double twist_x)
   const std::array<bool, 6> ang = {true, true, true, false, false, false};
   std::deque<eidos_transform::VelocitySample> history;  // accumulated accelerometer-driven velocity change
   gtsam::Vector6 motion = gtsam::Vector6::Zero();
-  // Start at the cruise speed with a settled filter
   ekf.updateTwist(twist(0.0, 15.0), kAll, gtsam::Vector6::Constant(1e-3), {});
   double next_scan = period, last_imu = 0.0, worst = 0.0;
   std::vector<double> pending;

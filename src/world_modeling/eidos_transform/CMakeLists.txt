@@ -26,7 +26,6 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
-# ---- Dependencies ----
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
@@ -36,14 +35,12 @@ find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
-find_package(tf2_geometry_msgs REQUIRED)
 find_package(eidos_msgs REQUIRED)
 find_package(pluginlib REQUIRED)
 
 find_package(GTSAM REQUIRED)
 find_package(Eigen3 REQUIRED)
 
-# ---- Core library ----
 add_library(eidos_transform_core SHARED
   src/eidos_transform_node.cpp
   src/record_decisions.cpp
@@ -64,13 +61,11 @@ target_link_libraries(eidos_transform_core PUBLIC
   ${std_msgs_TARGETS}
   tf2::tf2
   tf2_ros::tf2_ros
-  ${tf2_geometry_msgs_TARGETS}
   ${eidos_msgs_TARGETS}
   pluginlib::pluginlib
   gtsam
 )
 
-# ---- Plugin library ----
 add_library(eidos_transform_plugins SHARED
   src/holonomic_ekf.cpp
 )
@@ -84,14 +79,11 @@ target_link_libraries(eidos_transform_plugins PUBLIC
   eidos_transform_core
 )
 
-# ---- Node executable ----
 add_executable(eidos_transform_node src/main.cpp)
 target_link_libraries(eidos_transform_node PRIVATE eidos_transform_core)
 
-# ---- Plugin descriptions ----
 pluginlib_export_plugin_description_file(eidos_transform ekf_plugins.xml)
 
-# ---- Install ----
 install(TARGETS eidos_transform_core eidos_transform_plugins
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -115,7 +107,6 @@ install(FILES
   DESTINATION share/${PROJECT_NAME}
 )
 
-# ---- Tests ----
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_measurement_utils test/test_measurement_utils.cpp)
@@ -135,12 +126,11 @@ if(BUILD_TESTING)
   endforeach()
 endif()
 
-# ---- Export ----
 ament_export_include_directories(include)
 ament_export_libraries(eidos_transform_core eidos_transform_plugins)
 ament_export_dependencies(
   rclcpp rclcpp_lifecycle nav_msgs geometry_msgs sensor_msgs std_msgs
-  tf2 tf2_ros tf2_geometry_msgs eidos_msgs pluginlib
+  tf2 tf2_ros eidos_msgs pluginlib
 )
 
 ament_package()
