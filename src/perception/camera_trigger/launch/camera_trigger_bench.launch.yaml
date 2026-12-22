@@ -1,0 +1,66 @@
+# Copyright (c) 2025-present WATonomous. All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Bench test of camera_trigger_node against the real STM32 trigger board on Ethernet.
+# Runs only the trigger node, with the network settings as launch arguments so they can be
+# changed from the command line. Every other parameter comes from config_file.
+#
+#   ros2 launch camera_trigger camera_trigger_bench.launch.yaml
+#   ros2 launch camera_trigger camera_trigger_bench.launch.yaml \
+#     udp_bind_address:=10.8.0.1 udp_source_ip:=<board IP> expected_strobe_bits:="[0, 1]"
+#
+# Then watch: ros2 topic hz /camera_trigger, ros2 topic echo /camera_trigger,
+# ros2 topic echo /diagnostics
+---
+launch:
+  - arg:
+      name: "config_file"
+      default: "$(find-pkg-share camera_trigger)/config/camera_trigger.yaml"
+      description: "Base parameter file; the arguments below override it"
+
+  - arg:
+      name: "udp_bind_address"
+      default: "0.0.0.0"
+      description: "Local IPv4 address to listen on. 0.0.0.0 listens on every interface; 10.8.0.1 is the sensor network (br0)"
+
+  - arg:
+      name: "udp_port"
+      default: "5800"
+      description: "UDP port the board sends its reports to (must match the firmware)"
+
+  - arg:
+      name: "udp_source_ip"
+      default: ""
+      description: "Accept reports only from this IPv4 address (the board). Empty accepts any sender"
+
+  - arg:
+      name: "expected_strobe_bits"
+      default: "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]"
+      description: "Strobe inputs with a camera wired (0 = STB1 ... 11 = STB12). Unwired inputs warn permanently, so list only the wired ones"
+
+  - node:
+      pkg: "camera_trigger"
+      exec: "camera_trigger_node"
+      name: "camera_trigger"
+      output: "screen"
+      param:
+        - from: "$(var config_file)"
+        - name: "udp_bind_address"
+          value: "$(var udp_bind_address)"
+        - name: "udp_port"
+          value: "$(var udp_port)"
+        - name: "udp_source_ip"
+          value: "$(var udp_source_ip)"
+        - name: "expected_strobe_bits"
+          value: "$(var expected_strobe_bits)"
