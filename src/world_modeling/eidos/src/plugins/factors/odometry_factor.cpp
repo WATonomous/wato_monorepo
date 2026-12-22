@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 #include <pluginlib/class_list_macros.hpp>
@@ -75,6 +76,12 @@ void OdometryFactor::onInitialize()
   add_factors_ = declareParameterOnce(node_, prefix + ".add_factors", add_factors_);
   node_->get_parameter("frames.base_link", base_link_frame_);
 
+  const std::string noise_error =
+    validateDistanceNoise(DistanceNoise{rot_sigma_, rot_sigma_per_m_, trans_sigma_, trans_sigma_per_m_});
+  if (!noise_error.empty()) throw std::invalid_argument(prefix + ": " + noise_error);
+  if (robust_kernel_ != "none" && (!std::isfinite(robust_k_) || robust_k_ <= 0.0)) {
+    throw std::invalid_argument(prefix + ": robust_k must be finite and > 0");
+  }
   if (robust_kernel_ != "none" && robust_kernel_ != "huber" && robust_kernel_ != "cauchy") {
     RCLCPP_WARN(
       node_->get_logger(),
