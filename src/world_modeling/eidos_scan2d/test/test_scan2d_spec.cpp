@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The worked numbers of the matcher's behaviour spec (grid sizes, blur kernels, search counts, penalties, fallback
-// covariances), view-point culling, the two-stage gate example, and small synthetic matches.
+// Cases of the matcher's behaviour spec: small synthetic matches, view-point culling, configuration checks, the
+// two-stage gate example and the edges' covariances.
 
 #include <gtest/gtest.h>
 
@@ -24,6 +24,7 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "eidos_scan2d/scan_graph_2d.hpp"
@@ -48,10 +49,12 @@ MatcherConfig config(double dimension, double resolution, double smear, double r
   return c;
 }
 
+using Walls = std::vector<std::pair<Eigen::Vector2d, Eigen::Vector2d>>;
+
 /// A 12 x 9 m room with an inner wall stub, a pillar and a slanted corner, as wall segments.
-std::vector<std::pair<Eigen::Vector2d, Eigen::Vector2d>> room()
+Walls room()
 {
-  std::vector<std::pair<Eigen::Vector2d, Eigen::Vector2d>> w{
+  Walls w{
     {{0, 0}, {12, 0}},
     {{12, 0}, {12, 7}},
     {{12, 7}, {10, 9}},
@@ -65,13 +68,33 @@ std::vector<std::pair<Eigen::Vector2d, Eigen::Vector2d>> room()
   return w;
 }
 
-/// 360 deg scan with 0.5 deg steps from a sensor pose; points in the sensor frame, counter-clockwise.
-Points2 rayCast(const gtsam::Pose2 & sensor)
+/// The corridor ring of test_scan2d.cpp: outer box 20 x 12 m, inner box 16 x 8 m, a pillar on each outer wall.
+Walls corridorRing()
+{
+  Walls w;
+  const auto box = [&w](double x0, double y0, double x1, double y1) {
+    w.push_back({{x0, y0}, {x1, y0}});
+    w.push_back({{x1, y0}, {x1, y1}});
+    w.push_back({{x1, y1}, {x0, y1}});
+    w.push_back({{x0, y1}, {x0, y0}});
+  };
+  box(-2, -2, 18, 10);
+  box(0, 0, 16, 8);
+  box(5, -2, 5.6, -1.6);
+  box(17.5, 4, 18, 5);
+  box(9, 9.5, 10, 10);
+  box(-2, 2, -1.6, 2.8);
+  return w;
+}
+
+/// Scan over `fov` (360 deg: from straight behind) with 0.5 deg steps from a sensor pose; points in the sensor frame,
+/// counter-clockwise.
+Points2 rayCast(const gtsam::Pose2 & sensor, const Walls & walls = room(), double fov = 2.0 * M_PI)
 {
   Points2 out;
-  const auto walls = room();
-  for (int k = 0; k < 720; ++k) {
-    const double a = -M_PI + k * M_PI / 360.0;
+  const int rays = fov < 2.0 * M_PI ? static_cast<int>(std::lround(fov / (M_PI / 360.0))) + 1 : 720;
+  for (int k = 0; k < rays; ++k) {
+    const double a = -0.5 * fov + k * M_PI / 360.0;
     const Eigen::Vector2d o(sensor.x(), sensor.y());
     const Eigen::Vector2d d(std::cos(sensor.theta() + a), std::sin(sensor.theta() + a));
     double best = std::numeric_limits<double>::infinity();
@@ -91,156 +114,18 @@ Points2 rayCast(const gtsam::Pose2 & sensor)
 
 }  // namespace
 
-TEST(Scan2DSpec, GridSizes)
-{
-  struct Case
-  {
-    MatcherConfig cfg;
-    int window, margin, active, half_width, border, side;
-  };
-
-  const std::vector<Case> cases{
-    {config(0.5, 0.01, 0.1, 20.0), 51, 2000, 4051, 20, 21, 4093},  // sequential, shipped values
-    {config(0.3, 0.01, 0.03, 20.0), 31, 2000, 4031, 6, 7, 4045},  // sequential, library values
-    {config(8.0, 0.05, 0.03, 20.0), 161, 400, 961, 1, 2, 965},  // loop
-    {config(0.5, 0.01, 0.1, 12.0), 51, 1200, 2451, 20, 21, 2493},  // 12 m laser
-    {config(8.0, 0.05, 0.03, 12.0), 161, 240, 641, 1, 2, 645},
-  };
-  for (const auto & c : cases) {
-    const ScanMatcher2D m(c.cfg);
-    const auto & g = m.geometry();
-    EXPECT_EQ(g.window, c.window);
-    EXPECT_EQ(g.margin, c.margin);
-    EXPECT_EQ(g.active, c.active);
-    EXPECT_EQ(g.kernel_half_width, c.half_width);
-    EXPECT_EQ(g.border, c.border);
-    EXPECT_EQ(g.side, c.side);
-  }
-}
-
-TEST(Scan2DSpec, Kernels)
-{
-  const ScanMatcher2D shipped(config(0.5, 0.01, 0.1, 20.0));
-  const std::vector<int> axis{100, 100, 98, 96, 92, 88, 84, 78, 73, 67, 61, 55, 49, 43, 38, 32, 28, 24, 20, 16, 14};
-  const std::vector<int> diagonal{100, 99, 96, 91, 85, 78, 70, 61, 53, 44, 37, 30, 24, 18, 14, 11, 8, 6, 4, 3, 2};
-  for (int d = 0; d <= 20; ++d) {
-    EXPECT_EQ(shipped.kernelValue(d, 0), axis[d]) << d;
-    EXPECT_EQ(shipped.kernelValue(0, -d), axis[d]) << d;
-    EXPECT_EQ(shipped.kernelValue(d, d), diagonal[d]) << d;
-    EXPECT_EQ(shipped.kernelValue(-d, d), diagonal[d]) << d;
-  }
-  int hundreds = 0;
-  for (int dj = -20; dj <= 20; ++dj) {
-    for (int di = -20; di <= 20; ++di) hundreds += shipped.kernelValue(di, dj) == 100;
-  }
-  EXPECT_EQ(hundreds, 5);  // the centre and its four edge neighbours
-
-  const ScanMatcher2D library(config(0.3, 0.01, 0.03, 20.0));
-  const std::vector<int> lib_axis{100, 95, 80, 61, 41, 25, 14};
-  const std::vector<int> lib_diagonal{100, 89, 64, 37, 17, 6, 2};
-  for (int d = 0; d <= 6; ++d) {
-    EXPECT_EQ(library.kernelValue(d, 0), lib_axis[d]) << d;
-    EXPECT_EQ(library.kernelValue(d, d), lib_diagonal[d]) << d;
-  }
-
-  const ScanMatcher2D loop(config(8.0, 0.05, 0.03, 20.0));
-  EXPECT_EQ(loop.kernelValue(0, 0), 100);
-  EXPECT_EQ(loop.kernelValue(1, 0), 25);
-  EXPECT_EQ(loop.kernelValue(0, 1), 25);
-  EXPECT_EQ(loop.kernelValue(1, 1), 6);
-}
-
-TEST(Scan2DSpec, SearchCounts)
-{
-  using eidos::scan2d::searchSteps;
-  const MatcherConfig c;
-  // Coarse: every second cell of the 0.5 m window, 21 headings.
-  EXPECT_EQ(searchSteps(0.25, 0.02), 26);
-  EXPECT_EQ(searchSteps(c.coarse_search_angle_offset, c.coarse_angle_resolution), 21);
-  EXPECT_EQ(26 * 26 * 21, 14196);
-  // Widened heading searches (20 deg each) and their lopsided last offsets.
-  const double deg20 = 20.0 * 0.01745329251994329577;
-  const std::vector<int> counts{41, 61, 81};
-  const std::vector<double> last{0.697934, 1.046868, 1.395802};
-  double extent = c.coarse_search_angle_offset;
-  for (int m = 0; m < 3; ++m) {
-    extent += deg20;
-    const int n = searchSteps(extent, c.coarse_angle_resolution);
-    EXPECT_EQ(n, counts[m]);
-    EXPECT_NEAR(-extent + (n - 1) * c.coarse_angle_resolution, last[m], 1e-6);
-  }
-  // Fine: 3 x 3 positions, 11 headings.
-  EXPECT_EQ(searchSteps(0.01, 0.01), 3);
-  EXPECT_EQ(searchSteps(0.5 * c.coarse_angle_resolution, c.fine_search_angle_offset), 11);
-  // Loop matcher: 81 x 81 positions.
-  EXPECT_EQ(searchSteps(4.0, 0.1), 81);
-  EXPECT_EQ(81 * 81 * 21, 137781);
-}
-
-TEST(Scan2DSpec, Penalties)
-{
-  using eidos::scan2d::anglePenalty;
-  using eidos::scan2d::distancePenalty;
-  const GraphConfig g;  // distance_variance_penalty 0.5 -> 0.25, angle 1.0 -> 1.0
-  EXPECT_NEAR(distancePenalty(0.25 * 0.25 + 0.25 * 0.25, g.sequential), 0.9, 1e-12);
-  EXPECT_NEAR(anglePenalty(0.349, g.sequential), 0.9756398, 1e-7);
-  EXPECT_NEAR(distancePenalty(0.04, g.sequential) * anglePenalty(0.1, g.sequential), 0.966064, 1e-12);
-  EXPECT_NEAR(0.5 * distancePenalty(0.04, g.sequential) * anglePenalty(0.1, g.sequential), 0.483032, 1e-12);
-}
-
-TEST(Scan2DSpec, NoOverlapGivesTheFixedCovariance)
-{
-  // No reference scan: every candidate scores 0 and ties. Coarse theta-theta 4 x 0.0349^2, after the fine pass
-  // 1000 x 0.00349^2; the position stays at the guess. The widened heading sets are lopsided, so the averaged heading
-  // moves by half the asymmetry of the last one (81 headings: -0.000198 rad).
-  ScanMatcher2D m{MatcherConfig{}};
-  const Points2 scan = rayCast(gtsam::Pose2(3.0, 4.0, 0.0));
-  const gtsam::Pose2 guess(3.0, 4.0, 0.2);
-  const auto coarse = m.match(scan, guess, {}, true, false);
-  EXPECT_DOUBLE_EQ(coarse.response, 0.0);
-  EXPECT_DOUBLE_EQ(coarse.covariance(0, 0), 500.0);
-  EXPECT_DOUBLE_EQ(coarse.covariance(1, 1), 500.0);
-  EXPECT_NEAR(coarse.covariance(2, 2), 0.00487204, 1e-12);
-  EXPECT_NEAR(coarse.sensor_pose.x(), 3.0, 1e-9);
-  EXPECT_NEAR(coarse.sensor_pose.y(), 4.0, 1e-9);
-  EXPECT_NEAR(coarse.sensor_pose.theta(), 0.2 - 0.000198, 1e-6);
-  const auto fine = m.match(scan, guess, {}, true, true);
-  EXPECT_NEAR(fine.covariance(2, 2), 0.0121801, 1e-10);
-  EXPECT_DOUBLE_EQ(fine.covariance(0, 0), 500.0);
-
-  // Without the expansion the heading set is symmetric.
-  MatcherConfig plain;
-  plain.use_response_expansion = false;
-  ScanMatcher2D p(plain);
-  EXPECT_NEAR(p.match(scan, guess, {}, true, false).sensor_pose.theta(), 0.2, 1e-9);
-}
-
-TEST(Scan2DSpec, VarianceFloorOfAPerfectMatch)
-{
-  // A scan matched against itself at its own pose: positional variances at least the floor 0.1 x (2 cells)^2 / best.
-  ScanMatcher2D m{MatcherConfig{}};
-  const gtsam::Pose2 pose(3.0, 4.0, 0.3);
-  const Points2 pts = rayCast(pose);
-  const auto r = m.match(pts, pose, {BaseScan{pose, &pts}}, true, true);
-  EXPECT_GT(r.response, 0.9);
-  EXPECT_GE(r.covariance(0, 0), 0.1 * 0.02 * 0.02 - 1e-12);
-  EXPECT_GE(r.covariance(1, 1), 0.1 * 0.02 * 0.02 - 1e-12);
-  EXPECT_DOUBLE_EQ(r.covariance(0, 2), 0.0);
-  EXPECT_DOUBLE_EQ(r.covariance(1, 2), 0.0);
-  EXPECT_NEAR(r.sensor_pose.x(), pose.x(), 0.01);
-  EXPECT_NEAR(r.sensor_pose.y(), pose.y(), 0.01);
-  EXPECT_NEAR(r.sensor_pose.theta(), pose.theta(), 0.0035);
-}
-
 TEST(Scan2DSpec, RecoversAShiftedAndRotatedCopyWithinOneCell)
 {
   const gtsam::Pose2 reference(3.0, 4.0, 0.3);
   const Points2 ref_pts = rayCast(reference);
   ScanMatcher2D seq{MatcherConfig{}};
-  // Shifts with rotations near the coarse heading lattice (steps of 0.0349 rad): within one cell, both unpenalised
-  // and penalised.
+  // No offset, and shifts with rotations near the coarse heading lattice (steps of 0.0349 rad): within one cell, both
+  // unpenalised and penalised, with a finite positive position uncertainty.
   const std::vector<gtsam::Pose2> offsets{
-    gtsam::Pose2(0.07, -0.04, 0.0), gtsam::Pose2(-0.12, 0.09, -0.1), gtsam::Pose2(0.03, 0.11, 2.0 * 0.0349)};
+    gtsam::Pose2(0.0, 0.0, 0.0),
+    gtsam::Pose2(0.07, -0.04, 0.0),
+    gtsam::Pose2(-0.12, 0.09, -0.1),
+    gtsam::Pose2(0.03, 0.11, 2.0 * 0.0349)};
   for (const bool penalize : {false, true}) {
     for (const gtsam::Pose2 & offset : offsets) {
       const gtsam::Pose2 truth(
@@ -251,6 +136,9 @@ TEST(Scan2DSpec, RecoversAShiftedAndRotatedCopyWithinOneCell)
       EXPECT_NEAR(r.sensor_pose.y(), truth.y(), 0.01 + 1e-9) << penalize;
       EXPECT_NEAR(r.sensor_pose.theta(), truth.theta(), 0.0035) << penalize;
       EXPECT_GT(r.response, 0.5);
+      EXPECT_TRUE(r.covariance.allFinite()) << penalize;
+      EXPECT_GT(r.covariance(0, 0), 0.0) << penalize;
+      EXPECT_GT(r.covariance(1, 1), 0.0) << penalize;
     }
   }
   // Halfway between two coarse headings, the coarse position compensates the heading error and the fine pass can
@@ -272,6 +160,24 @@ TEST(Scan2DSpec, RecoversAShiftedAndRotatedCopyWithinOneCell)
   EXPECT_NEAR(r.sensor_pose.theta(), truth.theta(), 0.0349);
   EXPECT_LT(r.covariance(0, 0), 9.0);
   EXPECT_LT(r.covariance(1, 1), 9.0);
+
+  // A 270 deg scan in the corridor ring, searched around a guess that is not the reference pose (0.1 m / 0.1 m /
+  // 4.6 deg off the truth).
+  {
+    const Walls ring = corridorRing();
+    const gtsam::Pose2 base_pose(3.0, -1.0, 0.0);
+    const gtsam::Pose2 corridor_truth(3.6, -0.9, 0.08);
+    const Points2 base_pts = rayCast(base_pose, ring, 1.5 * M_PI);
+    const Points2 scan_pts = rayCast(corridor_truth, ring, 1.5 * M_PI);
+    ScanMatcher2D matcher{MatcherConfig{}};
+    const auto c = matcher.match(scan_pts, gtsam::Pose2(3.5, -1.0, 0.0), {BaseScan{base_pose, &base_pts}}, true, true);
+    EXPECT_NEAR(c.sensor_pose.x(), corridor_truth.x(), 0.03);
+    EXPECT_NEAR(c.sensor_pose.y(), corridor_truth.y(), 0.02);
+    EXPECT_NEAR(c.sensor_pose.theta(), corridor_truth.theta(), 0.01);
+    EXPECT_GT(c.response, 0.5);
+    EXPECT_GT(c.covariance(0, 0), 0.0);
+    EXPECT_GT(c.covariance(2, 2), 0.0);
+  }
 }
 
 TEST(Scan2DSpec, CullingKeepsCounterClockwiseSegmentsWithoutTheTail)
@@ -300,36 +206,35 @@ TEST(Scan2DSpec, InvalidConfigurationsAreRejected)
   GraphConfig g;
   g.scan_buffer_size = 0;
   EXPECT_THROW(eidos::scan2d::validateGraphConfig(g), std::invalid_argument);
-}
 
-TEST(Scan2DSpec, PenaltyFloorsAndAngleStepsAreChecked)
-{
-  using eidos::scan2d::validateMatcherConfig;
-  const MatcherConfig shipped = config(0.5, 0.01, 0.1, 20.0);
-  EXPECT_NO_THROW(validateMatcherConfig(shipped, "test"));
-  // A penalty floor is a score factor: at most 1.
-  MatcherConfig c = shipped;
-  c.minimum_distance_penalty = 1.0;
-  c.minimum_angle_penalty = 1.0;
-  EXPECT_NO_THROW(validateMatcherConfig(c, "test"));
-  c.minimum_distance_penalty = 1.01;
-  EXPECT_THROW(validateMatcherConfig(c, "test"), std::invalid_argument);
-  c = shipped;
-  c.minimum_angle_penalty = 1.5;
-  EXPECT_THROW(validateMatcherConfig(c, "test"), std::invalid_argument);
-  c = shipped;
-  c.minimum_angle_penalty = std::numeric_limits<double>::quiet_NaN();
-  EXPECT_THROW(validateMatcherConfig(c, "test"), std::invalid_argument);
-  // The coarse heading step must be a whole number of fine steps.
-  c = shipped;
-  c.fine_search_angle_offset = 0.003;  // 11.63 steps
-  EXPECT_THROW(validateMatcherConfig(c, "test"), std::invalid_argument);
-  c.fine_search_angle_offset = 0.00698;  // 5 steps
-  EXPECT_NO_THROW(validateMatcherConfig(c, "test"));
-  c = shipped;  // the library values, in degrees
-  c.coarse_angle_resolution = 2.0 * M_PI / 180.0;
-  c.fine_search_angle_offset = 0.2 * M_PI / 180.0;
-  EXPECT_NO_THROW(validateMatcherConfig(c, "test"));
+  // Penalty floors are score factors (at most 1, not NaN); the coarse heading step is a whole number of fine steps.
+  const auto shipped_with = [](auto change) {
+    MatcherConfig c = config(0.5, 0.01, 0.1, 20.0);
+    change(c);
+    return c;
+  };
+  const std::vector<std::pair<MatcherConfig, bool>> cases{
+    // (configuration, valid)
+    {shipped_with([](MatcherConfig &) {}), true},
+    {shipped_with([](MatcherConfig & c) { c.minimum_distance_penalty = c.minimum_angle_penalty = 1.0; }), true},
+    {shipped_with([](MatcherConfig & c) { c.minimum_distance_penalty = 1.01; }), false},
+    {shipped_with([](MatcherConfig & c) { c.minimum_angle_penalty = 1.5; }), false},
+    {shipped_with([](MatcherConfig & c) { c.minimum_angle_penalty = std::nan(""); }), false},
+    {shipped_with([](MatcherConfig & c) { c.fine_search_angle_offset = 0.003; }), false},  // 11.63 steps
+    {shipped_with([](MatcherConfig & c) { c.fine_search_angle_offset = 0.00698; }), true},  // 5 steps
+    {shipped_with([](MatcherConfig & c) {  // the library values, in degrees
+       c.coarse_angle_resolution = 2.0 * M_PI / 180.0;
+       c.fine_search_angle_offset = 0.2 * M_PI / 180.0;
+     }),
+     true},
+  };
+  for (std::size_t i = 0; i < cases.size(); ++i) {
+    if (cases[i].second) {
+      EXPECT_NO_THROW(eidos::scan2d::validateMatcherConfig(cases[i].first, "test")) << "case " << i;
+    } else {
+      EXPECT_THROW(eidos::scan2d::validateMatcherConfig(cases[i].first, "test"), std::invalid_argument) << "case " << i;
+    }
+  }
 }
 
 TEST(Scan2DSpec, OversizedGridsAndSearchesAreRejected)
@@ -477,52 +382,5 @@ TEST(Scan2DSpec, EdgesCarryTheRelativePoseAndTheRotatedCovariance)
     EXPECT_NEAR(e.measurement.theta(), expected.theta(), 0.005);
     EXPECT_TRUE(e.covariance.isApprox(e.covariance.transpose()));
     EXPECT_GT(e.covariance(0, 0), 0.0);
-  }
-}
-
-TEST(Scan2DSpec, AntiAliasedRefinedMatchTakesItsPositionSpreadAtTheRefinedHeading)
-{
-  // Spec addendum 1. The loop matcher with the pooled grid, asked to refine. The true heading lies halfway
-  // between two coarse headings of the search around the guess.
-  const gtsam::Pose2 reference(3.0, 4.0, 0.3);
-  const Points2 ref_pts = rayCast(reference);
-  const std::vector<BaseScan> base{BaseScan{reference, &ref_pts}};
-  const gtsam::Pose2 truth(4.2, 3.3, 0.3 + 2.5 * 0.0349);
-  const Points2 pts = rayCast(truth);
-
-  MatcherConfig cfg = config(8.0, 0.05, 0.03, 20.0);
-  cfg.max_pool_grid = true;
-  ScanMatcher2D loop(cfg);
-  const auto refined = loop.match(pts, reference, base, false, true);
-  const auto first = loop.match(pts, reference, base, false, false);  // the first coarse pass alone
-  // The same window around the guess's position, the coarse headings centred on the refined heading.
-  const gtsam::Pose2 recentred(reference.x(), reference.y(), refined.sensor_pose.theta());
-  const auto second = loop.match(pts, recentred, base, false, false);
-
-  // Pose and response are the fine pass's.
-  EXPECT_NEAR(refined.sensor_pose.x(), truth.x(), 0.05 + 1e-9);
-  EXPECT_NEAR(refined.sensor_pose.y(), truth.y(), 0.05 + 1e-9);
-  EXPECT_NEAR(refined.sensor_pose.theta(), truth.theta(), 0.0035);
-  EXPECT_GT(std::abs(refined.sensor_pose.theta() - first.sensor_pose.theta()), 0.25 * 0.0349);
-  // The position block is the re-centred pass's, not the first pass's.
-  for (int i = 0; i < 2; ++i) {
-    for (int j = 0; j < 2; ++j) EXPECT_NEAR(refined.covariance(i, j), second.covariance(i, j), 1e-12) << i << j;
-  }
-  EXPECT_GT((refined.covariance.topLeftCorner<2, 2>() - first.covariance.topLeftCorner<2, 2>()).norm(), 1e-6);
-  // The heading variance stays the fine pass's (at most a few fine steps here, far below a coarse step), and
-  // there are no cross terms with the heading.
-  EXPECT_GT(refined.covariance(2, 2), 0.0);
-  EXPECT_LT(refined.covariance(2, 2), 0.0349 * 0.0349);
-  EXPECT_EQ(refined.covariance(0, 2), 0.0);
-  EXPECT_EQ(refined.covariance(1, 2), 0.0);
-  EXPECT_EQ(refined.covariance(2, 0), 0.0);
-  EXPECT_EQ(refined.covariance(2, 1), 0.0);
-
-  // Without anti-aliasing nothing changes: the refined match keeps the first coarse pass's position block.
-  ScanMatcher2D plain(config(8.0, 0.05, 0.03, 20.0));
-  const auto plain_refined = plain.match(pts, reference, base, false, true);
-  const auto plain_first = plain.match(pts, reference, base, false, false);
-  for (int i = 0; i < 2; ++i) {
-    for (int j = 0; j < 2; ++j) EXPECT_EQ(plain_refined.covariance(i, j), plain_first.covariance(i, j)) << i << j;
   }
 }

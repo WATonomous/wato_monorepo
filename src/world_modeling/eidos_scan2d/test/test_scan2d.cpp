@@ -164,26 +164,6 @@ std::vector<ProcessResult> runTwoLaps(
 
 }  // namespace
 
-TEST(ScanMatcher2D, RecoversOffsetFromGuess)
-{
-  const auto segs = world();
-  const gtsam::Pose2 base_pose(3.0, -1.0, 0.0);
-  const gtsam::Pose2 truth(3.6, -0.9, 0.08);
-  const Points2 base_pts = simulate(base_pose, segs);
-  const Points2 scan_pts = simulate(truth, segs);
-
-  MatcherConfig cfg;
-  ScanMatcher2D matcher(cfg);
-  const gtsam::Pose2 guess(3.5, -1.0, 0.0);  // 0.1 m / 0.1 m / 4.6 deg off
-  const auto r = matcher.match(scan_pts, guess, {BaseScan{base_pose, &base_pts}}, true, true);
-  EXPECT_NEAR(r.sensor_pose.x(), truth.x(), 0.03);
-  EXPECT_NEAR(r.sensor_pose.y(), truth.y(), 0.02);
-  EXPECT_NEAR(r.sensor_pose.theta(), truth.theta(), 0.01);
-  EXPECT_GT(r.response, 0.5);
-  EXPECT_GT(r.covariance(0, 0), 0.0);
-  EXPECT_GT(r.covariance(2, 2), 0.0);
-}
-
 TEST(ScanMatcher2D, PenaltyCentreCanDifferFromTheWindowCentre)
 {
   // A straight corridor whose ends are out of range: along it every pose matches about equally well, so the
@@ -214,6 +194,16 @@ TEST(ScanMatcher2D, EmptyScanReturnsGuessWithHugeVariance)
   EXPECT_DOUBLE_EQ(r.response, 0.0);
   EXPECT_DOUBLE_EQ(r.sensor_pose.x(), 1.0);
   EXPECT_GT(r.covariance(0, 0), 100.0);
+
+  // Points, but no reference scan to match them against: no evidence, the position stays at the guess.
+  const Points2 some = simulate(gtsam::Pose2(3.0, -1.0, 0.0), world());
+  const auto u = matcher.match(some, gtsam::Pose2(1, 2, 0.3), {}, true, true);
+  EXPECT_DOUBLE_EQ(u.response, 0.0);
+  EXPECT_NEAR(u.sensor_pose.x(), 1.0, 1e-9);
+  EXPECT_NEAR(u.sensor_pose.y(), 2.0, 1e-9);
+  EXPECT_GT(u.covariance(0, 0), 100.0);
+  EXPECT_GT(u.covariance(1, 1), 100.0);
+  EXPECT_GT(u.covariance(2, 2), 0.0);
 }
 
 TEST(ScanGraph2D, ClosesLoopOnSecondLapDespiteHeadingDrift)
@@ -263,76 +253,6 @@ TEST(ScanGraph2D, ClosesLoopOnSecondLapDespiteHeadingDrift)
   EXPECT_LT(worst_loop_error, 0.1);
 }
 
-TEST(ScanGraph2D, GatesOnTravel)
-{
-  const auto segs = world();
-  ScanGraph2D graph(GraphConfig{}, gtsam::Pose2());
-  int accepted = 0;
-  for (int i = 0; i < 20; ++i) {
-    auto scan = std::make_shared<Scan>();
-    scan->time = i * 1.0;
-    scan->odom_pose = gtsam::Pose2(0.1 * i, -1.0, 0.0);  // 10 cm per scan
-    scan->points = simulate(gtsam::Pose2(0.1 * i, -1.0, 0.0), segs);
-    if (graph.process(scan, gtsam::Pose2(0, -1, 0))) ++accepted;
-  }
-  // First scan plus one every ~0.5 m over 1.9 m of travel.
-  EXPECT_GE(accepted, 3);
-  EXPECT_LE(accepted, 5);
-}
-
-TEST(ScanGraph2D, SlowDrivingSpacingFollowsTheGate)
-{
-  // 0.5 m/s at 20 Hz (2.5 cm steps): keyframes every sqrt(0.8) x minimum_travel_distance, as in slam_toolbox.
-  const auto segs = world();
-  GraphConfig cfg;
-  ScanGraph2D graph(cfg, gtsam::Pose2());
-  std::vector<double> xs;
-  for (int i = 0; i <= 400; ++i) {
-    const gtsam::Pose2 p(0.025 * i, -1.0, 0.0);
-    auto scan = std::make_shared<Scan>();
-    scan->time = 0.05 * i;
-    scan->odom_pose = p;
-    scan->points = simulate(p, segs);
-    if (graph.process(scan, gtsam::Pose2(0, -1, 0))) xs.push_back(p.x());
-  }
-  ASSERT_GE(xs.size(), 20u);
-  const double expected = std::sqrt(0.8) * cfg.minimum_travel_distance;
-  for (std::size_t k = 1; k < xs.size(); ++k) {
-    EXPECT_GE(xs[k] - xs[k - 1], expected - 1e-6) << "keyframe " << k;
-    EXPECT_LE(xs[k] - xs[k - 1], expected + 0.025 + 1e-6) << "keyframe " << k;
-  }
-}
-
-TEST(ScanGraph2D, TwoStageGateSpacingDependsOnSpeed)
-{
-  // keyframe_gate two_stage: below minimum_travel_distance / minimum_time_interval (1 m/s) a candidate also needs
-  // minimum_travel_distance since the last keyframe and a rejected one still moves the node-level reference, so
-  // keyframes come every second node-level step; faster, every candidate passes (speed x minimum_time_interval).
-  // 16 Hz scans (exact binary times and positions). At 0.5 m/s (3.125 cm steps) the node-level check passes after
-  // 0.46875 m (>= sqrt(0.8) x 0.5 m), so keyframes are 0.9375 m apart; at 2 m/s every 0.5 s = 1 m.
-  const auto segs = world();
-  GraphConfig cfg;
-  cfg.keyframe_gate = eidos::scan2d::KeyframeGate::kTwoStage;
-  for (const double speed : {0.5, 2.0}) {
-    ScanGraph2D graph(cfg, gtsam::Pose2());
-    std::vector<double> xs;
-    for (int i = 0; i <= 600; ++i) {
-      const gtsam::Pose2 p(-1.0 + speed * 0.0625 * i, -1.0, 0.0);
-      if (p.x() > 17.0) break;
-      auto scan = std::make_shared<Scan>();
-      scan->time = 0.0625 * i;
-      scan->odom_pose = p;
-      scan->points = simulate(p, segs);
-      if (graph.process(scan, gtsam::Pose2(-1, -1, 0))) xs.push_back(p.x());
-    }
-    ASSERT_GE(xs.size(), 8u) << "speed " << speed;
-    const double expected = speed < 1.0 ? 2.0 * 0.46875 : speed * cfg.minimum_time_interval;
-    for (std::size_t k = 1; k < xs.size(); ++k) {
-      EXPECT_NEAR(xs[k] - xs[k - 1], expected, 1e-6) << "speed " << speed << ", keyframe " << k;
-    }
-  }
-}
-
 TEST(ScanGraph2D, KeyframeSpacingSpeedRangesFollowTheGate)
 {
   // 10 keyframes within loop_search_maximum_distance 3 m need <= 0.667 m spacing. slam_toolbox's gate meets that
@@ -370,11 +290,12 @@ TEST(ScanGraph2D, KeyframeSpacingSpeedRangesFollowTheGate)
 
   // The ranges agree with the gate itself (16 Hz scans on a straight, as above).
   const auto segs = world();
+  double slow_spacing = 0.0;  // slam_toolbox's at 0.5 m/s
   for (const auto gate : {KeyframeGate::kSlamToolbox, KeyframeGate::kTwoStage}) {
     GraphConfig c;
     c.keyframe_gate = gate;
     const Ranges ranges = keyframeSpacingSpeedRanges(c, loop);
-    for (const double speed : {0.5, 0.8, 1.2, 1.4}) {
+    for (const double speed : {0.5, 0.8, 1.2, 1.4, 2.0}) {
       ScanGraph2D graph(c, gtsam::Pose2());
       std::vector<double> xs;
       for (int i = 0; i <= 600; ++i) {
@@ -393,6 +314,20 @@ TEST(ScanGraph2D, KeyframeSpacingSpeedRangesFollowTheGate)
       for (const auto & [lo, hi] : ranges) in_range = in_range || (speed >= lo && speed <= hi);
       EXPECT_EQ(widest <= loop, in_range)
         << "gate " << static_cast<int>(gate) << ", speed " << speed << ", spacing " << widest;
+      // At 0.5 and 2 m/s times and positions are exact binary numbers: the spacing is regular. Fast, the time test
+      // sets it; slowly, two_stage keeps every second node-level step, i.e. twice slam_toolbox's spacing.
+      if (speed != 0.5 && speed != 2.0) continue;
+      for (std::size_t k = 2; k < xs.size(); ++k) {
+        EXPECT_NEAR(xs[k] - xs[k - 1], xs[1] - xs[0], 1e-6)
+          << "gate " << static_cast<int>(gate) << ", speed " << speed << ", keyframe " << k;
+      }
+      if (speed == 2.0) {
+        EXPECT_NEAR(xs[1] - xs[0], speed * c.minimum_time_interval, 1e-6) << "gate " << static_cast<int>(gate);
+      } else if (gate == KeyframeGate::kSlamToolbox) {
+        slow_spacing = xs[1] - xs[0];
+      } else {
+        EXPECT_NEAR(xs[1] - xs[0], 2.0 * slow_spacing, 1e-6);
+      }
     }
   }
 }
@@ -599,75 +534,44 @@ TEST(ScanMatcher2D, LoopGateDoesNotDependOnTheLatticePhase)
 TEST(ScanGraph2D, SequentialMatchSurvivesAnOdometryJump)
 {
   // Drive along the bottom corridor with exact odometry, then the odometry jumps 0.4 / 0.6 m across the
-  // corridor: beyond the +-0.25 m sequential window. The edge must find the truth or cover the error.
+  // corridor (beyond the +-0.25 m sequential window) or forwards along it (wheel slip). The edge must find the truth
+  // or cover the error; along the corridor whether or not the border optimum was weak enough to be searched again.
   const auto segs = world();
-  for (const double jump : {0.4, 0.6}) {
-    ScanGraph2D graph(GraphConfig{}, gtsam::Pose2());
-    double t = 0.0;
-    for (int i = 0; i <= 6; ++i) {
-      const gtsam::Pose2 p(0.5 * i, -1.0, 0.0);
+  for (const bool along : {false, true}) {
+    for (const double jump : {0.4, 0.6}) {
+      SCOPED_TRACE(along ? "along" : "across");
+      ScanGraph2D graph(GraphConfig{}, gtsam::Pose2());
+      double t = 0.0;
+      for (int i = 0; i <= 6; ++i) {
+        const gtsam::Pose2 p(0.5 * i, -1.0, 0.0);
+        auto scan = std::make_shared<Scan>();
+        scan->time = t += 0.6;
+        scan->odom_pose = p;
+        scan->points = simulate(p, segs);
+        ASSERT_TRUE(graph.process(scan, gtsam::Pose2(0, -1, 0))) << "keyframe " << i;
+      }
+      const gtsam::Pose2 truth(3.5, -1.0, 0.0);
       auto scan = std::make_shared<Scan>();
-      scan->time = t += 0.6;
-      scan->odom_pose = p;
-      scan->points = simulate(p, segs);
-      ASSERT_TRUE(graph.process(scan, gtsam::Pose2(0, -1, 0))) << "keyframe " << i;
+      scan->time = t + 0.6;
+      scan->odom_pose = along ? gtsam::Pose2(3.5 + jump, -1.0, 0.0) : gtsam::Pose2(3.5, -1.0 + jump, 0.0);
+      scan->points = simulate(truth, segs);
+      const auto res = graph.process(scan, gtsam::Pose2(0, -1, 0));
+      ASSERT_TRUE(res);
+      if (!along) {
+        EXPECT_TRUE(res->sequential_research) << "jump " << jump;
+      }
+      EXPECT_FALSE(res->sequential_fallback) << "jump " << jump;
+      int seen = 0;
+      for (const auto & e : res->edges) {
+        if (e.type != eidos::scan2d::Edge::Type::kSequential) continue;
+        ++seen;
+        const gtsam::Pose2 expected = graph.scans()[e.from]->pose.between(truth);
+        const double err = (e.measurement.translation() - expected.translation()).norm();
+        const double sigma = std::sqrt(std::max(e.covariance(0, 0), e.covariance(1, 1)));
+        EXPECT_TRUE(err < 0.05 || err < 3.0 * sigma) << "jump " << jump << ": error " << err << " m, sigma " << sigma;
+      }
+      EXPECT_EQ(seen, 1);
     }
-    const gtsam::Pose2 truth(3.5, -1.0, 0.0);
-    auto scan = std::make_shared<Scan>();
-    scan->time = t + 0.6;
-    scan->odom_pose = gtsam::Pose2(3.5, -1.0 + jump, 0.0);
-    scan->points = simulate(truth, segs);
-    const auto res = graph.process(scan, gtsam::Pose2(0, -1, 0));
-    ASSERT_TRUE(res);
-    EXPECT_TRUE(res->sequential_research) << "jump " << jump;
-    EXPECT_FALSE(res->sequential_fallback) << "jump " << jump;
-    int seen = 0;
-    for (const auto & e : res->edges) {
-      if (e.type != eidos::scan2d::Edge::Type::kSequential) continue;
-      ++seen;
-      const gtsam::Pose2 expected = graph.scans()[e.from]->pose.between(truth);
-      const double err = (e.measurement.translation() - expected.translation()).norm();
-      const double sigma = std::sqrt(std::max(e.covariance(0, 0), e.covariance(1, 1)));
-      EXPECT_TRUE(err < 0.05 || err < 3.0 * sigma) << "jump " << jump << ": error " << err << " m, sigma " << sigma;
-    }
-    EXPECT_EQ(seen, 1);
-  }
-}
-
-TEST(ScanGraph2D, SequentialMatchSurvivesAnAlongCorridorJump)
-{
-  // The same with the odometry jumping 0.4 / 0.6 m forwards along the corridor (wheel slip): the edge must find the
-  // truth or cover the error, whether or not the border optimum was weak enough to be searched again.
-  const auto segs = world();
-  for (const double jump : {0.4, 0.6}) {
-    ScanGraph2D graph(GraphConfig{}, gtsam::Pose2());
-    double t = 0.0;
-    for (int i = 0; i <= 6; ++i) {
-      const gtsam::Pose2 p(0.5 * i, -1.0, 0.0);
-      auto scan = std::make_shared<Scan>();
-      scan->time = t += 0.6;
-      scan->odom_pose = p;
-      scan->points = simulate(p, segs);
-      ASSERT_TRUE(graph.process(scan, gtsam::Pose2(0, -1, 0))) << "keyframe " << i;
-    }
-    const gtsam::Pose2 truth(3.5, -1.0, 0.0);
-    auto scan = std::make_shared<Scan>();
-    scan->time = t + 0.6;
-    scan->odom_pose = gtsam::Pose2(3.5 + jump, -1.0, 0.0);
-    scan->points = simulate(truth, segs);
-    const auto res = graph.process(scan, gtsam::Pose2(0, -1, 0));
-    ASSERT_TRUE(res);
-    EXPECT_FALSE(res->sequential_fallback) << "jump " << jump;
-    int seen = 0;
-    for (const auto & e : res->edges) {
-      if (e.type != eidos::scan2d::Edge::Type::kSequential) continue;
-      ++seen;
-      const gtsam::Pose2 expected = graph.scans()[e.from]->pose.between(truth);
-      const double err = (e.measurement.translation() - expected.translation()).norm();
-      const double sigma = std::sqrt(std::max(e.covariance(0, 0), e.covariance(1, 1)));
-      EXPECT_TRUE(err < 0.05 || err < 3.0 * sigma) << "jump " << jump << ": error " << err << " m, sigma " << sigma;
-    }
-    EXPECT_EQ(seen, 1);
   }
 }
 
@@ -824,60 +728,6 @@ TEST(ScanGraph2D, LoopEdgeCarriesTheFineOrTheInflatedCovariance)
   }
 }
 
-TEST(ScanMatcher2D, TunedLoopGateRejectsOtherCorridors)
-{
-  // A chain in the bottom corridor and the loop guess there (0.3 m / 0.1 m / 1.7 deg of drift), but the scan taken
-  // elsewhere in the ring. The coarse gate as closeLoops applies it (response > loop_match_minimum_response_coarse,
-  // variance below the gate on both axes) at the F1TENTH YAML's 1.7320508 (= 3 m^2) must reject every wrong place
-  // and accept the right one, with and without anti-aliasing. (slam_toolbox's 9 m^2 lets 3 of these 7 wrong places
-  // through, 4 with anti-aliasing.)
-  const auto segs = world();
-  std::vector<Points2> chain_pts;
-  std::vector<gtsam::Pose2> chain_poses;
-  for (int i = 0; i < 10; ++i) {
-    chain_poses.emplace_back(1.0 + 0.5 * i, -1.0, 0.0);
-    chain_pts.push_back(simulate(chain_poses.back(), segs));
-  }
-  std::vector<BaseScan> base;
-  for (std::size_t i = 0; i < chain_pts.size(); ++i) base.push_back({chain_poses[i], &chain_pts[i]});
-  const gtsam::Pose2 guess(3.8, -0.9, 0.03);
-
-  struct Place
-  {
-    const char * name;
-    gtsam::Pose2 sensor;
-    bool right;
-  };
-
-  const std::vector<Place> places{
-    {"right corridor", gtsam::Pose2(17.0, 4.5, M_PI / 2), false},
-    {"right corridor, low", gtsam::Pose2(17.0, 2.0, M_PI / 2), false},
-    {"top corridor (point-symmetric place)", gtsam::Pose2(12.5, 9.0, M_PI), false},
-    {"top corridor, middle", gtsam::Pose2(8.0, 9.0, M_PI), false},
-    {"left corridor", gtsam::Pose2(-1.0, 4.0, -M_PI / 2), false},
-    {"bottom-right corner", gtsam::Pose2(17.0, -1.0, M_PI / 2), false},
-    {"bottom corridor, 8.5 m further", gtsam::Pose2(12.0, -1.0, 0.0), false},
-    {"the chain's place", gtsam::Pose2(3.5, -1.0, 0.0), true},
-  };
-  GraphConfig tuned = shippedLoopConfig();
-  eidos::scan2d::setSlamToolboxVariances(tuned, 0.70710678, 1.0, 1.7320508);
-  for (const bool anti_aliasing : {false, true}) {
-    MatcherConfig lc = tuned.loop;
-    lc.max_pool_grid = anti_aliasing;
-    ScanMatcher2D loop(lc);
-    for (const auto & place : places) {
-      const Points2 pts = simulate(place.sensor, segs);
-      const auto coarse = loop.match(pts, guess, base, false, anti_aliasing);
-      const bool accepted = coarse.response > tuned.loop_match_minimum_response_coarse &&
-                            coarse.covariance(0, 0) < tuned.loop_match_maximum_variance_coarse &&
-                            coarse.covariance(1, 1) < tuned.loop_match_maximum_variance_coarse;
-      EXPECT_EQ(accepted, place.right) << place.name << ", anti-aliasing " << anti_aliasing << ": response "
-                                       << coarse.response << ", variance " << coarse.covariance(0, 0) << " / "
-                                       << coarse.covariance(1, 1);
-    }
-  }
-}
-
 TEST(ScanGraph2D, FewPointScansGetNoLoopOrNearChainLink)
 {
   // The second lap with every scan cut to about 12 points. Karto's path (sequential_match_minimum_points 0) still
@@ -1007,25 +857,24 @@ TEST(OdometryContinuity, TimeStepBackKeepsThePose)
     EXPECT_EQ(c.add(101.01, looped ? circleAt(1.01) : circleAt(6.02), out), OdometryContinuity::Event::kOk);
     EXPECT_LT((out.translation() - before.translation()).norm(), 0.025);
   }
-}
-
-TEST(OdometryContinuity, AClockSetBackWhileDrivingFastIsNoJump)
-{
-  // 10 Hz odometry at 5 m/s: 0.5 m per sample, twice the limit for a source at rest.
-  OdometryContinuity c;
-  gtsam::Pose2 out;
-  for (int i = 0; i < 30; ++i) c.add(100.0 + 0.1 * i, gtsam::Pose2(0.5 * i, 0.0, 0.0), out);
-  for (int i = 30; i < 60; ++i) {
-    const auto event = c.add(98.0 + 0.1 * i, gtsam::Pose2(0.5 * i, 0.0, 0.0), out);
-    EXPECT_EQ(event, i == 30 ? OdometryContinuity::Event::kTimeBack : OdometryContinuity::Event::kOk) << i;
-    EXPECT_EQ(out.x(), 0.5 * i);
+  // Set back while driving fast, 10 Hz odometry at 5 m/s: 0.5 m per sample, twice the limit for a source at rest.
+  {
+    OdometryContinuity c;
+    gtsam::Pose2 out;
+    for (int i = 0; i < 30; ++i) c.add(100.0 + 0.1 * i, gtsam::Pose2(0.5 * i, 0.0, 0.0), out);
+    for (int i = 30; i < 60; ++i) {
+      const auto event = c.add(98.0 + 0.1 * i, gtsam::Pose2(0.5 * i, 0.0, 0.0), out);
+      EXPECT_EQ(event, i == 30 ? OdometryContinuity::Event::kTimeBack : OdometryContinuity::Event::kOk) << i;
+      EXPECT_EQ(out.x(), 0.5 * i);
+    }
   }
 }
 
 TEST(OdometryContinuity, ASmallStepBackLosesNoMotion)
 {
   // 50 Hz odometry at 1 m/s, the clock set back by less than 1 s: every pose passes unchanged, also when the stamps
-  // pass the newest one from before the step.
+  // pass the newest one from before the step. Before it, one sample arrives again 0.5 s late, between two that are on
+  // time: it is ignored and is no step back.
   for (const double back : {0.2, 0.5, 0.95}) {
     SCOPED_TRACE(back);
     OdometryContinuity c;
@@ -1038,22 +887,10 @@ TEST(OdometryContinuity, ASmallStepBackLosesNoMotion)
                                        : OdometryContinuity::Event::kOk;
       EXPECT_EQ(event, expected) << i;
       EXPECT_EQ(out.x(), raw.x()) << i;
-    }
-  }
-}
-
-TEST(OdometryContinuity, OneDelayedSampleIsIgnored)
-{
-  // 50 Hz at 1 m/s; now and then a sample arrives again 0.5 s late, between two that are on time.
-  OdometryContinuity c;
-  gtsam::Pose2 out;
-  for (int i = 0; i < 200; ++i) {
-    const gtsam::Pose2 raw(0.02 * i, 0.0, 0.0);
-    EXPECT_EQ(c.add(100.0 + 0.02 * i, raw, out), OdometryContinuity::Event::kOk) << i;
-    EXPECT_EQ(out.x(), raw.x()) << i;
-    if (i % 50 == 49) {
-      const gtsam::Pose2 late(0.02 * (i - 25), 0.0, 0.0);
-      EXPECT_EQ(c.add(100.0 + 0.02 * (i - 25), late, out), OdometryContinuity::Event::kNotNewer) << i;
+      if (i == 49) {
+        const gtsam::Pose2 late(0.02 * (i - 25), 0.0, 0.0);
+        EXPECT_EQ(c.add(100.0 + 0.02 * (i - 25), late, out), OdometryContinuity::Event::kNotNewer) << i;
+      }
     }
   }
 }

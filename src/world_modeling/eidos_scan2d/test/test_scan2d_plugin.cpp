@@ -264,36 +264,66 @@ TEST_F(Scan2DPlugin, ANewSessionHasNoMapPoseUntilAScanWasMatched)
 // back to its start with the stamps; that jump must not be in the pose of the scans at the end of a later pass.
 TEST_F(Scan2DPlugin, ALoopedBagAddsNothingAfterTheFirstPass)
 {
-  Rig rig(0.0);
-  std::size_t first_pass = 0;
-  for (int pass = 0; pass < 3; ++pass) {
-    // Other scans in the later passes, as a recorder's start decides; their last five are newer than any used one.
-    const int scans = pass == 0 ? 80 : 85;
-    for (int i = 0; i < scans; ++i) {
-      const double t = 0.1 * i + (pass == 0 ? 0.0 : 0.05);
-      const bool placed = rig.step(100.0 + t, bagX(t), bagX(t), pass == 0 ? 2.0 : 0.03);
-      EXPECT_EQ(placed, pass == 0) << "pass " << pass << ", t " << t;
+  {
+    Rig rig(0.0);
+    std::size_t first_pass = 0;
+    for (int pass = 0; pass < 3; ++pass) {
+      // Other scans in the later passes, as a recorder's start decides; their last five are newer than any used one.
+      const int scans = pass == 0 ? 80 : 85;
+      for (int i = 0; i < scans; ++i) {
+        const double t = 0.1 * i + (pass == 0 ? 0.0 : 0.05);
+        const bool placed = rig.step(100.0 + t, bagX(t), bagX(t), pass == 0 ? 2.0 : 0.03);
+        EXPECT_EQ(placed, pass == 0) << "pass " << pass << ", t " << t;
+      }
+      if (pass == 0) first_pass = rig.keyframes.size();
     }
-    if (pass == 0) first_pass = rig.keyframes.size();
+    EXPECT_GE(first_pass, 5u);
+    EXPECT_EQ(rig.keyframes.size(), first_pass);
+    for (const auto & kf : rig.keyframes) EXPECT_NEAR(kf.x, bagX(kf.time - 100.0), 0.1) << kf.time;
   }
-  EXPECT_GE(first_pass, 5u);
-  EXPECT_EQ(rig.keyframes.size(), first_pass);
-  for (const auto & kf : rig.keyframes) EXPECT_NEAR(kf.x, bagX(kf.time - 100.0), 0.1) << kf.time;
+  // Odometry from TF. The second pass goes on past the end of the first one, but its odometry started
+  // elsewhere, which nothing can tell from the TF buffer: no scan of it may be used.
+  {
+    Rig rig(0.0, 0.0, true);
+    for (int i = 0; i < 30; ++i) EXPECT_TRUE(rig.step(100.0 + 0.1 * i, 0.1 * i, 0.1 * i, 2.0)) << i;
+    const std::size_t before = rig.keyframes.size();
+    EXPECT_GE(before, 3u);
+    for (int i = 0; i < 60; ++i) EXPECT_FALSE(rig.step(100.05 + 0.1 * i, 8.0 + 0.1 * i, 0.1 * i)) << i;
+    EXPECT_EQ(rig.keyframes.size(), before);
+  }
 }
 
-// The clock is set back 3 s while the vehicle drives on: skipped until the stamps pass the newest scan's, then mapping
-// goes on at the right place.
+// The clock is set back 3 s, or by less than 1 s, while the vehicle drives on: skipped until the stamps pass the
+// newest scan's, then mapping goes on at the right place; the motion in between is not taken for an odometry jump.
 TEST_F(Scan2DPlugin, AClockSetBackResumesWhereTheVehicleIs)
 {
-  Rig rig(0.0);
-  for (double x = 0.0; x < 4.0; x += 0.1) EXPECT_TRUE(rig.step(100.0 + x, x, x, 2.0)) << x;
-  const std::size_t before = rig.keyframes.size();
-  for (double x = 4.0; x < 6.85; x += 0.1) EXPECT_FALSE(rig.step(97.0 + x, x, x)) << x;
-  EXPECT_EQ(rig.keyframes.size(), before);
-  for (double x = 7.0; x < 9.0; x += 0.1) EXPECT_TRUE(rig.step(97.0 + x, x, x, 2.0)) << x;
-  EXPECT_GE(rig.keyframes.size(), before + 2);
-  for (std::size_t i = before; i < rig.keyframes.size(); ++i) {
-    EXPECT_NEAR(rig.keyframes[i].x, rig.keyframes[i].time - 97.0, 0.1);
+  {
+    Rig rig(0.0);
+    for (double x = 0.0; x < 4.0; x += 0.1) EXPECT_TRUE(rig.step(100.0 + x, x, x, 2.0)) << x;
+    const std::size_t before = rig.keyframes.size();
+    for (double x = 4.0; x < 6.85; x += 0.1) EXPECT_FALSE(rig.step(97.0 + x, x, x)) << x;
+    EXPECT_EQ(rig.keyframes.size(), before);
+    for (double x = 7.0; x < 9.0; x += 0.1) EXPECT_TRUE(rig.step(97.0 + x, x, x, 2.0)) << x;
+    EXPECT_GE(rig.keyframes.size(), before + 2);
+    for (std::size_t i = before; i < rig.keyframes.size(); ++i) {
+      EXPECT_NEAR(rig.keyframes[i].x, rig.keyframes[i].time - 97.0, 0.1);
+    }
+  }
+  for (const double back : {0.25, 0.55, 0.95}) {
+    SCOPED_TRACE(back);
+    Rig rig(0.0);
+    for (int i = 0; i < 30; ++i) EXPECT_TRUE(rig.step(100.0 + 0.1 * i, 0.1 * i, 0.1 * i, 2.0)) << i;
+    const std::size_t before = rig.keyframes.size();
+    const double clock = 100.0 - back;
+    for (int i = 30; i < 60; ++i) {
+      const double t = clock + 0.1 * i;
+      const bool newer = t > 102.9;
+      EXPECT_EQ(rig.step(t, 0.1 * i, 0.1 * i, newer ? 2.0 : 0.03), newer) << i;
+    }
+    EXPECT_GE(rig.keyframes.size(), before + 3);
+    for (std::size_t i = before; i < rig.keyframes.size(); ++i) {
+      EXPECT_NEAR(rig.keyframes[i].x, rig.keyframes[i].time - clock, 0.1);
+    }
   }
 }
 
@@ -384,18 +414,6 @@ TEST_F(Scan2DPlugin, ALiveCarRecoversFromAClockStepWithAnOdometryReset)
   }
 }
 
-// Odometry from TF. The second pass goes on past the end of the first one, but its odometry started
-// elsewhere, which nothing can tell from the TF buffer: no scan of it may be used.
-TEST_F(Scan2DPlugin, ALoopedBagAddsNothingWithOdometryFromTf)
-{
-  Rig rig(0.0, 0.0, true);
-  for (int i = 0; i < 30; ++i) EXPECT_TRUE(rig.step(100.0 + 0.1 * i, 0.1 * i, 0.1 * i, 2.0)) << i;
-  const std::size_t before = rig.keyframes.size();
-  EXPECT_GE(before, 3u);
-  for (int i = 0; i < 60; ++i) EXPECT_FALSE(rig.step(100.05 + 0.1 * i, 8.0 + 0.1 * i, 0.1 * i)) << i;
-  EXPECT_EQ(rig.keyframes.size(), before);
-}
-
 // One scan that arrives 1.5 s late is no step back in time: it is skipped, and the next one is used.
 TEST_F(Scan2DPlugin, OneLateScanDoesNotStopMapping)
 {
@@ -475,28 +493,6 @@ TEST_F(Scan2DPlugin, AScanAheadOfTheOdometryIsNotPlacedWithAnOlderSample)
   for (int i = 12; i <= 30; ++i) EXPECT_TRUE(rig.step(100.0 + 0.1 * i, 0.1 * i, 0.1 * i, 2.0)) << i;
   EXPECT_GE(rig.keyframes.size(), 4u);
   for (const auto & kf : rig.keyframes) EXPECT_NEAR(kf.x, kf.time - 100.0, 0.1) << kf.time;
-}
-
-// The clock is set back by less than 1 s while the vehicle drives on. No scan is matched until the stamps
-// pass the newest used one, and the motion in between is not taken for a jump of the odometry.
-TEST_F(Scan2DPlugin, ASmallClockStepBackLosesNoMotion)
-{
-  for (const double back : {0.25, 0.55, 0.95}) {
-    SCOPED_TRACE(back);
-    Rig rig(0.0);
-    for (int i = 0; i < 30; ++i) EXPECT_TRUE(rig.step(100.0 + 0.1 * i, 0.1 * i, 0.1 * i, 2.0)) << i;
-    const std::size_t before = rig.keyframes.size();
-    const double clock = 100.0 - back;
-    for (int i = 30; i < 60; ++i) {
-      const double t = clock + 0.1 * i;
-      const bool newer = t > 102.9;
-      EXPECT_EQ(rig.step(t, 0.1 * i, 0.1 * i, newer ? 2.0 : 0.03), newer) << i;
-    }
-    EXPECT_GE(rig.keyframes.size(), before + 3);
-    for (std::size_t i = before; i < rig.keyframes.size(); ++i) {
-      EXPECT_NEAR(rig.keyframes[i].x, rig.keyframes[i].time - clock, 0.1);
-    }
-  }
 }
 
 // A skipped scan is no used one, so a good scan from before it is still placed.
