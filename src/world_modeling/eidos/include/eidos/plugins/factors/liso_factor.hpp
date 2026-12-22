@@ -54,14 +54,14 @@ namespace eidos
 {
 
 /**
- * @brief LiDAR-Inertial Submap Odometry factor plugin.
+ * @brief LiDAR-inertial submap odometry factor plugin.
  *
- * Subscribes to LiDAR + IMU. Performs GICP scan-to-submap matching to produce:
- * - BetweenFactor<Pose3> for the SLAM graph (via produceFactor)
- * - Map-frame and odom-frame poses (via setMapPose / setOdomPose, lock-free)
- * - Odometry topics (map-frame absolute + odom-frame incremental)
+ * Matches each LiDAR scan against a submap with GICP. Outputs:
+ * - a BetweenFactor<Pose3> per keyframe for the SLAM graph (produceFactor)
+ * - the map-frame and odom-frame poses (setMapPose, setOdomPose)
+ * - map-frame and odom-frame odometry topics
  *
- * Does NOT broadcast TF — eidos_transform reads poses lock-free.
+ * It does not broadcast TF: eidos_transform reads the poses.
  *
  * The GICP initial guess is the last match moved by the motion predicted since its scan: rotation from the gyro,
  * translation from guess.odom_topic when set and covering the interval, otherwise from the velocity of the last
@@ -113,7 +113,7 @@ public:
     return submap_source_ == "prior_map" || imu_warmup_complete_.load(std::memory_order_acquire);
   }
 
-  /// @brief Why isReady() is false (no IMU data, no TF, IMU not still, ...); empty once ready.
+  /// @brief Why isReady() is false (no IMU data, no TF, IMU not still); empty once ready.
   std::string notReadyReason() const override;
 
   /// @brief Why tracking is lost: no scan has matched, or none has arrived, for tracking_lost.timeout seconds.
@@ -132,14 +132,11 @@ public:
   }
 
   /**
-   * @brief Produce a BetweenFactor<Pose3> from the latest GICP scan-to-submap match.
-   *
-   * Returns the cached GICP result if a new scan has been matched since the last call.
-   * This is the primary state-creating plugin: each returned factor defines a new keyframe.
-   *
-   * @param key GTSAM key allocated for this potential new state.
-   * @param timestamp Current SLAM cycle timestamp (seconds).
-   * @return StampedFactorResult with factors and timestamp, or empty if no new match.
+   * @brief The keyframe cached since the last call as a new state, with a BetweenFactor<Pose3> from the previous
+   *        LISO state.
+   * @param key GTSAM key allocated for the new state.
+   * @param timestamp Unused: the result carries the keyframe's scan stamp.
+   * @return Empty if no keyframe was cached or LISO is not tracking.
    */
   StampedFactorResult produceFactor(gtsam::Key key, double timestamp) override;
 
@@ -167,16 +164,10 @@ public:
   void onOptimizationComplete(const gtsam::Values & optimized_values, bool graph_corrected) override;
 
 private:
-  /**
-   * @brief Process incoming LiDAR scan: downsample, GICP match, cache result.
-   * @param msg Incoming PointCloud2 message.
-   */
+  /// @brief Match a scan against the submap, publish odometry and cache keyframes for produceFactor().
   void lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
 
-  /**
-   * @brief Process incoming IMU: roll and pitch for a session's first state, and buffer the sample for the guess.
-   * @param msg Incoming IMU message.
-   */
+  /// @brief Roll and pitch for a session's first state, and the base-frame sample for the guess.
   void imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg);
 
   /// @brief Log why the plugin is not ready: a WARN if something blocks it, else the warm-up's progress.
@@ -198,7 +189,6 @@ private:
   };
   static const char * toString(GuessSource source);
 
-  /// @brief Buffer guess.odom_topic samples for predictMotion().
   void guessOdomCallback(const nav_msgs::msg::Odometry::SharedPtr msg);
 
   /**
@@ -230,7 +220,6 @@ private:
     int fail_reason = 0;  ///< first failed test, index into fail_reasons_since_warn_ (meaningless if accepted)
   };
 
-  /// @brief GICP settings from the parameters.
   small_gicp::RegistrationSetting registrationSetting(double max_correspondence_distance) const;
 
   /**
@@ -351,7 +340,6 @@ private:
   ///        motion is predicted and re-acquiring timed from here.
   void restartScanTime(double stamp, std::uint64_t session);
 
-  /// @brief Declare and check the deskew.* parameters.
   void declareDeskewParameters();
 
   /// @brief Declare the *_qos parameters and subscribe to the LiDAR, the IMU and guess.odom_topic.
@@ -426,7 +414,6 @@ private:
    */
   void waitForImuOnData(double scan_time);
 
-  /// @brief The same wait for guess.odom_topic.
   void waitForGuessOdomOnData(double scan_time);
 
   /**
@@ -451,8 +438,7 @@ private:
     std::string & why);
 
   /**
-   * @brief Rebuild the submap from prior map keyframes near the given position (localization mode).
-   * @param position Center position for prior map submap assembly.
+   * @brief Localization: build the prior-map submap around @p position and install it.
    * @param session Tracking session to install it for (dropped if the session or the store changed).
    * @return true if a submap was built and installed; false (with a WARN naming why) if the prior map
    *         has no usable keyframe there.
@@ -469,9 +455,8 @@ private:
   std::vector<std::size_t> collectRecentStates(
     const std::vector<gtsam::Key> & keys, const pcl::PointCloud<PoseType> & poses, double radius) const;
 
-  // ---- Constants used by more than one source file ----
   static constexpr double kInitialHessianScale = 100.0;
-  static constexpr double kImuBufferSeconds = 60.0;  ///< the guess integrates the gyro back this far
+  static constexpr double kImuBufferSeconds = 60.0;  ///< s; the guess integrates the gyro back this far
   static constexpr double kMaxImuGap = 0.2;  ///< s; a longer gap between IMU samples is crossed at zero rate
   static constexpr double kClockJumpBack = 1.0;  ///< s; a sample this much older than the newest: time went back
   static constexpr double kMaxSweepSeconds = 1.0;  ///< per-point times spanning more than this are not one sweep
@@ -479,17 +464,14 @@ private:
   /// latest rate
   static constexpr double kGuessOdomMaxExtrapolation = 0.1;
 
-  // ---- State flags ----
   std::atomic<bool> first_scan_{true};
   std::atomic<bool> active_{false};
   std::atomic<bool> scan_received_{false};
 
-  // ---- Cached submap ----
   small_gicp::PointCloud::Ptr cached_submap_;
   std::shared_ptr<small_gicp::KdTree<small_gicp::PointCloud>> cached_submap_tree_;
   mutable std::shared_mutex submap_mtx_;
 
-  // ---- Cached GICP result for produceFactor ----
   small_gicp::RegistrationResult cached_result_;
   gtsam::Pose3 cached_pose_;
   small_gicp::PointCloud::Ptr cached_cloud_;
@@ -498,14 +480,12 @@ private:
   bool has_cached_result_ = false;
   mutable std::mutex result_mtx_;
 
-  // ---- Subscriptions + publishers ----
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lidar_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
   rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::Odometry>::SharedPtr odom_incremental_pub_;
   rclcpp_lifecycle::LifecyclePublisher<sensor_msgs::msg::PointCloud2>::SharedPtr submap_pub_;
 
-  // ---- Last match tracking (for GICP initial guess), owned by the LiDAR thread while tracking ----
   gtsam::Pose3 last_matched_pose_;
   bool has_last_match_ = false;
   double last_match_time_ = 0.0;  ///< scan stamp of last_matched_pose_
@@ -523,12 +503,10 @@ private:
   /// (onTrackingBegin) or alone; no other lock is taken while holding it.
   std::mutex publish_mtx_;
 
-  // ---- Tracking health (trackingLost) ----
   double tracking_lost_timeout_ = 2.0;  ///< s without a match before reporting lost (0 = never)
   liso::TrackingMonitor health_;  ///< guarded by health_mtx_
   mutable std::mutex health_mtx_;
 
-  // ---- Optional odometry for the guess translation (guess.odom_topic) ----
   std::string guess_odom_topic_;  ///< empty: constant velocity from the matches only
   double guess_odom_max_gap_ = 0.5;  ///< s; an interval with a longer gap falls back to velocity
   bool guess_imu_acceleration_ = false;  ///< guess.imu_acceleration gravity_free: the guess integrates it
@@ -542,7 +520,6 @@ private:
   std::mutex guess_odom_mtx_;
   std::condition_variable guess_odom_cv_;  ///< notified when a sample is buffered (waitForGuessOdomOnData)
 
-  // ---- IMU buffer + warmup ----
   std::deque<liso::ImuSample> imu_buffer_;  ///< base-frame samples, time-ordered, kImuBufferSeconds long
   std::mutex imu_mtx_;  ///< guards imu_buffer_ and initial_gravity_orientation_
   std::condition_variable imu_cv_;  ///< notified when a gyro sample is buffered (waitForImuOnData)
@@ -563,7 +540,6 @@ private:
   bool warmup_blocked_ = false;  ///< warmup_status_ is a blocking problem, not progress (same guard)
   std::size_t scans_before_tracking_ = 0;  ///< LiDAR scans dropped because the state was not TRACKING
 
-  // ---- Incremental odometry (odom frame) ----
   gtsam::Pose3 incremental_pose_;
   gtsam::Pose3 prev_incremental_pose_;
   bool has_prev_incremental_ = false;
@@ -574,13 +550,11 @@ private:
   /// clock went back): the next message starts a new segment
   bool segment_break_ = false;
 
-  // ---- Pending map-frame correction from SLAM optimization ----
-  // Written by installSubmap (SLAM thread), consumed by applyPendingCorrection (LiDAR thread).
+  /// Map-frame correction written by installSubmap (SLAM thread), applied by applyPendingCorrection (LiDAR thread)
   gtsam::Pose3 pending_correction_;
   bool has_pending_correction_ = false;
   std::mutex correction_mtx_;
 
-  // ---- Factor tracking ----
   gtsam::Point3 last_factor_position_ = gtsam::Point3(0, 0, 0);  ///< guarded by result_mtx_
   gtsam::Rot3 last_factor_rotation_;  ///< guarded by result_mtx_
   bool has_last_factor_ = false;  ///< guarded by result_mtx_
@@ -588,7 +562,6 @@ private:
   gtsam::Pose3 prev_liso_pose_;
   bool has_prev_liso_ = false;
 
-  // ---- Failed matches and re-acquiring (reacquire.gap > 0) ----
   std::size_t consecutive_failures_ = 0;  ///< LiDAR thread
   std::size_t failures_since_warn_ = 0;  ///< LiDAR thread: failed scans since the last failure WARN
   std::size_t streaks_since_warn_ = 0;  ///< LiDAR thread: failure streaks begun since then
@@ -612,7 +585,6 @@ private:
   std::uint64_t segment_start_index_ = 0;  ///< SLAM thread: submaps only use states from this index on
   std::size_t reacquisitions_ = 0;  ///< LiDAR thread
 
-  // ---- Localization submap ----
   std::mutex center_mtx_;  ///< guards the next two against a session started meanwhile (onTrackingBegin)
   Eigen::Vector3f submap_center_{0, 0, 0};  ///< where the prior-map submap was last built
   double last_submap_retry_time_ = 0.0;  ///< scan stamp of the last no-submap rebuild
@@ -624,12 +596,10 @@ private:
   /// deactivate() joined the last one.
   std::mutex submap_thread_mtx_;
 
-  // ---- Extrinsics ----
   Eigen::Isometry3d T_base_lidar_ = Eigen::Isometry3d::Identity();
   bool has_tf_ = false;
 
-  // ---- Config ----
-  bool add_factors_ = true;  ///< Whether to cache GICP results for factor graph
+  bool add_factors_ = true;
   std::string submap_source_ = "recent_keyframes";  ///< "recent_keyframes" or "prior_map"
   double scan_ds_resolution_ = 0.5;
   double submap_ds_resolution_ = 0.5;
@@ -640,8 +610,8 @@ private:
   int max_submap_states_ = 10;
   double max_correspondence_distance_ = 2.0;
   int max_iterations_ = 20;
-  double translation_eps_ = 1e-3;  ///< GICP convergence: last step below this translation (m) ...
-  double rotation_eps_ = 0.1 * M_PI / 180.0;  ///< ... and this rotation (rad); small_gicp's defaults
+  double translation_eps_ = 1e-3;  ///< m; GICP has converged when a step moves less than this and rotation_eps_
+  double rotation_eps_ = 0.1 * M_PI / 180.0;  ///< rad; both defaults are small_gicp's
   bool retry_unconverged_ = true;  ///< continue a match that ran out of iterations once
   /// [rot rad, trans m]: an unconverged second pass whose probe iterations stay this close counts as converged
   /// (translation 0: off)
@@ -649,8 +619,9 @@ private:
   int num_threads_ = 16;
   int min_inliers_ = 50;
   double max_error_per_inlier_ = 0.0;  ///< reject matches with a larger GICP error per inlier (0 = off)
-  double degeneracy_min_information_ = 1.0;  ///< translation information per inlier below which ...
-  double degeneracy_sigma_ = 1.0;  ///< ... the keyframe factor gets this sigma (m) along that direction
+  /// translation information per inlier below which a direction gets degeneracy_sigma_
+  double degeneracy_min_information_ = 1.0;
+  double degeneracy_sigma_ = 1.0;  ///< m; keyframe factor sigma along such a direction
   double min_scan_distance_ = 5.0;
   double min_scan_rotation_ = 0.0;  ///< rad; also cache a keyframe after this much rotation (0 = off)
   double reacquire_gap_ = 1.0;  ///< s without a match before an unmatched scan starts over (0: never)

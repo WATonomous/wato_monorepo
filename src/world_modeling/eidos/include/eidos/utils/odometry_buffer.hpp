@@ -28,19 +28,20 @@ namespace eidos
 {
 
 /**
- * @brief Time-indexed buffer of poses from an external odometry source (ROS-free).
+ * @brief Time-indexed buffer of poses from an external odometry source.
  *
  * Two kinds of discontinuity are never bridged:
- * - a gap between consecutive samples longer than max_gap (tracking loss), and
+ * - a gap: consecutive samples further apart than max_gap, where the source lost tracking.
  * - a jump: a reset or relocalisation published without a gap. A step between consecutive samples is a jump if it
- *   implies a speed above max_speed (or max_angular_speed), or if neither neighbouring step, scaled to its duration,
- *   predicts it within max_jump (or max_jump_angle). The second test does not depend on the platform's speed: a 1 m
- *   reset is a 1 m discrepancy whether the vehicle stands or drives at 30 m/s.
+ *   implies a speed above max_speed or max_angular_speed, or if neither neighbouring step, scaled to its duration,
+ *   predicts it within max_jump and max_jump_angle. The second test does not depend on the platform's speed: a 1 m
+ *   reset is a 1 m discrepancy whether the vehicle stands or drives at 30 m/s. A step with no neighbour inside
+ *   max_gap gets the speed test only.
  */
 class OdometryBuffer
 {
 public:
-  /// Defaults of the jump bounds (OdometryFactor's parameter defaults).
+  /// Defaults of the jump bounds, also OdometryFactor's parameter defaults.
   static constexpr double kDefaultMaxSpeed = 50.0;  ///< m/s
   static constexpr double kDefaultMaxAngularSpeed = 10.0;  ///< rad/s
   static constexpr double kDefaultMaxJump = 0.5;  ///< m
@@ -48,21 +49,22 @@ public:
 
   enum class Status
   {
-    kOk,  ///< Relative pose computed
+    kOk,
     kNotYetCovered,  ///< t_b is newer than the newest sample; try again later
-    kOutOfRange,  ///< t_a is older than the oldest sample (or the buffer is empty)
-    kGap,  ///< A gap > max_gap lies inside [t_a, t_b]
-    kJump  ///< Consecutive samples inside [t_a, t_b] jump faster than max_speed / max_angular_speed
+    kOutOfRange,  ///< t_a is older than the oldest sample, or the buffer is empty
+    kGap,  ///< A gap longer than max_gap lies inside [t_a, t_b]
+    kJump  ///< A jump lies inside [t_a, t_b]
   };
 
   /**
-   * @param max_gap Longest time between consecutive samples that is interpolated across (s).
+   * @param max_gap Longest time in s between consecutive samples that is interpolated across.
    * @param duration Seconds of history kept.
-   * @param max_speed Consecutive samples further apart than max_speed * dt are a jump (m/s); <= 0 disables.
-   * @param max_angular_speed Same for the rotation angle between consecutive samples (rad/s); <= 0 disables.
-   * @param max_jump Largest translation discrepancy (m) between a step and its neighbours' motion scaled to it;
+   * @param max_speed m/s; consecutive samples further apart than max_speed * dt are a jump. <= 0 disables.
+   * @param max_angular_speed rad/s; the same for the rotation angle between consecutive samples. <= 0 disables.
+   * @param max_jump m; largest translation discrepancy between a step and its neighbours' motion scaled to it.
    *        <= 0 disables the translation half of the neighbour test.
-   * @param max_jump_angle Same for the rotation (rad); <= 0 disables the rotation half. Both <= 0: no neighbour test.
+   * @param max_jump_angle rad; the same for the rotation. <= 0 disables the rotation half. Both <= 0: no neighbour
+   *        test.
    */
   OdometryBuffer(
     double max_gap,
@@ -101,11 +103,6 @@ public:
     return samples_.empty();
   }
 
-  std::size_t size() const
-  {
-    return samples_.size();
-  }
-
   double oldest() const
   {
     return samples_.front().first;
@@ -118,8 +115,8 @@ public:
 
   /**
    * @brief Relative pose T(t_a)^-1 * T(t_b) of the source, interpolated at both times.
-   * @param t_a Start time (s).
-   * @param t_b End time (s), t_b >= t_a.
+   * @param t_a Start time in s.
+   * @param t_b End time in s, t_b >= t_a.
    * @param out Relative pose, set only when kOk is returned.
    */
   Status relative(double t_a, double t_b, gtsam::Pose3 & out) const
@@ -133,8 +130,8 @@ public:
     auto at_b =
       std::lower_bound(samples_.begin(), samples_.end(), t_b, [](const Sample & s, double t) { return s.first < t; });
     auto ib = static_cast<std::size_t>(std::distance(samples_.begin(), at_b));
-    // Stamp jitter (arrival-time stamps) compresses a step's dt without changing its motion: the speed bounds judge a
-    // step shorter than the mean sample period as one period
+    // Jitter in arrival-time stamps compresses a step's dt without changing its motion, so the speed bounds judge a
+    // step shorter than the mean sample period as one period.
     const double mean_period =
       samples_.size() > 1 ? (newest() - oldest()) / static_cast<double>(samples_.size() - 1) : 0.0;
     for (std::size_t i = ia; i < ib; ++i) {
@@ -162,7 +159,7 @@ private:
     return {samples_[i + 1].first - samples_[i].first, rel.translation(), gtsam::Rot3::Logmap(rel.rotation())};
   }
 
-  /// Whether the step from sample i to sample i + 1 is a discontinuity (see the class comment). `period` is the
+  /// Whether the step from sample i to sample i + 1 is a jump, as defined in the class comment. `period` is the
   /// buffer's mean sample period.
   bool isJump(std::size_t i, double period) const
   {
@@ -171,18 +168,17 @@ private:
     if (max_speed_ > 0.0 && s.trans.norm() > max_speed_ * dt_floored) return true;
     if (max_angular_speed_ > 0.0 && s.rot.norm() > max_angular_speed_ * dt_floored) return true;
 
-    // Neighbour test. The duration is read from the stamps (exact stamps, any rate) or as a whole number of sample
-    // periods (lost messages; arrival-time stamps, where a late sample stretches one step by up to a period and
-    // compresses the next): at least one, between the stamped duration minus one period and plus 0.8 of one, so a
-    // regular step is exactly one period. A reset disagrees with both neighbours under every reading; the step after
-    // it still agrees with the one after that.
+    // Neighbour test. A step's duration is read from its stamps, or as a whole number of sample periods: lost
+    // messages make a step span several periods, and a late arrival-time stamp stretches one step by up to a period
+    // and compresses the next. The count runs from the stamped duration minus one period to plus 0.8 of one, and is
+    // at least one, so a regular step is exactly one period.
     if (max_jump_ <= 0.0 && max_jump_angle_ <= 0.0) return false;
     const auto explains = [&](const Step & n, double scale) {
       const bool trans_ok = max_jump_ <= 0.0 || (s.trans - scale * n.trans).norm() <= max_jump_;
       const bool rot_ok = max_jump_angle_ <= 0.0 || (s.rot - scale * n.rot).norm() <= max_jump_angle_;
       return trans_ok && rot_ok;
     };
-    const auto counts = [period](double dt) {  // [first, last] whole periods the step may span (at least 1)
+    const auto counts = [period](double dt) {  // first and last whole number of periods the step may span
       const double r = period > 0.0 ? dt / period : 1.0;
       return std::make_pair(std::max(1.0, std::ceil(r - 1.0)), std::max(1.0, std::floor(r + 0.8)));
     };
@@ -191,7 +187,7 @@ private:
     for (const bool next : {false, true}) {
       if (next ? i + 2 >= samples_.size() : i == 0) continue;
       const Step n = step(next ? i + 1 : i - 1);
-      if (n.dt > max_gap_) continue;  // across a tracking gap: not a reference
+      if (n.dt > max_gap_) continue;
       has_neighbour = true;
       if (explains(n, s.dt / n.dt)) return false;
       const auto [n_first, n_last] = counts(n.dt);
@@ -201,10 +197,10 @@ private:
         }
       }
     }
-    return has_neighbour;  // a lone step (no usable neighbour) is judged by the absolute bounds only
+    return has_neighbour;
   }
 
-  /// Pose at time t, given i such that samples_[i].first <= t <= samples_[i + 1].first (or t == samples_[i].first).
+  /// Pose at time t, given i such that samples_[i].first <= t <= samples_[i + 1].first, or t == samples_[i].first.
   gtsam::Pose3 interpolateAt(std::size_t i, double t) const
   {
     const auto & a = samples_[i];
@@ -225,8 +221,8 @@ private:
 };
 
 /**
- * @brief Express a relative motion measured for a child frame (e.g. the camera rig) as the
- *        relative motion of a rigidly attached body frame.
+ * @brief Express a relative motion measured for a child frame, such as a camera rig, as the relative motion of a
+ *        rigidly attached body frame.
  * @param T_body_child Extrinsic: pose of the child frame in the body frame.
  * @param rel_child Child-frame motion T_child(a)^-1 * T_child(b).
  * @return Body-frame motion T_body(a)^-1 * T_body(b).
@@ -237,11 +233,10 @@ inline gtsam::Pose3 conjugateMotion(const gtsam::Pose3 & T_body_child, const gts
 }
 
 /**
- * @brief Queue of consecutive keyframe pairs waiting to be measured (ROS-free).
+ * @brief Queue of consecutive keyframe pairs waiting to be measured.
  *
- * Every new state forms a pair with the previous one. Pairs are consumed in order by the owner,
- * which decides per pair whether it is ready (odometry covers it and the graph has estimates for
- * both states), should wait, or should be dropped.
+ * Every new state forms a pair with the previous one. The owner consumes pairs in order and decides per pair whether
+ * to measure it, wait, or drop it.
  */
 class KeyframePairQueue
 {
@@ -258,7 +253,7 @@ public:
     State to;
   };
 
-  /// @brief Add a new state; pairs it with the previous state (states must arrive in time order).
+  /// @brief Add a state and pair it with the previous one. A state not newer than the previous one is ignored.
   void addState(gtsam::Key key, double t)
   {
     if (has_last_ && t <= last_.t) return;

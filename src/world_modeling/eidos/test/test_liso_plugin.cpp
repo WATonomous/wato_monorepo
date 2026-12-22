@@ -1017,7 +1017,7 @@ TEST_F(LisoPluginTest, TheGuessFollowsTheAccelerationThroughAGap)
     if (!on) continue;
     EXPECT_NEAR(liso.messages(liso.odom).back().pose.pose.position.x, x, 0.1);
     EXPECT_TRUE(connectedWithoutTwist(liso.messages(liso.odom).back()));
-    // ... and the velocity after it is the one at the scan: 2 s later still at the same place
+    // The velocity after the gap is the one at the scan: 2 s later the vehicle is still at the same place
     ASSERT_TRUE(liso.diamondMatches(x, 2.0));
   }
 }

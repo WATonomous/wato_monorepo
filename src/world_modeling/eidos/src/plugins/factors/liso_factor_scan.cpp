@@ -45,10 +45,6 @@ constexpr double kPlanarScanRms = 1e-3;
 constexpr double kPlanarMapRms = 0.05;
 constexpr size_t kPlanarMinPoints = 100;  // smaller clouds do not decide planar_scan "auto"
 
-// ==========================================================================
-// Reading a scan
-// ==========================================================================
-
 small_gicp::PointCloud::Ptr LisoFactor::readScan(
   const sensor_msgs::msg::PointCloud2 & msg, PointTimes & times, std::string & error)
 {
@@ -186,10 +182,6 @@ bool LisoFactor::usePlanarCovariances(const small_gicp::PointCloud & cloud, bool
   return input == 1;
 }
 
-// ==========================================================================
-// Matching
-// ==========================================================================
-
 small_gicp::RegistrationSetting LisoFactor::registrationSetting(double max_correspondence_distance) const
 {
   small_gicp::RegistrationSetting setting;
@@ -233,15 +225,13 @@ LisoFactor::ScanMatch LisoFactor::matchScan(
   small_gicp::RegistrationResult & result = match.result;
   result = align(init_guess, setting);
   if (stuckAtOptimum(result, init_guess, scan.size())) result.converged = true;
-  // The iteration budget ran out while GICP was still moving. A result stuck at the guess converges after a few
-  // iterations, so dropping these would favour stuck results over progressing ones: carry on once from where it
-  // stopped, and accept only if that converges.
+  // GICP ran out of iterations while still moving: continue once from where it stopped
   if (retry_unconverged_ && !result.converged && static_cast<int>(result.iterations) + 1 >= max_iterations_) {
     match.retried = true;
     result = align(result.T_target_source, setting);
-    // With tight wall-normal covariances (planar_scan, stacked 2D layers) the iterations can cycle between two to
-    // four nearby poses forever, as correspondences switch between neighbouring points. If the next few iterations
-    // stay within retry_settle_tolerance, accept where the pass stopped.
+    // With tight wall-normal covariances (planar_scan, stacked 2D layers) GICP can cycle between two to four nearby
+    // poses as correspondences switch between neighbouring points: accept the pass if the next few iterations stay
+    // within retry_settle_tolerance
     if (!result.converged && settle_tolerance_[1] > 0.0) {
       small_gicp::RegistrationSetting probe = setting;
       probe.max_iterations = 1;
@@ -282,19 +272,17 @@ void LisoFactor::judgeMatch(
   const small_gicp::RegistrationResult & result = match.result;
   match.pose = liso::renormalized(
     gtsam::Pose3(gtsam::Rot3(result.T_target_source.rotation()), gtsam::Point3(result.T_target_source.translation())));
-  // With a motion prediction, a match that ends farther than max_correspondence_distance from the guess most likely
-  // slid (e.g. along a straight road). Without one the guess assumes standing still, so this is not checked.
+  // With a predicted translation, a match farther than max_correspondence_distance from the guess has slid, for
+  // example along a straight road
   match.guess_offset = (match.pose.translation() - predicted.translation()).norm();
-  // A hand-off velocity moves the guess too, but the seed pose it starts from has an error of its own, so only a
-  // measured velocity counts
+  // Not a hand-off velocity: the seed pose it starts from has an error of its own
   const bool velocity_guess = guess_source == GuessSource::kVelocity && velocity_filter_.measured();
   const bool predicted_translation = velocity_guess || guess_source == GuessSource::kOdometry;
   match.error_per_inlier = result.num_inliers > 0 ? result.error / static_cast<double>(result.num_inliers) : 0.0;
   const bool poor_fit = max_error_per_inlier_ > 0.0 && match.error_per_inlier > max_error_per_inlier_;
   match.info = liso::analyzeMatch(
     result.H, result.num_inliers, gtsam::Vector6::Zero(), degeneracy_min_information_, degeneracy_sigma_);
-  // After a gap the match must not fit much worse than the ones before (liso::isOffLevel), and after guess.max_gap
-  // the guess is too uncertain to tell a right match from a false one near it
+  // After guess.max_gap the guess is too uncertain to tell a right match from a false one near it
   match.fit = liso::MatchLevel{
     match.error_per_inlier,
     static_cast<double>(result.num_inliers) / static_cast<double>(std::max<size_t>(scan.size(), 1))};
@@ -302,7 +290,7 @@ void LisoFactor::judgeMatch(
   const bool off_level = liso::isOffLevel(since_match, velocity_guess, match.fit, match.level);
   const bool gap_too_long = velocity_guess && since_match > guess_max_gap_;
   const bool slid = predicted_translation && match.guess_offset > max_correspondence_distance_;
-  // Every result, accepted or not: what the gates compare, with the recent level (-1: none yet)
+  // Level -1: none yet
   RCLCPP_DEBUG(
     node_->get_logger(),
     "[%s] match quality: stamp=%.6f since_match=%.4f guess=%s offset=%.4f gate=%.4f error/inlier=%.4g (level %.4g) "
@@ -337,7 +325,6 @@ void LisoFactor::reportFailedMatch(const ScanMatch & match, GuessSource guess_so
   ++failures_since_warn_;
   if (consecutive_failures_ == 1) ++streaks_since_warn_;
   ++fail_reasons_since_warn_[match.fail_reason];
-  // One WARN per kFailWarnSeconds at most, summarizing the failures since the previous one
   const double now = node_->now().seconds();
   const bool warn = now - last_fail_warn_ >= kFailWarnSeconds || now < last_fail_warn_;
   char failure[768];
@@ -450,10 +437,6 @@ void LisoFactor::reportMatch(
     match.result.num_inliers);
 }
 
-// ==========================================================================
-// Start from a pose and after a gap
-// ==========================================================================
-
 void LisoFactor::seedHandoffVelocity(
   const sensor_msgs::msg::PointCloud2 & previous,
   const small_gicp::PointCloud & scan,
@@ -489,8 +472,7 @@ void LisoFactor::seedHandoffVelocity(
     result = small_gicp::align(*target, scan, *target_tree, result.T_target_source, setting);
   }
   const double error_per_inlier = result.num_inliers > 0 ? result.error / static_cast<double>(result.num_inliers) : 0.0;
-  // Only a confident match with every translation direction constrained: along a featureless road the pair cannot
-  // tell the speed
+  // Every translation direction must be constrained: along a featureless road the pair cannot tell the speed
   const auto info = liso::analyzeMatch(
     result.H, result.num_inliers, gtsam::Vector6::Zero(), degeneracy_min_information_, degeneracy_sigma_);
   const bool ok = result.converged && static_cast<int>(result.num_inliers) >= min_inliers_ &&
@@ -515,8 +497,8 @@ void LisoFactor::seedHandoffVelocity(
       info.degenerate_axes);
     return;
   }
-  // The pair's velocity is the one between its scans; the prediction starts at @p since, so take back what the
-  // vehicle accelerated
+  // The pair's velocity is at the middle of its scans; the prediction starts at @p since, so take back what the
+  // vehicle accelerated in between
   Eigen::Vector3d start_velocity;
   {
     std::lock_guard lock(imu_mtx_);
@@ -569,7 +551,7 @@ bool LisoFactor::placeSeededScan(
   if (!seed) return true;
   first_pose = placeFirstScan(scan, *seed, seed_stamp, scan_time, predicted, source, how);
   if (first_pose) return true;
-  // The first state is anchored by a prior factor, so a wrong pose there would stay: try the next scan
+  // The first state is anchored by a prior factor, so a wrong pose would stay: try the next scan
   {
     std::lock_guard lock(health_mtx_);
     health_.scanFailed(false);
@@ -665,8 +647,7 @@ void LisoFactor::reacquire(
   double gap,
   double gyro_uncovered)
 {
-  // Where the IMU did not cover the gap the rotation was only extrapolated: a turn that started or changed meanwhile
-  // is unseen
+  // Where the IMU did not cover the gap the rotation was only extrapolated
   const double sr =
     reacquire_sigma_[0] + reacquire_sigma_per_s_[0] * gap + reacquire_sigma_per_s_without_gyro_ * gyro_uncovered;
   const double st = reacquire_sigma_[1] + reacquire_sigma_per_s_[1] * gap;
@@ -699,8 +680,8 @@ void LisoFactor::reacquire(
   ++reacquisitions_;
   const std::size_t failed = consecutive_failures_;
   consecutive_failures_ = 0;
-  // The odom-frame reference stays at the last match, so the next match's odometry step carries the predicted travel.
-  // That is no measurement: the message starts a new segment.
+  // The odom-frame reference stays at the last match, so the next odometry step carries the predicted travel, which
+  // is no measurement
   segment_break_ = true;
 
   RCLCPP_WARN(

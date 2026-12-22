@@ -45,20 +45,15 @@ double toSec(const builtin_interfaces::msg::Time & t)
   return static_cast<double>(t.sec) + static_cast<double>(t.nanosec) * 1e-9;
 }
 
-constexpr double kBackwardsResetSec = 1.0;  // a stamp this far behind the newest = bag loop / clock reset
+constexpr double kBackwardsResetSec = 1.0;  // a stamp this far behind the newest one means a bag loop or clock reset
 constexpr double kLogPeriodSec = 10.0;
 
 }  // namespace
-
-// ==========================================================================
-// Lifecycle
-// ==========================================================================
 
 void OdometryFactor::onInitialize()
 {
   const std::string & prefix = name_;
 
-  // declareParameterOnce: the plugin is created again on every configure while its parameters stay declared.
   odom_topic_ =
     declareParameterOnce(node_, prefix + ".odom_topic", std::string("/perception/visual_odometry/odometry"));
   time_offset_ = declareParameterOnce(node_, prefix + ".time_offset", time_offset_);
@@ -137,14 +132,9 @@ void OdometryFactor::onCleanup()
 
 void OdometryFactor::onTrackingBegin(const gtsam::Pose3 & /*pose*/)
 {
-  // A new session's graph has none of the previous session's keys. The odometry buffer is kept.
   pairs_.clear();
   graph_poses_.clear();
 }
-
-// ==========================================================================
-// Odometry input
-// ==========================================================================
 
 bool OdometryFactor::resolveExtrinsic(const std::string & child_frame)
 {
@@ -203,14 +193,10 @@ void OdometryFactor::odometryCallback(const nav_msgs::msg::Odometry::SharedPtr m
   const double t = toSec(msg->header.stamp) + time_offset_;
   const gtsam::Pose3 pose = toPose3(msg->pose.pose);
   if (!buffer_->push(t, pose) && buffer_->newest() - t > kBackwardsResetSec) {
-    buffer_->clear();  // time jumped backwards (bag loop / clock reset)
+    buffer_->clear();
     buffer_->push(t, pose);
   }
 }
-
-// ==========================================================================
-// Factors
-// ==========================================================================
 
 gtsam::SharedNoiseModel OdometryFactor::noiseFor(double distance) const
 {
@@ -232,7 +218,6 @@ StampedFactorResult OdometryFactor::latchFactor(gtsam::Key key, double timestamp
   while (!pairs_.empty()) {
     const KeyframePairQueue::Pair pair = pairs_.front();
     if (!have_odometry || pair.to.t > buffer_->newest()) {
-      // Odometry does not reach this pair yet (it lags the keyframe sensor); give up after a while.
       if (timestamp - pair.to.t <= max_pending_age_) break;
       ++counters_.expired;
       pairs_.pop();
@@ -241,8 +226,8 @@ StampedFactorResult OdometryFactor::latchFactor(gtsam::Key key, double timestamp
     auto from_it = graph_poses_.find(pair.from.key);
     auto to_it = graph_poses_.find(pair.to.key);
     const bool have_graph = from_it != graph_poses_.end() && to_it != graph_poses_.end();
-    // The newest state has no optimized estimate yet: wait one optimization to be able to gate it.
-    if (gating && !have_graph && pair.to.key == key) break;
+    const bool newest_needs_estimate_to_gate = gating && !have_graph && pair.to.key == key;
+    if (newest_needs_estimate_to_gate) break;
     pairs_.pop();
 
     gtsam::Pose3 rel_child;

@@ -32,19 +32,19 @@
 namespace eidos
 {
 
-/// Priors and random walk of the velocity / bias states the IMU factor chain adds to the graph.
+/// Priors and random walk of the velocity and bias states the IMU factor chain adds to the graph.
 struct ImuChainParams
 {
   double velocity_sigma = 3.0;  ///< m/s, prior on the velocity where a chain starts
   double acc_bias_sigma = 0.1;  ///< m/s^2, prior on the accelerometer bias where a chain starts
   double gyr_bias_sigma = 1e-3;  ///< rad/s, prior on the gyro bias where a chain starts
   double acc_bias_rw = 1e-3;  ///< m/s^2/sqrt(s), accelerometer bias random walk between states
-  /// rad/s/sqrt(s), gyro bias random walk between states. Looser (1e-4), the creator's loosely declared yaw lets the
-  /// estimate swing by 1e-3 rad/s within seconds, 0.5 deg of heading per 10 s.
+  /// rad/s/sqrt(s), gyro bias random walk between states. At 1e-4 the creator's loosely declared yaw swung the
+  /// estimate by 1e-3 rad/s within seconds, 0.5 deg of heading per 10 s.
   double gyr_bias_rw = 3e-5;
 };
 
-/// Whether a window of (body-frame) gyro readings was still: RMS of the gyro norm below `threshold`.
+/// Whether a window of body-frame gyro readings was still: RMS of the gyro norm below `threshold`.
 template <typename Container>
 bool gyroStill(const Container & gyro, double threshold)
 {
@@ -55,18 +55,18 @@ bool gyroStill(const Container & gyro, double threshold)
 }
 
 /**
- * @brief Moves accelerometer readings from the IMU's position to the body origin (lever-arm compensation).
+ * @brief Moves accelerometer readings from the IMU's position to the body origin.
  *
- * gtsam::ImuFactor relates the poses and velocities of the body origin (base_link), so it must integrate the specific
- * force there. An IMU at r (its position in the body frame) also feels the tangential and centripetal acceleration of
- * the arm, f_imu = f_origin + alpha x r + w x (w x r). The angular acceleration alpha is the backward difference of
+ * gtsam::ImuFactor relates the poses and velocities of the body origin, base_link, so it must integrate the specific
+ * force there. An IMU at position r in the body frame also feels the tangential and centripetal acceleration of the
+ * arm, f_imu = f_origin + alpha x r + w x (w x r). The angular acceleration alpha is the backward difference of
  * consecutive gyro readings: integrated over a window it sums to the change of w, so gyro noise does not accumulate.
  */
 class LeverArm
 {
 public:
-  /// @param r IMU position in the body frame (m). @param max_dt Longer steps (the plugin does not integrate them)
-  /// get no tangential term.
+  /// @param r IMU position in m in the body frame.
+  /// @param max_dt Longer steps get no tangential term; ImuFactor does not integrate them either.
   explicit LeverArm(const Eigen::Vector3d & r = Eigen::Vector3d::Zero(), double max_dt = 0.1)
   : r_(r)
   , max_dt_(max_dt)
@@ -79,7 +79,7 @@ public:
 
   /**
    * @brief Specific force at the body origin from one IMU sample.
-   * @param t Sample stamp (s); samples are expected in time order (others get no tangential term).
+   * @param t Sample stamp in s. A sample out of time order gets no tangential term.
    * @param acc Accelerometer reading, already rotated into the body frame.
    * @param gyr Gyro reading in the body frame.
    */
@@ -106,11 +106,11 @@ private:
 /// Prior and estimator settings of the IMU's yaw in the body frame (see ImuYawCalibration).
 struct ImuYawParams
 {
-  double sigma = 0.05;  ///< rad, standard deviation of the yaw the readings were rotated with (0: exact)
+  double sigma = 0.05;  ///< rad, standard deviation of the yaw the readings were rotated with; 0: exact
   bool estimate = true;  ///< refine the yaw online from the state creator's relative poses
-  int block_windows = 8;  ///< IMU windows (consecutive state pairs) per estimation block
+  int block_windows = 8;  ///< IMU windows, one per consecutive state pair, per estimation block
   double block_seconds = 10.0;  ///< a block also ends once it spans this long
-  double pose_sigma = 0.05;  ///< m, initial guess of the creator's relative-position noise (re-estimated from the data)
+  double pose_sigma = 0.05;  ///< m, initial guess of the creator's relative-position noise; re-estimated from the data
 };
 
 /**
@@ -119,7 +119,7 @@ struct ImuYawParams
  *
  * If the IMU's axes are in truth yawed by psi (a_true = Rz(psi) a_used), every horizontal acceleration is
  * cross-coupled by sin(psi): braking at 2 m/s^2 with psi = 3 deg reads as 0.1 m/s^2 sideways, several times the
- * preintegrated sigma and the same in every window, so the stiff IMU chain bends the trajectory. Roll/pitch errors
+ * preintegrated sigma and the same in every window, so the stiff IMU chain bends the trajectory. Roll and pitch errors
  * matter far less: with an IMU that measures gravity they act as a constant accelerometer bias, which the bias states
  * absorb.
  *
@@ -129,10 +129,10 @@ struct ImuYawParams
  * block's start frame, u_k - m_k = w + psi * (z x m_k^sf) + noise, with m^sf the part of m_k the accelerometer
  * measured (gravity excluded): a line fit per block with a common slope psi. The sums are kept over all blocks
  * together with a Gaussian prior (0, sigma), and the creator's noise is estimated from the residuals. A block whose
- * residuals are far above that noise (a jump of the creator) is left out. One turn or one hard stop gives psi to a
+ * residuals are far above that noise, such as a jump of the creator, is left out. One turn or one hard stop gives psi to a
  * few tenths of a degree.
  *
- * Use (SLAM thread): rotate the samples of a window with Rz(applied()) before integrating it, add
+ * Use on the SLAM thread: rotate the samples of a window with Rz(applied()) before integrating it, add
  * withYawUncertainty(pim, windowSigma()) to the graph, then add() the window, or breakBlock() where the chain has a
  * gap. applied() changes only when a block closes, so every window of a block is rotated alike.
  */
@@ -145,7 +145,7 @@ public:
     reset();
   }
 
-  /// Forget everything (a new sensor configuration). The estimate describes the mount: sessions keep it.
+  /// Forget everything, for a new sensor configuration. The estimate describes the mount, so sessions keep it.
   void reset()
   {
     breakBlock();
@@ -158,13 +158,13 @@ public:
     applied_ = 0.0;
   }
 
-  /// Yaw (rad, about the body z axis) to rotate the samples of the current block's windows with.
+  /// Yaw in rad about the body z axis to rotate the samples of the current block's windows with.
   double applied() const
   {
     return applied_;
   }
 
-  /// Standard deviation (rad) of the yaw the current windows are rotated with: the prior until data arrive.
+  /// Standard deviation in rad of the yaw the current windows are rotated with; the prior until data arrive.
   double sigma() const
   {
     if (!(params_.sigma > 0.0)) return 0.0;
@@ -174,16 +174,16 @@ public:
   }
 
   /**
-   * @brief Yaw standard deviation (rad) to give one window's covariance (withYawUncertainty). The yaw error is common
-   *        to all windows, while the graph averages the windows' errors down as independent ones: a window gets
-   *        block_windows times the variance to make up for that.
+   * @brief Yaw standard deviation in rad for one window's covariance in withYawUncertainty(). The yaw error is common
+   *        to all windows, while the graph averages the windows' errors down as independent ones, so a window gets
+   *        block_windows times the variance.
    */
   double windowSigma() const
   {
     return sigma() * std::sqrt(static_cast<double>(std::max(1, params_.block_windows)));
   }
 
-  /// The creator's relative-position noise per axis (m), estimated from the block residuals.
+  /// The creator's relative-position noise per axis in m, estimated from the block residuals.
   double poseNoise() const
   {
     return std::sqrt(noiseVariance());
@@ -199,7 +199,7 @@ public:
     return rejected_;
   }
 
-  /// A gap in the chain (unusable window, new session): the open block ends here.
+  /// A gap in the chain, such as an unusable window or a new session, ends the open block here.
   /// @return true if the estimate changed.
   bool breakBlock()
   {
@@ -216,7 +216,7 @@ public:
    * @brief Add the window between two consecutive states.
    * @param relative Pose of the new state in the previous state's frame, as its creator measured it.
    * @param pim The window, integrated from samples rotated with applied().
-   * @param previous_rotation Attitude of the previous state (for the gravity the window contains).
+   * @param previous_rotation Attitude of the previous state, for the gravity the window contains.
    * @param n_gravity Gravity in the world frame, as in the preintegration parameters.
    * @return true if a block closed and the estimate changed.
    */
@@ -231,8 +231,8 @@ public:
     // A long window says little about the yaw, and the IMU's drift over it is not in the weights
     if (!(dt > 1e-3) || dt > kMaxWindowSeconds) return breakBlock();
     const gtsam::Vector3 g_body = previous_rotation.unrotate(n_gravity);
-    // Mean velocity over the window, in the previous state's frame: by the creator, and by the IMU less the block's
-    // start velocity (measured part and gravity part).
+    // Mean velocity over the window in the previous state's frame, by the creator and by the IMU less the block's
+    // start velocity. The IMU part splits into a measured part and a gravity part.
     const gtsam::Vector3 u = relative.translation() / dt;
     const gtsam::Vector3 m_measured = dv_measured_ + pim.deltaPij() / dt;
     const gtsam::Vector3 m_gravity = dv_gravity_ + 0.5 * dt * g_body;
@@ -254,7 +254,7 @@ public:
 
   /**
    * @brief The window with the yaw uncertainty in its covariance: a yaw error d moves the preintegrated rotation
-   * vector, position and velocity by d * (z x each), the same way in all three (rank one).
+   * vector, position and velocity by d * (z x each), the same way in all three, a rank-one term.
    */
   static gtsam::PreintegratedImuMeasurements withYawUncertainty(
     const gtsam::PreintegratedImuMeasurements & pim, double sigma)
@@ -335,12 +335,12 @@ private:
   ImuYawParams params_;
   std::vector<Row> block_;
   double block_time_ = 0.0;
-  gtsam::Rot3 to_start_;  ///< previous state's frame -> block start frame
+  gtsam::Rot3 to_start_;  ///< rotates the previous state's frame into the block start frame
   gtsam::Vector3 dv_measured_ = gtsam::Vector3::Zero();  ///< accelerometer part of the velocity change since the start
-  gtsam::Vector3 dv_gravity_ = gtsam::Vector3::Zero();  ///< gravity part of it (both in the previous state's frame)
-  double sxx_ = 0.0;  ///< sum over blocks of weight * |x|^2 (centred)
+  gtsam::Vector3 dv_gravity_ = gtsam::Vector3::Zero();  ///< gravity part of it; both in the previous state's frame
+  double sxx_ = 0.0;  ///< sum over blocks of weight * |x|^2, centred
   double sxpsi_ = 0.0;  ///< sum over blocks of sxx * (applied + missing)
-  double rss_ = 0.0;  ///< weighted residual sum per axis (m^2)
+  double rss_ = 0.0;  ///< weighted residual sum per axis in m^2
   int dof_ = 0;
   int blocks_ = 0;
   int rejected_ = 0;
@@ -350,9 +350,9 @@ private:
 /// How the IMU factor treats the state creator's relative rotation (see CreatorRotationAnchor).
 struct CreatorRotationParams
 {
-  /// rad per axis: standard deviation of the anchor on the creator's relative rotation (0: no anchor, the gyro
-  /// defines the relative rotation). The order of the creator's keyframe-to-keyframe rotation noise; much tighter is
-  /// too stiff against GPS and loop-closure corrections.
+  /// rad per axis: standard deviation of the anchor on the creator's relative rotation. 0: no anchor, the gyro
+  /// defines the relative rotation. About the creator's keyframe-to-keyframe rotation noise; much tighter is too
+  /// stiff against GPS and loop-closure corrections.
   double sigma = 0.003;
   /// rad: a window in which the creator's relative rotation and the gyro's differ by more than this gets no anchor:
   /// the creator's match is taken as failed and the gyro decides.
@@ -410,16 +410,16 @@ private:
 };
 
 /**
- * @brief Keeps the attitude of the states the state creator's: the creator's relative rotation, vouched for by the
- *        gyro, instead of the gyro's own.
+ * @brief Keeps the states' relative rotation at the state creator's measurement where the gyro confirms it, instead
+ *        of the gyro's own.
  *
- * A creator that matches scans against a map (LISO) hands the graph a BetweenFactor whose translation is expressed in
- * the previous state's body frame, as the creator estimated that frame. Its positions are good, while its
- * per-keyframe yaw carries a few mrad of noise and is declared far looser than that. A gtsam::ImuFactor between the
- * same states, with a far tighter gyro, then takes over the yaw of every state, and each creator translation is
- * rotated by the difference between the two yaws: an error that goes into the position and never back.
+ * A creator that matches scans against a map, such as LISO, hands the graph a BetweenFactor whose translation is
+ * expressed in the previous state's body frame, as the creator estimated that frame. Its positions are good, while
+ * its per-keyframe yaw carries a few mrad of noise and is declared far looser than that. A gtsam::ImuFactor between
+ * the same states, with a far tighter gyro, then sets the yaw of every state, and each creator translation is rotated
+ * by the difference between the two yaws. That position error never comes back out.
  *
- * Both measure the same rotation. Where they agree (within `gate`), a RelativeRotationFactor with the creator's value
+ * Both measure the same rotation. Where they agree within `gate`, a RelativeRotationFactor with the creator's value
  * and `sigma` ties the states, so that the creator's translations stay where it measured them. The window's own
  * rotation rows are loosened to kImuLoosening x sigma, so that they still observe the gyro bias without competing
  * with the anchor. Where they disagree by more than `gate`, the creator's match failed: no anchor, and the gyro
@@ -435,7 +435,7 @@ public:
     gtsam::PreintegratedImuMeasurements pim;  ///< the window, rotation rows loosened where anchored
     gtsam::NonlinearFactor::shared_ptr factor;  ///< the anchor, null where there is none
     double disagreement = 0.0;  ///< rad, angle between the creator's relative rotation and the gyro's
-    bool gated = false;  ///< the disagreement exceeded the gate (no anchor)
+    bool gated = false;  ///< the disagreement exceeded the gate; no anchor
   };
 
   /**
@@ -468,11 +468,10 @@ public:
 };
 
 /**
- * @brief Velocity and IMU-bias states alongside the pose states, and the gtsam::ImuFactor chain between them (the
- *        ROS-free core of ImuFactor).
+ * @brief Velocity and IMU-bias states alongside the pose states, and the gtsam::ImuFactor chain between them.
  *
- * For a pose state Symbol('x', k) the chain uses V(k) = Symbol('v', k) (world-frame velocity, gtsam::Vector3) and
- * B(k) = Symbol('b', k) (gtsam::imuBias::ConstantBias). Between two consecutive states i, j whose IMU window is
+ * For a pose state Symbol('x', k) the chain uses V(k) = Symbol('v', k), the world-frame velocity as gtsam::Vector3,
+ * and B(k) = Symbol('b', k), a gtsam::imuBias::ConstantBias. Between two consecutive states i, j whose IMU window is
  * usable it adds gtsam::ImuFactor(X(i), V(i), X(j), V(j), B(i)) and a bias random-walk BetweenFactor(B(i), B(j)),
  * with initial values for V(j) and B(j).
  *
@@ -481,7 +480,7 @@ public:
  * best estimates, so every V/B variable is determined as soon as it exists. update() learns from the optimised values
  * whether V/B of the last state are in the graph.
  *
- * Usage per state (SLAM thread): link() when the IMU window from the last state is usable, else skip(); update()
+ * Use per state, on the SLAM thread: link() when the IMU window from the last state is usable, else skip(); update()
  * after every optimisation; reset() at the start of a tracking session.
  */
 class ImuChain
@@ -492,7 +491,7 @@ public:
   {
     std::vector<gtsam::NonlinearFactor::shared_ptr> factors;
     gtsam::Values values;
-    bool started = false;  ///< the chain (re)started at the previous state (priors added)
+    bool started = false;  ///< the chain (re)started at the previous state; priors added
   };
 
   static gtsam::Key velocityKey(gtsam::Key x)
@@ -510,7 +509,7 @@ public:
     params_ = params;
   }
 
-  /// New tracking session: no state yet, zero velocity, the given bias (e.g. the warm-up estimate).
+  /// New tracking session: no state yet, zero velocity, the given bias such as the warm-up estimate.
   void reset(const gtsam::imuBias::ConstantBias & bias)
   {
     has_last_ = false;
@@ -520,23 +519,24 @@ public:
   }
 
   /**
-   * @brief Record a state that gets no IMU factor (first state of a session, or an unusable window before it).
+   * @brief Record a state that gets no IMU factor: the first state of a session, or one after an unusable window.
+   *        The chain restarts there.
    * @param key Pose key of the state.
-   * @param pose Best estimate of its pose (e.g. the creator's initial estimate).
+   * @param pose Best estimate of its pose, such as the creator's initial estimate.
    */
   void skip(gtsam::Key key, const gtsam::Pose3 & pose)
   {
     has_last_ = true;
     last_key_ = key;
     last_pose_ = pose;
-    in_graph_ = false;  // V/B of this state do not exist: the chain restarts here
+    in_graph_ = false;
   }
 
   /**
    * @brief Link the last state to a new one with the preintegrated window between them.
    * @param key Pose key of the new state.
    * @param pim Measurements integrated from the last state's time to the new state's, with biasHat == bias().
-   * @return Factors and values to latch; empty if there is no last state (call skip() instead).
+   * @return Factors and values to latch; empty if there is no last state, where skip() is the call to make.
    */
   Link link(gtsam::Key key, const gtsam::PreintegratedImuMeasurements & pim)
   {
@@ -571,7 +571,7 @@ public:
     last_key_ = key;
     last_pose_ = predicted.pose();
     velocity_body_ = predicted.pose().rotation().unrotate(predicted.v());
-    in_graph_ = true;  // pending: confirmed or withdrawn by update()
+    in_graph_ = true;  // update() confirms or withdraws it
     return out;
   }
 
@@ -603,14 +603,14 @@ public:
     return last_key_;
   }
 
-  /// Whether V/B of the last state are in the graph (or latched in this tick).
+  /// Whether V and B of the last state are in the graph, or latched in this tick.
   bool inGraph() const
   {
     return in_graph_;
   }
 
-  /// Best estimate of the last state's pose and world-frame velocity (the body-frame velocity is carried across
-  /// states that get no IMU factor).
+  /// Best estimate of the last state's pose and world-frame velocity. The body-frame velocity is carried across
+  /// states that get no IMU factor.
   gtsam::NavState state() const
   {
     return gtsam::NavState(last_pose_, velocity());

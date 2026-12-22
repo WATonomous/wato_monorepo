@@ -17,7 +17,6 @@
 #include <gtsam/inference/Symbol.h>
 #include <gtsam/slam/BetweenFactor.h>
 
-#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <future>
@@ -34,7 +33,6 @@ void MotionModelFactor::onInitialize()
 {
   const std::string & prefix = name_;
 
-  // declareParameterOnce: the plugin is created again on every configure while its parameters stay declared.
   const std::string service_name =
     declareParameterOnce(node_, prefix + ".predict_service", std::string("transform/predict_relative"));
   predict_timeout_ = declareParameterOnce(node_, prefix + ".predict_timeout", predict_timeout_);
@@ -59,7 +57,8 @@ void MotionModelFactor::onInitialize()
     robust_kernel_ = "none";
   }
 
-  // Own callback group: the reply must not queue behind the node's default group (save_map, lifecycle services)
+  // Own callback group, so the reply does not queue behind the node's default group with save_map and the lifecycle
+  // services
   predict_client_ = node_->create_client<eidos_msgs::srv::PredictRelativeTransform>(
     service_name, rclcpp::ServicesQoS(), callback_group_);
 
@@ -87,7 +86,6 @@ void MotionModelFactor::onCleanup()
 
 void MotionModelFactor::onTrackingBegin(const gtsam::Pose3 & /*pose*/)
 {
-  // The new session's graph does not hold the previous session's states
   has_last_ = false;
 }
 
@@ -103,17 +101,16 @@ StampedFactorResult MotionModelFactor::latchFactor(gtsam::Key key, double timest
     return result;
   }
 
-  // Every outcome below moves on to the new state: a pair that gets no factor is skipped, never retried
   const gtsam::Key prev_key = last_key_;
   const double prev_timestamp = last_timestamp_;
   const double dt = timestamp - prev_timestamp;
   last_key_ = key;
   last_timestamp_ = timestamp;
 
-  // Skip if timestamps are too close
-  if (dt < 0.01) return result;
+  constexpr double kMinInterval = 0.01;  // s
+  if (dt < kMinInterval) return result;
 
-  // An extra client-side limit, off by default: eidos_transform itself refuses intervals it did not measure
+  // Client-side limit, off by default. eidos_transform already refuses intervals it did not measure.
   if (max_dt_ > 0.0 && dt > max_dt_) {
     ++too_long_;
     RCLCPP_WARN_THROTTLE(
@@ -128,7 +125,6 @@ StampedFactorResult MotionModelFactor::latchFactor(gtsam::Key key, double timest
     return result;
   }
 
-  // Call eidos_transform's predict service
   if (!predict_client_->service_is_ready()) {
     RCLCPP_WARN_THROTTLE(
       node_->get_logger(),
@@ -146,9 +142,9 @@ StampedFactorResult MotionModelFactor::latchFactor(gtsam::Key key, double timest
 
   auto future = predict_client_->async_send_request(request);
 
-  // The reply is taken by another executor thread (the client is in this plugin's callback group)
+  // Another executor thread takes the reply, because the client is in this plugin's callback group
   if (future.wait_for(std::chrono::duration<double>(predict_timeout_)) != std::future_status::ready) {
-    predict_client_->remove_pending_request(future);  // a late reply would otherwise stay pending for ever
+    predict_client_->remove_pending_request(future);  // else a late reply stays pending forever
     ++timeouts_;
     RCLCPP_WARN_THROTTLE(
       node_->get_logger(),
@@ -202,8 +198,7 @@ StampedFactorResult MotionModelFactor::latchFactor(gtsam::Key key, double timest
     return result;
   }
 
-  // The service's covariance is the local EKF's, tuned for the TF and typically far tighter than a graph factor
-  // should be, so it is opt-in
+  // The service covariance is the local EKF's, tuned for TF, and is usually far tighter than a graph factor should be
   gtsam::SharedNoiseModel noise;
   bool from_service = false;
   if (use_service_covariance_) {

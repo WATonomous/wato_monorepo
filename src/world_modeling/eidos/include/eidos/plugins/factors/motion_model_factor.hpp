@@ -17,7 +17,6 @@
 #include <atomic>
 #include <cstddef>
 #include <string>
-#include <vector>
 
 #include "eidos/plugins/base_factor_plugin.hpp"
 #include "eidos/utils/motion_factor_utils.hpp"
@@ -30,12 +29,9 @@ namespace eidos
  * @brief Motion model factor plugin.
  *
  * Constrains every pair of temporally consecutive states, whichever plugin created them, with the motion between
- * their timestamps from eidos_transform's PredictRelativeTransform service (the local EKF's pose history). The
- * prediction must come from sources independent of the state-creating plugin (e.g. wheel odometry + gyro, not LISO's
- * odometry), otherwise the same motion enters the graph twice.
- *
- * Architecturally similar to loop closure — latches onto existing states with
- * a between-factor — but uses temporal prediction instead of spatial GICP matching.
+ * their timestamps from eidos_transform's PredictRelativeTransform service, which reads the local EKF's pose history.
+ * The prediction must come from sources independent of the state-creating plugin, for example wheel odometry and gyro
+ * but not LISO's odometry. Otherwise the same motion enters the graph twice.
  */
 class MotionModelFactor : public FactorPlugin
 {
@@ -59,16 +55,12 @@ public:
   void onTrackingBegin(const gtsam::Pose3 & pose) override;
 
   /**
-   * @brief Bridge consecutive states with a BetweenFactor from the motion model.
-   *
-   * Calls the eidos_transform PredictRelativeTransform service to obtain the
-   * relative pose between the previous state's timestamp and the current
-   * state's timestamp. Produces a BetweenFactor<Pose3> connecting them.
+   * @brief Connect the previous state to the new one with a BetweenFactor<Pose3> from the PredictRelativeTransform
+   * service.
    *
    * @param key GTSAM key of the newly created state.
-   * @param timestamp Timestamp of the new state (seconds).
-   * @return StampedFactorResult with the motion model factor, or empty on first call
-   *         or if the service call fails.
+   * @param timestamp Timestamp of the new state, in seconds.
+   * @return The factor, or nothing on the first call or when the service call fails.
    */
   StampedFactorResult latchFactor(gtsam::Key key, double timestamp) override;
 
@@ -81,7 +73,7 @@ private:
   std::atomic<bool> active_{false};  ///< written by the lifecycle hooks, read on the SLAM thread
 
   DistanceNoise noise_;  ///< sigmas when the service sends no covariance
-  bool use_service_covariance_{false};  ///< opt-in: use the response covariance when it is filled
+  bool use_service_covariance_{false};  ///< use the response covariance when it is filled
   double predict_timeout_{0.05};  ///< s to wait for the predict service reply
   double max_speed_{50.0};  ///< m/s; a prediction implying a faster mean speed is rejected (<= 0: off)
   double max_dt_{0.0};  ///< s; longer state intervals get no factor (<= 0: off, the service decides)
