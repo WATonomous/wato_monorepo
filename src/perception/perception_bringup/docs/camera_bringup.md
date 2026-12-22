@@ -149,8 +149,10 @@ synced to GPS (chrony).
 | `trigger_stamp_enable` | `false` | Use trigger pulse times. `false` keeps the device clock stamps |
 | `trigger_topic` | `/camera_trigger` | Topic the pulses come in on |
 | `trigger_period_s` | `0.05` | Trigger period (20 Hz) |
-| `trigger_latency_ms` | `0.5` | Expected delay from pulse to device clock stamp |
-| `trigger_tolerance_ms` | `5.0` | Max distance between a frame and a pulse for a match |
+| `trigger_latency_ms` | `9.0` | Pairing only: expected delay (ms) from pulse to device clock stamp (0–18 ms) |
+| `trigger_pair_tolerance_ms` | `15.0` | Pairing only: max distance (ms) between a frame and a pulse |
+| `trigger_tolerance_ms` | `1.0` | Once paired: max distance (ms) between the predicted capture time and a pulse for a match |
+| `trigger_holdover_s` | `10.0` | Time (s) without a matched frame before dropping lock and re-pairing |
 | `trigger_stale_s` | `0.5` | No valid pulses for this long = round stamps to the 50 ms grid |
 
 A frame only gets a pulse if one was reported within the tolerance. Otherwise it keeps its device
