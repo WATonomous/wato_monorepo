@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Autosave of the EidosNode.
-
 #include <chrono>
 #include <mutex>
 #include <string>
@@ -27,8 +25,8 @@ namespace eidos
 namespace
 {
 
-/// Warn above this: ros2 launch kills a node 10 s after Ctrl-C by default (sigterm_timeout +
-/// sigkill_timeout), so a slower autosave may be cut off.
+/// Warn above this: by default ros2 launch kills a node 10 s after Ctrl-C, sigterm_timeout plus
+/// sigkill_timeout, so a slower autosave may be cut off.
 constexpr double kSlowAutosaveSeconds = 5.0;
 
 /// Periodic autosaves are at least this many times their own duration apart: at most 5 % of the time
@@ -77,7 +75,6 @@ bool EidosNode::autosave(const std::string & reason, int periodic_session)
 
   if (!path.empty()) {
     if (autosave_session_ != session_count_.load()) {
-      // The session's first autosave: move the earlier sessions' files out of the way.
       autosave_session_ = session_count_.load();
       for (const auto & problem : rotateAutosaves(path, autosave_keep_)) {
         RCLCPP_WARN(get_logger(), "\033[36m[SAVE]\033[0m Autosave rotation: %s", problem.c_str());

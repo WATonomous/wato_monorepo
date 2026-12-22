@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Keyframe data of the MapManager: access, memory budget and the spill file.
-
 #include <gtsam/inference/Symbol.h>
 #include <sys/vfs.h>
 
@@ -40,10 +38,10 @@ namespace eidos
 namespace
 {
 
-/// The spill thread serializes at most this much (estimated) per batch.
+/// Estimated bytes the spill thread serializes at most per batch.
 constexpr std::size_t kSpillBatchBytes = 16u << 20;
 
-/// True if dir (or its closest existing parent) is on a RAM-backed tmpfs.
+/// True if dir, or its closest existing parent, is on a RAM-backed tmpfs.
 bool onTmpfs(const std::string & dir)
 {
   std::error_code ec;
@@ -109,7 +107,7 @@ std::any MapManager::fetchData(gtsam::Key key, const std::string & data_key) con
     disk_reads_++;
   }
 
-  // Evicted (or not yet loaded): read and decode it without the store lock.
+  // Evicted or not yet loaded: read and decode it without the store lock.
   std::any value;
   std::string error;
   try {
@@ -145,7 +143,7 @@ std::any MapManager::fetchData(gtsam::Key key, const std::string & data_key) con
   {
     std::lock_guard<std::mutex> lock(mtx_);
     DataSlot * slot = findSlotLocked(key, data_key);
-    // Keep it in memory unless the entry was replaced, removed or reloaded by another thread meanwhile.
+    // Keep it in memory unless another thread replaced, removed or reloaded the entry meanwhile.
     if (slot && slot->revision == revision && !slot->value.has_value()) {
       slot->value = value;
       slot->bytes = format->memoryBytes(slot->value);
@@ -229,7 +227,7 @@ void MapManager::evictLocked(std::vector<std::any> & dropped) const
   for (auto it = lru_.end(); resident_bytes_ > budget_bytes_ && it != lru_.begin();) {
     --it;
     DataSlot & slot = **it;
-    if (!slot.file) continue;  // no copy on disk (yet): cannot be dropped
+    if (!slot.file) continue;  // no copy on disk yet
     it = lru_.erase(it);
     slot.in_lru = false;
     resident_bytes_ -= std::min(resident_bytes_, slot.bytes);
@@ -321,7 +319,7 @@ void MapManager::spillLoop()
     spill_cv_.wait(lock, [this] { return stop_spill_ || !spill_queue_.empty(); });
     if (stop_spill_) return;
 
-    // Copy a batch of entries that still need a disk copy (values are shared_ptrs, so this is cheap).
+    // Copy a batch of entries that still need a disk copy. The values are shared_ptrs.
     std::vector<Job> jobs;
     std::size_t batch_bytes = 0;
     while (!spill_queue_.empty() && batch_bytes < kSpillBatchBytes) {

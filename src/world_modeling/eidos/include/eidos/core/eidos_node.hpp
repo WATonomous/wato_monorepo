@@ -47,13 +47,7 @@ namespace eidos
 {
 
 /**
- * @brief Top-level SLAM/localization node.
- *
- * Owns:
- * - InitSequencer: state machine (INIT → WARMUP → RELOCALIZING → TRACKING)
- * - GraphOptimizer: ISAM2 optimization engine
- * - MapManager: keyframe + data store
- * - PluginRegistry: owns all factor/relocalization/visualization plugins
+ * @brief SLAM and localization lifecycle node.
  *
  * Threading:
  * - SLAM loop: own callback group, a timer at slam_rate Hz. tick_mode selects its clock (wall: steady
@@ -72,7 +66,6 @@ public:
    */
   explicit EidosNode(const rclcpp::NodeOptions & options);
 
-  /// @brief Destructor.
   ~EidosNode() override;
 
   /**
@@ -102,56 +95,25 @@ public:
 protected:
   using CallbackReturn = rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn;
 
-  /**
-   * @brief Configure the node: declare/read parameters, set up GraphOptimizer,
-   *        load plugins, create publishers and services.
-   * @param state Current lifecycle state (unused).
-   * @return SUCCESS on successful configuration.
-   */
+  /// @brief Read parameters, set up GraphOptimizer, load plugins, create publishers and services.
   CallbackReturn on_configure(const rclcpp_lifecycle::State & state) override;
 
-  /**
-   * @brief Activate the node: load prior map (if configured), activate
-   *        publishers and plugins, and start the SLAM timer.
-   * @param state Current lifecycle state (unused).
-   * @return SUCCESS on successful activation.
-   */
+  /// @brief Load the prior map if one is configured, activate publishers and plugins, start the SLAM timer.
   CallbackReturn on_activate(const rclcpp_lifecycle::State & state) override;
 
-  /**
-   * @brief Deactivate the node: cancel the SLAM timer, deactivate plugins
-   *        and publishers.
-   * @param state Current lifecycle state (unused).
-   * @return SUCCESS on successful deactivation.
-   */
+  /// @brief Stop the SLAM timer, deactivate plugins and publishers.
   CallbackReturn on_deactivate(const rclcpp_lifecycle::State & state) override;
 
-  /**
-   * @brief Clean up the node: destroy plugins, publishers, services and timer, then the TF listener and
-   *        buffer. Parameters stay declared.
-   * @param state Current lifecycle state (unused).
-   * @return SUCCESS on successful cleanup.
-   */
+  /// @brief Destroy plugins, publishers, services and timer, then the TF listener and buffer. Parameters
+  ///        stay declared.
   CallbackReturn on_cleanup(const rclcpp_lifecycle::State & state) override;
 
-  /**
-   * @brief Handle shutdown of the node.
-   * @param state Current lifecycle state (unused).
-   * @return SUCCESS.
-   */
   CallbackReturn on_shutdown(const rclcpp_lifecycle::State & state) override;
 
 private:
-  friend class EidosNodeTest;  // test/test_eidos_node.cpp adds fake plugins and runs ticks directly
+  friend class EidosNodeTest;
 
-  // ---- SLAM loop ----
-
-  /**
-   * @brief Main SLAM loop callback, invoked at slam_rate Hz (one periodic step, then slam/status).
-   *
-   * Delegates to InitSequencer while not yet TRACKING. Once TRACKING,
-   * calls handleTracking() and publishes status.
-   */
+  /// @brief SLAM timer callback: one periodic step(), then slam/status.
   void tick();
 
   /**
@@ -167,18 +129,17 @@ private:
   /// @brief Allow steps and create the SLAM timer (and the watchdog, unless tick_mode is wall).
   void startTicking();
 
-  /// @brief tick_mode on_data: the step thread's loop (a step per batch of requests).
+  /// @brief tick_mode on_data: the step thread's loop, one step per batch of requests.
   void stepLoop();
 
   /// @brief Stop the on_data step thread (wakes waiting plugins) and join it.
   void stopStepThread();
 
-  /// @brief Ask every relocalization plugin to abandon a running tryRelocalize(), so that stopping
-  ///        does not wait for a long attempt.
+  /// @brief Ask every relocalization plugin to abandon a running tryRelocalize().
   void cancelRelocalization();
 
-  /// @brief Wall-clock watchdog for the ROS-time tick: warn and keep slam/status alive while ROS time
-  ///        stands still (use_sim_time without /clock, paused or finished bag).
+  /// @brief Wall-clock timer callback: warn and keep publishing slam/status while ROS time stands still
+  ///        (use_sim_time without /clock, a paused or finished bag).
   void tickWatchdog();
 
   /**
@@ -197,14 +158,13 @@ private:
   void checkStateCreators(const std::vector<TickInput::State> & states);
 
   /**
-   * @brief Execute one tracking iteration: poll factor plugins for new
-   *        factors/states, optimize the graph, update keyframes, and publish.
-   * @param timestamp Current ROS time in seconds.
+   * @brief One tracking iteration: poll factor plugins, optimize, update keyframes, publish.
+   * @param timestamp Current ROS time in s.
    * @return True if states or factors were committed to the graph (onOptimizationComplete ran).
    */
   bool handleTracking(double timestamp);
 
-  /// @brief Poll every factor plugin's trackingLost() and update tracking_lost_ (logged on change).
+  /// @brief Poll every factor plugin's trackingLost() and update tracking_lost_.
   void updateTrackingHealth(double timestamp);
 
   /**
@@ -215,15 +175,11 @@ private:
   bool relocalizeIfLost(double timestamp);
 
   /**
-   * @brief Transition into the TRACKING state.
-   *
-   * Starts a session in this order: empty graph, state keys above every key in the map, plugins
-   * notified through onTrackingBegin(), then state TRACKING.
-   * @param start Initial pose and how it was obtained (reported on slam/status).
+   * @brief Start a tracking session in this order: empty graph, state keys above every key in the map,
+   *        onTrackingBegin() on every plugin, then state TRACKING.
+   * @param start Initial pose and how it was obtained, reported on slam/status.
    */
   void beginTracking(const TrackingStart & start);
-
-  // ---- Publishing ----
 
   /**
    * @brief Current best pose and the sensor time it refers to.
@@ -234,7 +190,6 @@ private:
    */
   std::optional<LockFreePose::Stamped> getCurrentPose() const;
 
-  /// @brief Publish a SlamStatus message with current graph/plugin stats.
   void publishStatus();
 
   /**
@@ -246,66 +201,45 @@ private:
    */
   void publishOutputs(bool only_if_changed);
 
-  /// @brief Publish a pose on slam/pose in the map frame.
   void publishPose(const gtsam::Pose3 & pose, const rclcpp::Time & stamp);
 
-  /**
-   * @brief Publish a pose as an Odometry message.
-   * @note Diagonal covariance is populated from the odom_pose_cov_ parameter.
-   */
+  /// @brief Publish on slam/odometry with the diagonal covariance odom_pose_cov_.
   void publishOdometry(const gtsam::Pose3 & pose, const rclcpp::Time & stamp);
 
   /// @brief Resolved autosave path ("" when autosave has nowhere to write).
   std::string autosavePath() const;
 
-  /// @brief Start the map.autosave_period timer, if autosave is on.
   void startPeriodicAutosave();
 
   /**
    * @brief While TRACKING: call every factor plugin's flush(), then run one tracking step that commits
    *        what they hold. Caller holds tick_mtx_.
-   * @param wait False on the way out: neither flush() nor the wait for latch data.
+   * @param wait False during shutdown: skip flush() and the wait for latch data.
    */
   void flushLocked(bool wait = true);
 
-  // ---- Services ----
-
-  /**
-   * @brief Service callback to save the current map to disk.
-   * @param request Contains an optional filepath; falls back to map_save_directory_.
-   * @param response Populated with success flag and message.
-   */
+  /// @brief slam/save_map: save to the request's filepath, or map_save_directory_ when it is empty.
   void saveMapCallback(
     const std::shared_ptr<eidos_msgs::srv::SaveMap::Request> request,
     std::shared_ptr<eidos_msgs::srv::SaveMap::Response> response);
 
-  /**
-   * @brief Service callback to load a map from disk.
-   *
-   * Only accepted while the node is inactive. The map becomes the prior map of the next activation and of
-   * later ones, instead of map.load_path.
-   * @param request Contains the filepath to load from.
-   * @param response Populated with success flag, keyframe count and message.
-   */
+  /// @brief slam/load_map: accepted only while the node is inactive. The map becomes the prior map of
+  ///        this and later activations, instead of map.load_path.
   void loadMapCallback(
     const std::shared_ptr<eidos_msgs::srv::LoadMap::Request> request,
     std::shared_ptr<eidos_msgs::srv::LoadMap::Response> response);
 
-  // ---- Core components ----
   StepScheduler step_scheduler_;  ///< Declared before registry_: the plugins hold a pointer to it.
   GraphOptimizer graph_optimizer_;
   InitSequencer init_sequencer_;
   MapManager map_manager_;
   PluginRegistry registry_;
 
-  // ---- TF buffer (shared with plugins for extrinsic lookups) ----
-  std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
+  std::shared_ptr<tf2_ros::Buffer> tf_buffer_;  ///< Shared with the plugins.
   std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
 
-  // ---- State ----
   std::atomic<SlamState> state_{SlamState::INITIALIZING};
 
-  // ---- SLAM timer ----
   rclcpp::TimerBase::SharedPtr slam_timer_;
   rclcpp::TimerBase::SharedPtr watchdog_timer_;  ///< Wall clock; ros_time / on_data only.
   rclcpp::CallbackGroup::SharedPtr slam_callback_group_;
@@ -316,26 +250,22 @@ private:
   std::chrono::steady_clock::time_point last_tick_wall_;  ///< End of the last periodic tick (tick_mtx_).
   rclcpp::Clock steady_clock_{RCL_STEADY_TIME};  ///< For throttling logs while ROS time stands still.
 
-  // ---- Publishers ----
   rclcpp_lifecycle::LifecyclePublisher<eidos_msgs::msg::SlamStatus>::SharedPtr status_pub_;
   rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
   rclcpp_lifecycle::LifecyclePublisher<geometry_msgs::msg::PoseStamped>::SharedPtr pose_pub_;
 
-  // ---- Services ----
   rclcpp::Service<eidos_msgs::srv::SaveMap>::SharedPtr save_map_srv_;
   rclcpp::Service<eidos_msgs::srv::LoadMap>::SharedPtr load_map_srv_;
 
-  // ---- Last published output (SLAM thread) ----
   bool has_published_{false};
   int64_t last_published_stamp_ns_{0};
   gtsam::Pose3 last_published_pose_;
 
-  // ---- Status reporting (SLAM thread) ----
   TrackingStart tracking_start_;  ///< How the current tracking session started.
   bool last_loop_closure_{false};  ///< Whether the latest optimization included a loop closure.
   uint64_t optimization_failures_{0};  ///< ISAM2 updates that threw and were rolled back.
   uint64_t dropped_factors_{0};  ///< Factors dropped because they named a key not in the graph.
-  uint64_t tick_exceptions_{0};  ///< Exceptions caught at the top of tick().
+  uint64_t tick_exceptions_{0};  ///< Exceptions caught in tick().
   std::string last_error_;  ///< Message of the latest optimization failure or tick exception.
   uint64_t bridged_states_{0};  ///< New states linked to the graph by a weak fallback factor.
   uint64_t graph_resets_{0};  ///< Failed updates after which the graph restarted empty.
@@ -347,21 +277,17 @@ private:
   double process_rss_mb_{0.0};  ///< Process resident memory at the same refresh.
   std::chrono::steady_clock::time_point last_memory_refresh_{};
 
-  // ---- State creators ----
   std::set<std::string> declared_state_creators_;  ///< Plugins whose createsStates() is true.
   std::set<std::string> seen_state_creators_;  ///< Plugins that created a state since configure.
 
-  // ---- Session ----
   bool anchor_next_state_{false};  ///< The next new state is the session's first: give it the prior.
   gtsam::SharedNoiseModel anchor_noise_;  ///< Prior on a session's first state (prior.pose_cov).
 
-  // ---- Cross-plugin state bridging ----
   gtsam::Key last_state_key_{0};
   double last_state_ts_{0.0};
   std::string last_state_owner_;
   bool has_last_state_{false};
 
-  // ---- Parameters ----
   TickMode tick_mode_{TickMode::ROS_TIME};
   double on_data_latch_timeout_{0.2};  ///< s of ROS time a requested step waits for readyForLatch().
   bool allow_multiple_state_creators_{false};

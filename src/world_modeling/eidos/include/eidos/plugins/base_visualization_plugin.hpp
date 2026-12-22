@@ -35,38 +35,26 @@ class MapManager;
 /**
  * @brief Base class for read-only visualization plugins.
  *
- * Each visualization plugin runs on its own timer and callback group,
- * reading optimized values from an AtomicSlot on the GraphOptimizer (lock-free).
- * Plugins never block each other — each ticks independently.
- *
- * Subclasses implement render() to publish RViz messages.
- * The base class handles the timer lifecycle.
+ * Each plugin calls render() from its own wall timer in its own callback group, so plugins do not block
+ * each other. The base class owns the timer.
  */
 class VisualizationPlugin
 {
 public:
   virtual ~VisualizationPlugin() = default;
 
-  /// @brief Get the plugin instance name (as configured in YAML).
-  /// @return Reference to the plugin name string.
+  /// @brief Plugin instance name from the YAML configuration.
   const std::string & getName() const
   {
     return name_;
   }
 
   /**
-   * @brief Framework entry point: stores shared resources, creates the render timer,
-   *        then calls onInitialize().
-   *
-   * Called exactly once by EidosNode during plugin loading. The timer starts
-   * cancelled; activate() enables it. Subclasses must NOT override this.
-   *
-   * @param name Plugin instance name from YAML configuration.
-   * @param node Shared pointer to the lifecycle node (for creating pubs/params).
-   * @param tf TF buffer for extrinsic lookups. Non-owning pointer, must outlive plugin.
-   * @param map_manager Pointer to the shared keyframe/map data store. Non-owning.
-   * @param values_slot Lock-free slot for reading GraphOptimizer's latest optimized GTSAM Values.
-   * @param rate_hz Desired render frequency in Hz.
+   * @brief Store the shared resources, create the render timer cancelled, then call onInitialize().
+   *        PluginRegistry calls it once per plugin.
+   * @param tf Not owned; outlives the plugin.
+   * @param map_manager Not owned; outlives the plugin.
+   * @param values_slot GraphOptimizer's latest optimized values.
    */
   void initialize(
     const std::string & name,
@@ -88,37 +76,21 @@ public:
       std::chrono::duration_cast<std::chrono::nanoseconds>(period),
       std::bind(&VisualizationPlugin::tick, this),
       callback_group_);
-    timer_->cancel();  // starts inactive, activate() enables it
+    timer_->cancel();
 
     onInitialize();
   }
 
-  /**
-   * @brief Called once after initialize() stores shared resources and creates the timer.
-   *
-   * Implementations MUST declare ROS parameters and create publishers here.
-   * Declare parameters with declareParameterOnce() (see FactorPlugin::onInitialize()).
-   */
+  /// @brief Declare parameters with declareParameterOnce() and create publishers. Called once, from
+  ///        initialize(). Same rules as FactorPlugin::onInitialize().
   virtual void onInitialize() = 0;
 
-  /**
-   * @brief Enable the render timer and transition to the active state.
-   *
-   * Resets the wall timer so tick() begins firing at the configured rate,
-   * then calls onActivate() for subclass-specific activation logic.
-   */
   void activate()
   {
     timer_->reset();
     onActivate();
   }
 
-  /**
-   * @brief Cancel the render timer and transition to the inactive state.
-   *
-   * Stops the wall timer so tick() no longer fires, then calls onDeactivate()
-   * for subclass-specific cleanup.
-   */
   void deactivate()
   {
     timer_->cancel();
@@ -135,43 +107,35 @@ public:
   }
 
 protected:
-  /// @brief Optional hook called after the render timer is enabled.
+  /// @brief Called after the render timer is enabled.
   virtual void onActivate()
   {}
 
-  /// @brief Optional hook called after the render timer is cancelled.
+  /// @brief Called after the render timer is cancelled.
   virtual void onDeactivate()
   {}
 
-  /// @brief Optional hook: release what can still call into the subclass (see FactorPlugin::onCleanup()).
+  /// @brief Release what can still call into the subclass. Same rules as FactorPlugin::onCleanup().
   virtual void onCleanup()
   {}
 
   /**
-   * @brief Publish visualization messages to RViz.
-   *
-   * Called at the configured rate by the internal timer. Subclasses MUST
-   * implement this to convert optimized values and/or MapManager data into
-   * publishable ROS messages.
-   *
-   * @param optimized_values Latest optimized GTSAM Values from ISAM2, or
-   *        empty Values in localization mode (where no ISAM2 exists).
-   * @note In localization mode, use MapManager directly for pose data.
+   * @brief Publish the visualization. Called by the render timer.
+   * @param optimized_values Latest optimized values; empty before the first optimization, and in
+   *        localization, where the graph holds no state. Read poses from MapManager then.
    */
   virtual void render(const gtsam::Values & optimized_values) = 0;
 
-  std::string name_;  ///< Plugin instance name (from YAML).
-  rclcpp_lifecycle::LifecycleNode::SharedPtr node_;  ///< ROS2 node handle.
-  tf2_ros::Buffer * tf_ = nullptr;  ///< TF lookup buffer (non-owning).
-  rclcpp::CallbackGroup::SharedPtr callback_group_;  ///< Dedicated callback group for render timer.
-  MapManager * map_manager_ = nullptr;  ///< Keyframe/map data store (non-owning).
+  std::string name_;
+  rclcpp_lifecycle::LifecycleNode::SharedPtr node_;
+  tf2_ros::Buffer * tf_ = nullptr;
+  rclcpp::CallbackGroup::SharedPtr callback_group_;  ///< Group of the render timer.
+  MapManager * map_manager_ = nullptr;
 
 private:
   void tick()
   {
     auto values = values_slot_->load();
-    // Render even without optimized values (localization mode has no ISAM2).
-    // Pass empty Values if slot is null — render() uses MapManager poses.
     static const gtsam::Values empty_values;
     render(values ? *values : empty_values);
   }

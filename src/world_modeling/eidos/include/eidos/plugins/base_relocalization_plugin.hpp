@@ -33,14 +33,12 @@ namespace eidos
 
 class MapManager;
 
-/**
- * @brief Result of a successful relocalization attempt.
- */
+/// @brief Result of a successful relocalization attempt.
 struct RelocalizationResult
 {
-  gtsam::Pose3 pose;  ///< Relocalized pose in map frame.
-  double fitness_score;  ///< GICP fitness score (lower is better).
-  int matched_keyframe_index;  ///< Index of the best-matching prior map keyframe.
+  gtsam::Pose3 pose;  ///< Pose in the map frame.
+  double fitness_score;  ///< Registration fitness; lower is better.
+  int matched_keyframe_index;  ///< Cloud index of the best-matching prior map keyframe.
   /// Sensor time (s) at which the vehicle was at `pose`: the scan's, or a later one if it has not moved since.
   /// Factor plugins receive it in TrackingStart::pose_stamp and can bridge a few tenths of a second of
   /// driving, not more. After a longer search, repeat the match on a newer scan before returning, unless the
@@ -48,34 +46,23 @@ struct RelocalizationResult
   std::optional<double> stamp;
 };
 
-/**
- * @brief Base class for relocalization plugins.
- *
- * Multiple relocalization plugins can be loaded; the first to succeed wins.
- */
+/// @brief Base class for plugins that place the vehicle in a prior map. Of several loaded plugins, the
+///        first to succeed wins.
 class RelocalizationPlugin
 {
 public:
   virtual ~RelocalizationPlugin() = default;
 
-  /// @brief Get the plugin instance name (as configured in YAML).
-  /// @return Reference to the plugin name string.
+  /// @brief Plugin instance name from the YAML configuration.
   const std::string & getName() const
   {
     return name_;
   }
 
   /**
-   * @brief Framework entry point: stores shared resources, then calls onInitialize().
-   *
-   * Called exactly once by EidosNode during plugin loading. Subclasses must NOT
-   * override this — use onInitialize() for plugin-specific setup.
-   *
-   * @param name Plugin instance name from YAML configuration.
-   * @param node Shared pointer to the lifecycle node (for creating subs/pubs/params).
-   * @param tf TF buffer for extrinsic lookups. Non-owning pointer, must outlive plugin.
-   * @param callback_group Dedicated callback group for this plugin's subscriptions.
-   * @param map_manager Pointer to the shared keyframe/map data store. Non-owning.
+   * @brief Store the shared resources, then call onInitialize(). PluginRegistry calls it once per plugin.
+   * @param tf Not owned; outlives the plugin.
+   * @param map_manager Not owned; outlives the plugin.
    */
   void initialize(
     const std::string & name,
@@ -92,44 +79,24 @@ public:
     onInitialize();
   }
 
-  /**
-   * @brief Called once after initialize() stores shared resources.
-   *
-   * Implementations MUST declare ROS parameters, create subscriptions, and
-   * perform any one-time setup here. Declare parameters with declareParameterOnce()
-   * (see FactorPlugin::onInitialize()).
-   */
+  /// @brief Declare parameters with declareParameterOnce() and create subscriptions. Called once, from
+  ///        initialize(). Same rules as FactorPlugin::onInitialize().
   virtual void onInitialize() = 0;
 
-  /**
-   * @brief Transition the plugin to the active state.
-   *
-   * Implementations MUST enable subscriptions and internal processing.
-   */
   virtual void activate() = 0;
 
-  /**
-   * @brief Transition the plugin to the inactive state.
-   *
-   * Implementations MUST stop publishing and disable internal processing.
-   * Never overlaps tryRelocalize(). Callbacks that start later must return at once (same rules as
-   * FactorPlugin::deactivate()).
-   */
+  /// @brief Stop publishing and processing. Never overlaps tryRelocalize(). Same rules as
+  ///        FactorPlugin::deactivate().
   virtual void deactivate() = 0;
 
-  /// @brief Release everything that can still call into this plugin (same rules as
-  ///        FactorPlugin::onCleanup()).
+  /// @brief Release everything that can still call into this plugin. Same rules as FactorPlugin::onCleanup().
   virtual void onCleanup()
   {}
 
   /**
-   * @brief Attempt relocalization against the prior map.
-   *
-   * Called periodically by EidosNode while in RELOCALIZING state. Multiple
-   * relocalization plugins may be loaded; the first to return a result wins.
-   *
-   * @param timestamp Current SLAM cycle timestamp (seconds).
-   * @return RelocalizationResult if a valid pose was found, std::nullopt otherwise.
+   * @brief Try to place the vehicle in the prior map. Called every periodic tick while RELOCALIZING.
+   * @param timestamp Current ROS time of the tick, in s.
+   * @return std::nullopt if no pose was found.
    */
   virtual std::optional<RelocalizationResult> tryRelocalize(double timestamp) = 0;
 
@@ -137,23 +104,23 @@ public:
    * @brief Whether tryRelocalize() could place the vehicle with the data arriving now.
    *
    * Asked while TRACKING, once tracking has been lost for tracking_lost_relocalize_after seconds: the node
-   * returns to RELOCALIZING only if some plugin says yes. Return false while a required input is missing
-   * (e.g. no usable GPS fix lately), and therefore watch that input whenever active. Must not block.
+   * returns to RELOCALIZING only if some plugin says yes. Return false while a required input is missing,
+   * such as a recent usable GPS fix, and therefore watch that input whenever active. Must not block.
    */
   virtual bool canRelocalize() const
   {
     return true;
   }
 
-  /// @brief Report settings that contradict how the node is being started (see
-  ///        FactorPlugin::checkConfiguration()).
+  /// @brief Report settings that contradict how the node is being started. See
+  ///        FactorPlugin::checkConfiguration().
   virtual std::vector<std::string> checkConfiguration(bool /*prior_map_loaded*/) const
   {
     return {};
   }
 
   /**
-   * @brief Tracking begins, for whatever reason: tryRelocalize() is not called until the next
+   * @brief Tracking begins, with or without a relocalization: tryRelocalize() is not called until the next
    *        onRelocalizationBegin().
    *
    * Stop background searches and release memory held only for relocalization. Runs inside the SLAM tick: do
@@ -168,7 +135,7 @@ public:
    * Called after activate() when a prior map is loaded, and again when tracking was lost. Restart what
    * onRelocalizationEnd() stopped. Runs inside the SLAM tick: do not block.
    *
-   * @param last_pose Last trusted map-frame pose when tracking was lost (wrong by the distance driven since);
+   * @param last_pose Last trusted map-frame pose when tracking was lost, off by the distance driven since;
    *        std::nullopt on activation.
    */
   virtual void onRelocalizationBegin(const std::optional<gtsam::Pose3> & /*last_pose*/)
@@ -198,11 +165,11 @@ public:
   }
 
 protected:
-  std::string name_;  ///< Plugin instance name (from YAML).
-  rclcpp_lifecycle::LifecycleNode::SharedPtr node_;  ///< ROS2 node handle.
-  tf2_ros::Buffer * tf_ = nullptr;  ///< TF lookup buffer (non-owning).
-  rclcpp::CallbackGroup::SharedPtr callback_group_;  ///< Dedicated callback group.
-  MapManager * map_manager_ = nullptr;  ///< Keyframe/map data store (non-owning).
+  std::string name_;
+  rclcpp_lifecycle::LifecycleNode::SharedPtr node_;
+  tf2_ros::Buffer * tf_ = nullptr;
+  rclcpp::CallbackGroup::SharedPtr callback_group_;
+  MapManager * map_manager_ = nullptr;
 
 private:
   std::atomic<bool> cancel_requested_{false};

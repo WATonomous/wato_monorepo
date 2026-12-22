@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// When the EidosNode runs a tracking step, and what it checks around one.
-
 #include <algorithm>
 #include <chrono>
 #include <functional>
@@ -126,9 +124,6 @@ void EidosNode::step(bool periodic)
     if (tracking) {
       updateTrackingHealth(timestamp);
       if (!relocalizeIfLost(timestamp)) {
-        // A step that serves a request also delivers what its own commit produced before the waiting
-        // plugin goes on. Leaving that to the next periodic tick would make the result depend on the
-        // tick's phase against the data.
         pollWithFollowUps(
           [&]() { return handleTracking(timestamp); }, step_scope.servesRequest() ? kStepFollowUpPolls : 0);
       }
@@ -289,7 +284,7 @@ void EidosNode::waitForLatchData(double stamp)
   const FactorPlugin * waiting = not_ready();
   if (waiting == nullptr) return;
 
-  // Plus a wall-clock cap, in case ROS time stands still (paused or finished bag).
+  // Plus a wall-clock cap, in case ROS time stands still, as with a paused or finished bag.
   const double ros_deadline = now().seconds() + on_data_latch_timeout_;
   const auto wall_deadline =
     std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(

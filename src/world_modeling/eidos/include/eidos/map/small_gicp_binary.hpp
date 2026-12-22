@@ -27,26 +27,15 @@ namespace eidos::formats
 {
 
 /**
- * @brief Format for small_gicp::PointCloud::Ptr.
+ * @brief Format for small_gicp::PointCloud::Ptr: a uint64 point count, then the points as packed
+ *        Eigen::Vector4d, 32 bytes per point.
  *
- * Serializes as: uint64 num_points + packed Eigen::Vector4d array (32 bytes per point).
- * Only stores point positions — normals/covariances are recomputed after deserialization
- * by the consumer if needed (via small_gicp::preprocess_points).
+ * Only the points are stored. A consumer that needs normals or covariances recomputes them, for example
+ * with small_gicp::preprocess_points. A null or empty cloud serializes to no bytes.
  */
 class SmallGicpBinary : public Format
 {
 public:
-  /**
-   * @brief Serialize a small_gicp point cloud to bytes.
-   *
-   * Wire format: uint64_t point count, followed by packed Eigen::Vector4d
-   * (32 bytes per point: x, y, z, w).
-   *
-   * @param data std::any containing a small_gicp::PointCloud::Ptr.
-   * @return Byte buffer, or empty if the cloud is null/empty.
-   * @note Only positions are serialized. Normals and covariances must be
-   *       recomputed after deserialization if needed.
-   */
   std::vector<uint8_t> serialize(const std::any & data) override
   {
     auto cloud = std::any_cast<small_gicp::PointCloud::Ptr>(data);
@@ -63,12 +52,6 @@ public:
     return buf;
   }
 
-  /**
-   * @brief Deserialize bytes into a small_gicp point cloud.
-   * @param bytes Buffer previously produced by serialize().
-   * @return std::any containing small_gicp::PointCloud::Ptr with only `points` filled, or empty
-   *         std::any if the buffer is malformed.
-   */
   std::any deserialize(const std::vector<uint8_t> & bytes) override
   {
     if (bytes.size() < sizeof(uint64_t)) return std::any{};

@@ -22,22 +22,15 @@ namespace eidos
 {
 
 /**
- * @brief Single-writer, multi-reader slot for large payloads.
+ * @brief Thread-safe slot for a large value such as gtsam::Values.
  *
- * Writer swaps in a new immutable shared_ptr. Readers get the latest snapshot.
- * Uses a spinlock-weight mutex (the critical section is just a pointer swap).
- *
- * Use for: gtsam::Values, or any type too large for a seqlock copy.
+ * store() swaps in a new immutable shared_ptr; load() returns the latest one. The mutex guards only the
+ * pointer swap.
  */
 template <typename T>
 class AtomicSlot
 {
 public:
-  /**
-   * @brief Store a new value by moving it into an immutable shared_ptr.
-   * @param value The value to store (moved from).
-   * @note Thread-safe. The critical section is a single pointer swap.
-   */
   void store(T && value)
   {
     auto ptr = std::make_shared<const T>(std::move(value));
@@ -45,11 +38,6 @@ public:
     data_ = std::move(ptr);
   }
 
-  /**
-   * @brief Store a new value by copying it into an immutable shared_ptr.
-   * @param value The value to store (copied).
-   * @note Thread-safe. The critical section is a single pointer swap.
-   */
   void store(const T & value)
   {
     auto ptr = std::make_shared<const T>(value);
@@ -57,21 +45,13 @@ public:
     data_ = std::move(ptr);
   }
 
-  /**
-   * @brief Load the latest snapshot.
-   * @return Shared pointer to the stored immutable value, or nullptr if empty.
-   * @note Thread-safe. Callers share ownership of the returned snapshot.
-   */
+  /// @return The latest value, or nullptr if empty.
   std::shared_ptr<const T> load() const
   {
     std::lock_guard<std::mutex> lock(mtx_);
     return data_;
   }
 
-  /**
-   * @brief Clear the stored value, resetting the slot to empty.
-   * @note Thread-safe.
-   */
   void clear()
   {
     std::lock_guard<std::mutex> lock(mtx_);

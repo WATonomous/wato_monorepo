@@ -26,9 +26,8 @@ namespace eidos
 
 /**
  * @brief The newest session's autosave file: map.autosave_path, else <save_path stem>.autosave<ext>
- *        next to map.save_path (never map.save_path itself: that file may be the map localization
- *        loads).
- * @return "" when both are empty (autosave has nowhere to write).
+ *        next to map.save_path. Never map.save_path itself, which may be the map localization loads.
+ * @return "" when both are empty.
  */
 inline std::string autosaveBasePath(const std::string & autosave_path, const std::string & save_path)
 {
@@ -48,12 +47,12 @@ inline std::string olderAutosavePath(const std::string & base, int index)
 
 /**
  * @brief Make room for a new session's autosave at base, so that at most `keep` session files
- *        exist: base (the newest) and olderAutosavePath(base, 1 .. keep-1).
+ *        exist: base, the newest, and olderAutosavePath(base, 1 .. keep-1).
  *
- * Deletes every older file beyond that (also leftovers from a larger keep), moves .n to .n+1 and base
- * to .1, and deletes <base>.bak. Does nothing when base does not exist or keep <= 1 (the new save then
- * replaces base).
- * @return Problems met, one message each; the rotation goes on past them.
+ * Deletes every older file beyond that, also leftovers from a larger keep, moves .n to .n+1 and base
+ * to .1, and deletes <base>.bak. Does nothing when base does not exist or keep <= 1; the new save then
+ * replaces base.
+ * @return One message per problem; the rotation goes on past them.
  */
 inline std::vector<std::string> rotateAutosaves(const std::string & base, int keep)
 {
@@ -66,7 +65,7 @@ inline std::vector<std::string> rotateAutosaves(const std::string & base, int ke
     ec.clear();
   };
 
-  // Files at or beyond the oldest index kept: <stem>.<n><ext> with n >= keep-1
+  // <stem>.<n><ext> with n >= keep-1
   const fs::path base_path(base);
   const fs::path dir = base_path.parent_path().empty() ? fs::path(".") : base_path.parent_path();
   const std::string prefix = base_path.stem().string() + ".";

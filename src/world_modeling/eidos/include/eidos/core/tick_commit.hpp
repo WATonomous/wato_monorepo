@@ -36,22 +36,17 @@ namespace eidos
 
 class FactorPlugin;
 
-/**
- * @brief Everything the factor plugins delivered in one SLAM tick, before it enters the graph.
- *
- * Plain data from collectTick() to commitTick(), so the commit logic can be tested without plugins.
- */
+/// @brief What the factor plugins delivered in one SLAM tick, passed from collectTick() to commitTick().
 struct TickInput
 {
-  /// Where a factor came from. Decides which fallback attempt still includes it.
+  /// Where a factor came from; decides which fallback attempt still includes it.
   enum class Role
   {
-    CREATOR,  ///< In a state creator's own result (its chain; kept by the creators-only retry).
+    CREATOR,  ///< In a state creator's own result. The creators-only retry keeps it.
     LATCHED,  ///< From latchFactor() for one of this tick's new states.
-    STANDALONE  ///< From produceFactor() without a timestamp (e.g. a loop closure).
+    STANDALONE  ///< From produceFactor() without a timestamp, such as a loop closure.
   };
 
-  /// One factor with its provenance.
   struct Factor
   {
     gtsam::NonlinearFactor::shared_ptr factor;
@@ -61,21 +56,19 @@ struct TickInput
     bool correction = false;  ///< The result it came in was flagged correction.
   };
 
-  /// One new state.
   struct State
   {
     gtsam::Key key;
     double timestamp = 0.0;
     std::string owner;  ///< Plugin that created it.
-    gtsam::Pose3 initial;  ///< Initial estimate (the creator's value, else the node's fallback).
+    gtsam::Pose3 initial;  ///< The creator's initial estimate, else the node's fallback.
   };
 
   std::vector<State> states;  ///< New states, in time order.
   std::vector<Factor> factors;  ///< Every factor of the tick.
-  gtsam::Values values;  ///< Initial values of other new variables (e.g. bias keys). State keys are ignored.
+  gtsam::Values values;  ///< Initial values of other new variables, such as bias keys. State keys are ignored.
 };
 
-/// Result of collectTick().
 struct CollectedTick
 {
   TickInput input;
@@ -84,17 +77,17 @@ struct CollectedTick
 };
 
 /**
- * @brief Poll the factor plugins for one tracking step (before commitTick()).
+ * @brief Poll the factor plugins for one tracking step, before commitTick().
  *
  * - Calls every plugin's produceFactor() once, in plugin order, with the next free state key. A result
- *   with a timestamp creates a state (so keys follow plugin order); one without is standalone (e.g. a
- *   loop closure).
+ *   with a timestamp creates a state, so keys follow plugin order. A result without one is standalone,
+ *   such as a loop closure.
  * - Then, for each new state in time order: its initial estimate, its creator's factors, and every
  *   plugin's latchFactor() result.
  *
  * @param fallback_pose Initial estimate for a state whose creator gives none, or a non-finite one.
- * @param before_latch Runs for each state right before its latches (tick_mode on_data waits there until
- *        the plugins are readyForLatch()).
+ * @param before_latch Runs for each state right before its latchFactor() calls. tick_mode on_data waits
+ *        there until the plugins are readyForLatch().
  */
 CollectedTick collectTick(
   const std::vector<std::shared_ptr<FactorPlugin>> & plugins,
@@ -107,9 +100,9 @@ CollectedTick collectTick(
 struct TickPolicy
 {
   bool anchor_due = false;  ///< The first new state starts a session: give it the anchor prior.
-  gtsam::SharedNoiseModel anchor_noise;  ///< Noise of the anchor prior (prior.pose_cov).
-  gtsam::SharedNoiseModel bridge_noise;  ///< Noise of a fallback bridge (weak).
-  std::optional<gtsam::Key> last_state;  ///< Newest state already in the graph (origin of a bridge).
+  gtsam::SharedNoiseModel anchor_noise;  ///< prior.pose_cov.
+  gtsam::SharedNoiseModel bridge_noise;
+  std::optional<gtsam::Key> last_state;  ///< Newest state already in the graph, the origin of a bridge.
   int update_iterations = 1;
   int correction_iterations = 0;
   int loop_closure_iterations = 0;
@@ -121,23 +114,23 @@ struct TickOutcome
   /// Which factor set entered the graph.
   enum class Commit
   {
-    NONE,  ///< Nothing entered the graph.
-    ALL,  ///< Every factor of the tick (minus those naming unknown keys).
-    CREATORS,  ///< Only the state creators' own factors (latched / standalone ones were dropped).
+    NONE,
+    ALL,  ///< Every factor of the tick except those naming unknown keys.
+    CREATORS,  ///< Only the state creators' own factors.
     BRIDGES  ///< Only fallback bridges: each new state linked to the one before it.
   };
 
   /// Optimized values after the update that entered the graph; nullopt if nothing did.
   std::optional<gtsam::Values> optimized;
   Commit committed = Commit::NONE;
-  gtsam::NonlinearFactorGraph factors;  ///< Factors that entered the graph (incl. the core's own).
-  std::vector<std::string> owners;  ///< Owner per entry of factors ("prior" / "bridge" for the core's).
+  gtsam::NonlinearFactorGraph factors;  ///< Factors that entered the graph, including the core's own.
+  std::vector<std::string> owners;  ///< Owner per entry of factors; "prior" or "bridge" for the core's.
   bool loop_closure = false;  ///< A factor flagged loop_closure entered the graph.
   bool correction = false;  ///< A factor flagged correction entered the graph.
-  bool anchored = false;  ///< A prior on a new state (the session anchor) entered the graph.
+  bool anchored = false;  ///< The session anchor prior on a new state entered the graph.
   bool nothing_to_commit = false;  ///< No new state and no usable factor: the graph was not touched.
   bool graph_cleared = false;  ///< A rollback could not rebuild the previous graph; it restarted empty.
-  std::size_t bridged_states = 0;  ///< New states that only a fallback bridge connects (committed update).
+  std::size_t bridged_states = 0;  ///< New states of the committed update that only a bridge connects.
   std::vector<std::string> errors;  ///< Message of each failed attempt, in order.
   std::vector<std::pair<std::string, gtsam::Key>> dropped;  ///< (owner, missing key) per dropped factor.
 };

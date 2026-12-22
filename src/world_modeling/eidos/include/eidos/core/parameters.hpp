@@ -27,13 +27,12 @@ namespace eidos
 /**
  * @brief Declare a ROS parameter unless it is already declared, and return its value.
  *
- * Plain declare_parameter() throws on a parameter that an earlier configure declared (lifecycle
- * cleanup -> configure, or a retry). Plugins are created anew by every configure, so they must declare
- * their parameters with this in onInitialize().
+ * declare_parameter() throws on a parameter that an earlier configure declared, after a lifecycle
+ * cleanup or a failed configure. Every configure creates the plugins anew, so they must declare their
+ * parameters with this in onInitialize().
  *
- * @param node Raw or shared pointer to an rclcpp / rclcpp_lifecycle node.
+ * @param node Raw or shared pointer to an rclcpp or rclcpp_lifecycle node.
  * @param name Fully qualified parameter name.
- * @param default_value Value used when the parameter has no override.
  */
 template <typename NodeT, typename ParameterT>
 ParameterT declareParameterOnce(const NodeT & node, const std::string & name, const ParameterT & default_value)
@@ -50,13 +49,9 @@ std::string declareParameterOnce(const NodeT & node, const std::string & name, c
 }
 
 /**
- * @brief Check a list of noise values (variances or standard deviations) read from a parameter.
- *
- * @param name Parameter name, for the message.
- * @param values The values read.
- * @param expected_size Required number of entries.
- * @param layout Order and unit of the entries, for the message (e.g.
- *        "[x, y, z, roll, pitch, yaw] variances in m^2 and rad^2").
+ * @brief Check noise values, variances or standard deviations, read from parameter name.
+ * @param layout Order and unit of the entries, for the message, for example
+ *        "[x, y, z, roll, pitch, yaw] variances in m^2 and rad^2".
  * @throws std::invalid_argument unless values has expected_size entries, each finite and > 0.
  */
 inline void validateNoiseValues(
@@ -80,9 +75,9 @@ inline void validateNoiseValues(
  * @brief declareParameterOnce() for a noise vector, checked with validateNoiseValues().
  *
  * Call it from onInitialize(): PluginRegistry turns the exception into a configure failure that names
- * the parameter, instead of a malformed noise model surfacing later as a GTSAM error.
+ * the parameter.
  *
- * @param default_value Default values; also fixes the required size.
+ * @param default_value Default values; its size is the required size.
  * @param layout Order and unit of the entries, for the error message.
  * @throws std::invalid_argument if the configured value is malformed.
  */
@@ -95,20 +90,19 @@ std::vector<double> declareNoiseParameter(
   return values;
 }
 
-/// @brief Configured parameters that nothing declared, split by what they most likely are.
+/// @brief Configured parameters that nothing declared.
 struct UnusedParameters
 {
-  std::vector<std::string> unknown;  ///< Keys of no unloaded plugin block: misspelled or obsolete.
-  std::map<std::string, std::size_t> unloaded_blocks;  ///< Configured plugin block not loaded -> its key count.
+  std::vector<std::string> unknown;  ///< Keys outside every unloaded plugin block: misspelled or obsolete.
+  std::map<std::string, std::size_t> unloaded_blocks;  ///< Key count of each configured, unloaded plugin block.
 };
 
 /**
  * @brief Split the configured parameters that nothing declared.
  *
  * A block `<name>.*` whose `<name>.plugin` is configured but that no plugin list loads is expected to
- * go unused; every other key is most likely misspelled or obsolete.
+ * go unused. Every other key is likely misspelled or obsolete.
  * @param unused Configured parameter names that are not declared.
- * @param loaded_plugins Names of the loaded plugins (their blocks are never "unloaded").
  */
 inline UnusedParameters classifyUnusedParameters(
   const std::vector<std::string> & unused, const std::set<std::string> & loaded_plugins)

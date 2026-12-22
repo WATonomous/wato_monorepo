@@ -278,7 +278,7 @@ CollectedTick collectTick(
 TickOutcome commitTick(GraphOptimizer & optimizer, const TickInput & input, const TickPolicy & policy)
 {
   TickOutcome out;
-  std::map<std::size_t, gtsam::Key> dropped;  // factor index -> first unknown key it names
+  std::map<std::size_t, gtsam::Key> dropped;  // first unknown key per factor index
   bool anchor_due = policy.anchor_due;
   std::optional<gtsam::Key> last_state = policy.last_state;
 

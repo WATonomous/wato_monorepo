@@ -22,27 +22,18 @@
 namespace eidos
 {
 
-/**
- * @brief Thread-safe slot for a gtsam::Pose3, for any number of writers and readers.
- *
- * Despite its name it uses a mutex, held only to copy one pose; contention is negligible at the 10-200 Hz
- * it is used at.
- */
+/// @brief Thread-safe slot for a gtsam::Pose3, for any number of writers and readers.
 class LockFreePose
 {
 public:
-  /// A stored pose and the sensor time (s) it refers to, if its writer gave one.
+  /// A stored pose and the sensor time in s it refers to, if its writer gave one.
   struct Stamped
   {
     gtsam::Pose3 pose;
     std::optional<double> stamp;
   };
 
-  /**
-   * @brief Store a pose (safe from any thread).
-   * @param p The gtsam::Pose3 to store.
-   * @param stamp Sensor time (s) the pose refers to, if known.
-   */
+  /// @param stamp Sensor time in s the pose refers to, if known.
   void store(const gtsam::Pose3 & p, std::optional<double> stamp = std::nullopt)
   {
     std::lock_guard<std::mutex> lock(mtx_);
@@ -51,9 +42,7 @@ public:
     has_value_ = true;
   }
 
-  /**
-   * @brief Latest pose, or std::nullopt if none was stored since construction or clear().
-   */
+  /// @brief Latest pose, or std::nullopt if none was stored since construction or clear().
   std::optional<gtsam::Pose3> load() const
   {
     std::lock_guard<std::mutex> lock(mtx_);
@@ -69,7 +58,6 @@ public:
     return Stamped{pose_, stamp_};
   }
 
-  /// @brief Forget the stored pose.
   void clear()
   {
     std::lock_guard<std::mutex> lock(mtx_);
