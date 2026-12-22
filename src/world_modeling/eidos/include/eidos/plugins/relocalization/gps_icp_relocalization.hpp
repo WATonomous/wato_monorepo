@@ -77,11 +77,9 @@ GpsIcpVerdict judgeGpsIcpSeeds(
 /**
  * @brief GPS + ICP relocalization against a prior map.
  *
- * Subscribes to live GPS, LiDAR, and IMU. Uses GPS to find candidate
- * keyframes in the prior map, assembles a world-frame submap from their
- * clouds, then aligns the live LiDAR scan against that submap via GICP.
- * The init_guess comes from GPS position + IMU gravity + the IMU's absolute heading
- * (or a sweep of yaw seeds when there is none).
+ * Merges the clouds of the prior-map keyframes near the GPS fix into a map-frame submap and aligns the live
+ * scan to it with GICP. The initial guess is the GPS position, the IMU gravity and the IMU's absolute heading,
+ * or a sweep of yaw seeds without a heading.
  */
 class GpsIcpRelocalization : public RelocalizationPlugin
 {
@@ -92,7 +90,7 @@ public:
   /// @brief Declare ROS parameters, create GPS/LiDAR/IMU subscriptions.
   void onInitialize() override;
 
-  /// @brief Enable sensor subscriptions for relocalization.
+  /// @brief Enable the sensor subscriptions.
   void activate() override;
 
   /// @brief Disable sensor subscriptions.
@@ -101,8 +99,8 @@ public:
   /// @brief Release the subscriptions before EidosNode destroys the plugin.
   void onCleanup() override;
 
-  /// @brief Tracking started: stop buffering scans/IMU and free the submap and the last scan. GPS fixes
-  ///        are still kept, for canRelocalize().
+  /// @brief Tracking started: stop buffering scans and IMU samples, and free the submap and the last scan.
+  ///        GPS fixes are still kept, for canRelocalize().
   void onRelocalizationEnd() override;
 
   /// @brief Relocalization (re)starts: buffer sensor data again.
@@ -111,12 +109,10 @@ public:
   /**
    * @brief Attempt GPS + ICP relocalization against the prior map.
    *
-   * Uses the usable GPS fix nearest to the latest scan to find candidate keyframes in the prior map,
-   * assembles a world-frame submap from their clouds, then aligns the latest
-   * live LiDAR scan against it via GICP.
+   * Uses the usable GPS fix nearest to the latest scan.
    *
-   * @param timestamp Current SLAM cycle timestamp (seconds).
-   * @return RelocalizationResult if GICP converges with acceptable fitness, std::nullopt otherwise.
+   * @param timestamp Current SLAM cycle timestamp (s).
+   * @return The pose if GICP converges and passes the acceptance checks, std::nullopt otherwise.
    */
   std::optional<RelocalizationResult> tryRelocalize(double timestamp) override;
 
@@ -127,16 +123,9 @@ public:
 private:
   friend class GpsIcpRelocalizationTest;  // the tests drive the callbacks directly
 
-  /**
-   * @brief Buffer incoming GPS fixes for candidate keyframe lookup.
-   * @param msg Incoming NavSatFix message.
-   */
   void gpsCallback(const sensor_msgs::msg::NavSatFix::SharedPtr msg);
 
-  /**
-   * @brief Keep the latest LiDAR message (see preprocessScan()).
-   * @param msg Incoming PointCloud2 message.
-   */
+  /// @brief Keeps the latest scan message; tryRelocalize() preprocesses it.
   void lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
 
   /**
@@ -145,10 +134,6 @@ private:
    */
   small_gicp::PointCloud::Ptr preprocessScan(const sensor_msgs::msg::PointCloud2 & msg);
 
-  /**
-   * @brief Extract roll/pitch from IMU orientation for gravity-aligned initial guess.
-   * @param msg Incoming IMU message.
-   */
   void imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg);
 
   /// @brief Drop the latest scan, the cached submap and the hint (not the queued fixes).
@@ -313,12 +298,11 @@ private:
     const small_gicp::KdTree<small_gicp::PointCloud> & tree,
     const Eigen::Isometry3d & T_map_base) const;
 
-  // Subscriptions
   rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr gps_sub_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lidar_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
 
-  // Preprocessed submap of the last attempt, reused while its keyframe set is unchanged
+  // Preprocessed submap of the last attempt, reused while its keyframe set is unchanged.
   small_gicp::PointCloud::Ptr cached_submap_;
   std::shared_ptr<small_gicp::KdTree<small_gicp::PointCloud>> cached_submap_tree_;
   std::vector<gtsam::Key> cached_submap_keys_;
@@ -337,7 +321,6 @@ private:
   std::optional<YawHint> hint_;
   std::size_t last_yaw_seeds_ = 0;  ///< GICP seeds of the last attempt (tests)
 
-  // Buffered sensor data
   std::deque<sensor_msgs::msg::NavSatFix> gps_queue_;
   mutable std::mutex gps_lock_;
 
@@ -360,18 +343,15 @@ private:
   /// are kept whenever active.
   std::atomic<bool> armed_{false};
 
-  // base_link ← lidar TF (resolved once)
   Eigen::Isometry3d T_base_lidar_ = Eigen::Isometry3d::Identity();
   bool has_lidar_tf_ = false;
 
-  // base_link ← imu TF (resolved once)
   Eigen::Matrix3d R_base_imu_ = Eigen::Matrix3d::Identity();
   bool has_imu_tf_ = false;
 
   std::string base_link_frame_;
   std::string imu_frame_;
 
-  // Parameters
   double gps_candidate_radius_ = 30.0;  ///< Keyframes, and any accepted result, within this of the GPS position (m)
   double fitness_threshold_ = 1.0;  ///< Max GICP error per inlier to accept
   double inlier_distance_ = 0.5;  ///< Radius for the tight inlier recount (m)

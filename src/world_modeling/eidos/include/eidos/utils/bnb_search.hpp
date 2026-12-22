@@ -30,56 +30,51 @@
 namespace eidos::reloc
 {
 
-constexpr double kBnbPi = 3.14159265358979323846;  // M_PI isn't guaranteed under -std=c++17 -Wpedantic
+constexpr double kBnbPi = 3.14159265358979323846;  // M_PI is not standard C++
 
-// A scored 4-DOF pose hypothesis.
+/// A scored x, y, z, yaw pose.
 struct Hypothesis
 {
   Eigen::Vector3d translation = Eigen::Vector3d::Zero();
   double yaw = 0.0;
-  int score = 0;  // Ternary [0, hit_weight*n] under Occupancy, cell-value sum
-    // [0, 255*n] under DistanceField. See scorePoseAtLevel().
-  double normalized = 0.0;  // score / max_possible, in [0, 1], valid in both modes.
-  int hits = 0;  // Occupied-hit count (Occupancy) or non-zero-cell count (DistanceField).
-  double hit_fraction = 0.0;  // hits / query point count.
+  int score = 0;  // scorePoseAtLevel(): in [0, hit_weight * n] (Occupancy) or [0, 255 * n] (DistanceField)
+  double normalized = 0.0;  // score / max_possible, in [0, 1]
+  int hits = 0;  // occupied points (Occupancy) or points on a non-zero cell (DistanceField)
+  double hit_fraction = 0.0;  // hits / query size
 };
 
-// Tuning parameters for branchAndBound().
+/// Settings of branchAndBound().
 struct SearchConfig
 {
-  int hit_weight = 3;  // Occupied-hit weight under ScoreMode::Occupancy (raw score in [0, W*n]).
+  int hit_weight = 3;  // score of an occupied point under ScoreMode::Occupancy
   ScoreMode score_mode = ScoreMode::DistanceField;
-  // Prune children whose bound doesn't exceed best_score * prune_slack. Slack < 1.0 (vs.
-  // textbook BnB pruning at best_score) so spatially distinct runner-ups survive for the
-  // caller's NMS/uniqueness gate to compare against.
+  // Prunes children whose bound is not above best_score * prune_slack. Below 1, runner-ups at other places
+  // survive for the caller's uniqueness gate.
   double prune_slack = 0.8;
-  double nms_radius = 5.0;  // Minimum separation (m) between distinct reported solutions.
+  double nms_radius = 5.0;  // minimum distance (m) between reported solutions
   int max_solutions = 8;
-  std::size_t max_nodes = 50000000;  // Safety cap on nodes expanded.
-  // Heading gate: only coarse yaw bins whose interval overlaps this window around the root's heading are
-  // searched (yawBinAdmitted()). 0 = only the bin that contains the heading. Negative disables the gate and
-  // recovers today's full-circle seeding -- the default, so this struct is inert unless a caller
-  // opts in.
+  std::size_t max_nodes = 50000000;  // cap on nodes expanded
+  // Searches only the coarse yaw bins that overlap this window around the root's heading (yawBinAdmitted()).
+  // 0 = only the bin that contains the heading. Negative = every bin.
   double heading_tolerance_rad = -1.0;
-  bool allow_reverse_heading = true;  // Also accept bins within tolerance of heading+pi.
-  // Polled during the search; once true the search stops and returns what it has.
+  bool allow_reverse_heading = true;  // also admit bins within tolerance of heading + pi
+  // Polled during the search; once true the search returns what it has.
   const std::atomic<bool> * stop_flag = nullptr;
 };
 
-// Counters describing one branchAndBound() run.
+/// Counters of one branchAndBound() run.
 struct SearchStats
 {
   std::size_t nodes_expanded = 0;
   std::size_t nodes_pruned = 0;
   bool hit_node_cap = false;
-  std::size_t greedy_evaluations = 0;  // Scoring calls made by the pre-loop greedy dive.
-  std::size_t point_tests = 0;  // Query-point tests actually performed (post early-exit).
+  std::size_t greedy_evaluations = 0;  // scoring calls of the greedy dive
+  std::size_t point_tests = 0;  // query points scored, after early exits
   std::size_t leaves_scored = 0;
   bool stopped = false;  // by SearchConfig::stop_flag
 };
 
-// One coarsest-level starting cell for the search frontier. Caller builds the root set (e.g. a
-// trajectory corridor); this header only consumes it.
+/// A coarsest-level cell the search starts from.
 struct RootCell
 {
   int64_t ix = 0;
@@ -87,19 +82,16 @@ struct RootCell
   int64_t iz = 0;
 };
 
-// Shared yaw-discretisation math, used identically by branchAndBound() and both brute-force
-// oracles so the three can't drift apart. Yaw step at a level is sized so a full bin's rotation
-// displaces a point at max_range by about one voxel at that level's resolution; bin counts
-// double per level going finer, matching how translation cells double, so the branching factor
-// (8 translation children x 2 yaw children = 16) is exact.
+/// Yaw bins of branchAndBound() and the brute-force searches. One bin turns a point at max_range by about one
+/// voxel of its level. The bin count doubles per finer level like the cells, so a node has 16 children:
+/// 8 in translation by 2 in yaw.
 struct YawDiscretization
 {
   double max_range = 0.0;
   int coarsest_level = 0;
   int64_t coarse_bins = 1;
 
-  // max_range == 0.0 signals a degenerate query (all points on the vertical axis) or an empty
-  // pyramid -- callers must check and return no results rather than divide by zero.
+  /// max_range is 0 for a degenerate query, all points on the vertical axis; callers then return no results.
   static YawDiscretization compute(const std::vector<Eigen::Vector3d> & query, const VoxelPyramid & pyramid)
   {
     YawDiscretization disc;
@@ -123,7 +115,7 @@ struct YawDiscretization
     return coarse_bins << (coarsest_level - level);
   }
 
-  // Bin centres, not corners: (k + 0.5) * 2pi / n_l.
+  // (k + 0.5) * 2 pi / n
   double binCentre(int level, int64_t bin) const
   {
     const int64_t n = numBins(level);
@@ -323,11 +315,9 @@ inline std::vector<double> rootZSamples(const std::vector<float> & heights, doub
   return zs;
 }
 
-// Cell-centre translation for an integer voxel index. Node poses are represented at the cell
-// centre, never the corner: that bounds a child's displacement from its parent to at most r_l
-// per axis (half a cell of translation + half a bin of yaw), which is exactly the neighbourhood
-// hitBound()'s 26-neighbourhood dilation covers. A corner-based representative would exceed that
-// bound and let branch-and-bound prune away the true pose.
+/// Centre of a voxel. Node poses sit at the cell centre, so a child moves at most half a cell plus half a yaw
+/// bin from its parent, which the 26-neighbourhood dilation of hitBound() covers. From the corner the bound
+/// would not hold and the search could prune the true pose.
 inline Eigen::Vector3d bnbCellCentre(int64_t ix, int64_t iy, int64_t iz, double resolution)
 {
   return Eigen::Vector3d(
@@ -336,18 +326,13 @@ inline Eigen::Vector3d bnbCellCentre(int64_t ix, int64_t iy, int64_t iz, double 
     (static_cast<double>(iz) + 0.5) * resolution);
 }
 
-// Scores a candidate pose against one pyramid level -- the single routine shared by the
-// branch-and-bound bound computation, its leaf scoring, and both brute-force oracles, so they
-// can't drift apart. Occupancy mode classifies each point occupied/free/unknown via
-// hitBound()/isFreeBound() (level 0 uses the exact hit()/isFree()) and sums hit_weight/0/1;
-// DistanceField mode sums each point's stored falloff cell value instead. Score is always
-// non-negative, which is what keeps prune_slack * best_score a valid relaxed threshold.
-//
-// `min_required`: once the remaining unscored points can't possibly reach it, scoring stops
-// early and returns a truncated partial count. Soundness invariant: any returned value >
-// min_required - 1 was therefore always scored to completion (exact); only a truncated return is
-// < min_required. Default 0 makes early exit impossible, which is what keeps the brute-force
-// oracles (which don't pass this) exhaustive.
+/// Score of a pose at one pyramid level: an upper bound above level 0, exact at level 0. Occupancy sums
+/// hit_weight per occupied point, 0 per free point and 1 per unknown point (hitBound()/isFreeBound(), exact
+/// hit()/isFree() at level 0). DistanceField sums the cell values. The score is never negative, so
+/// prune_slack * best_score stays a valid threshold.
+///
+/// Stops early once the remaining points cannot reach `min_required`; a return of at least `min_required` is
+/// therefore exact. The default 0 never stops early.
 inline int scorePoseAtLevel(
   const VoxelPyramid & pyramid,
   const std::vector<Eigen::Vector3d> & query,
@@ -376,11 +361,9 @@ inline int scorePoseAtLevel(
   };
 
   if (score_mode == ScoreMode::DistanceField) {
-    // A hash probe per point into a table far larger than cache (hundreds of MB at level 0 on a
-    // km-scale map) is memory-latency bound, so this software-pipelines: prefetch kPrefetch
-    // points ahead, score the current one against a line that's had time to arrive. Bit-identical
-    // to the unpipelined form -- prefetch is advisory only.
-    constexpr int kPrefetch = 8;  // power of two, so the ring index below is a mask
+    // Each point probes a hash table far larger than the cache (hundreds of MB at level 0 on a km-scale map),
+    // so the keys are prefetched kPrefetch points ahead.
+    constexpr int kPrefetch = 8;  // power of two: the ring index is a mask
     int64_t pending[kPrefetch];
     const int primed = n < kPrefetch ? n : kPrefetch;
     for (int j = 0; j < primed; ++j) {
@@ -422,20 +405,18 @@ inline int scorePoseAtLevel(
   return score;
 }
 
-// Per-point breakdown of a score, for diagnostics only.
+/// A score split by point class.
 struct ScoreBreakdown
 {
-  int hits = 0;  // Occupied points (Occupancy) or non-zero-cell points (DistanceField).
-  int unknown = 0;  // Neither occupied nor free (Occupancy) or zero-cell (DistanceField).
-  int free = 0;  // Known-free points. Always 0 under DistanceField.
-  int raw = 0;  // Same value scorePoseAtLevel() would return for identical arguments.
-  int max_possible = 0;  // hit_weight*n (Occupancy) or 255*n (DistanceField).
-  double mean_cell_score = 0.0;  // raw / n.
+  int hits = 0;  // occupied points (Occupancy) or points on a non-zero cell (DistanceField)
+  int unknown = 0;  // neither occupied nor free (Occupancy) or on a zero cell (DistanceField)
+  int free = 0;  // always 0 under DistanceField
+  int raw = 0;  // scorePoseAtLevel() with the same arguments
+  int max_possible = 0;  // hit_weight * n (Occupancy) or 255 * n (DistanceField)
+  double mean_cell_score = 0.0;  // raw / n
 };
 
-// Exhaustive per-point breakdown (no min_required early exit), so callers can log a score's
-// composition without perturbing search performance. Same classification as scorePoseAtLevel(),
-// so breakdown.raw always matches what that function returns for identical arguments.
+/// scorePoseAtLevel() without early exit, split by point class.
 inline ScoreBreakdown scoreBreakdownAtLevel(
   const VoxelPyramid & pyramid,
   const std::vector<Eigen::Vector3d> & query,
@@ -574,8 +555,7 @@ double bestHeadingRival(
   return best;
 }
 
-// One frontier node. `bound` is scorePoseAtLevel()'s value at `level`: an upper bound for
-// level > 0, the exact leaf score at level 0.
+/// A frontier node. `bound` is scorePoseAtLevel() at `level`.
 struct BnbNode
 {
   int level = 0;
@@ -586,9 +566,7 @@ struct BnbNode
   int bound = 0;
 };
 
-// Max-heap by bound; ties broken by popping the DEEPER (smaller-level) node first, which pushes
-// the search depth-first through tied regions and raises the incumbent sooner. Still exact
-// best-first search -- only the tie-break order changes, never which nodes are admissible.
+/// Max-heap by bound. On a tie the deeper node pops first, which raises the best score sooner.
 struct BnbNodeGreaterByBound
 {
   bool operator()(const BnbNode & a, const BnbNode & b) const
@@ -598,11 +576,10 @@ struct BnbNodeGreaterByBound
   }
 };
 
-// Best-first branch-and-bound search for the 4-DOF pose maximizing hits. Seeds the frontier with
-// every root cell at every admitted coarsest yaw bin, then expands the node with the highest bound into 16
-// children (8 translation x 2 yaw) and prunes those whose bound is not above the threshold. A level-0 bound
-// is an exact score, so leaves are recorded as soon as they are generated: a search cut off by max_nodes
-// returns the best leaves found so far.
+/// Best-first branch-and-bound search for the x, y, z, yaw pose with the highest score. Seeds the frontier with
+/// every root at every admitted coarsest yaw bin, then expands the node with the highest bound into 16 children
+/// and prunes those whose bound is not above the threshold. Leaves are recorded when generated, so a search cut
+/// off by max_nodes returns the best leaves found so far.
 inline std::vector<Hypothesis> branchAndBound(
   const VoxelPyramid & pyramid,
   const std::vector<Eigen::Vector3d> & query,
@@ -648,12 +625,11 @@ inline std::vector<Hypothesis> branchAndBound(
   std::priority_queue<BnbNode, std::vector<BnbNode>, BnbNodeGreaterByBound> frontier;
 
   int best_score = 0;
-  // -1, not 0: makes every non-negative bound admissible before any solution exists, and makes
-  // prune_threshold + 1 == 0, under which scorePoseAtLevel()'s early exit can never fire.
+  // -1 admits every bound before the first leaf, and min_required = prune_threshold + 1 = 0 disables early exit.
   int prune_threshold = -1;
 
-  // Exact leaves found so far. Full hypotheses are built only for the survivors at the end. When the list
-  // grows large, leaves at or below the current threshold are dropped.
+  // Leaves found so far; hypotheses are built only for the survivors. A large list drops the leaves at or
+  // below the threshold.
   struct LeafRecord
   {
     int64_t ix, iy, iz, yaw_bin;
@@ -676,7 +652,6 @@ inline std::vector<Hypothesis> branchAndBound(
       compact_at = std::max(compact_at, 2 * leaves.size());
     }
   };
-  // A level-0 child is a solution; anything coarser joins the frontier.
   auto admit = [&](int level, int64_t ix, int64_t iy, int64_t iz, int64_t yaw_bin, int bound) {
     if (level == 0) {
       recordLeaf(ix, iy, iz, yaw_bin, bound);
@@ -713,11 +688,8 @@ inline std::vector<Hypothesis> branchAndBound(
     }
   }
 
-  // Greedy dive: establish a real incumbent before the main loop, so the min_required early exit
-  // has something to bite on from the first pop instead of after tens of thousands of blind
-  // expansions. Follows only the best-scoring child down to a leaf; exact (min_required=0
-  // throughout), and doesn't count toward nodes_expanded/nodes_pruned. All 16 leaves of its last step are
-  // recorded.
+  // Greedy dive to a leaf along the best child, so the early exit works from the first pop. Not counted in
+  // nodes_expanded or nodes_pruned. All 16 leaves of its last step are recorded.
   if (!frontier.empty()) {
     BnbNode cur = frontier.top();
     while (cur.level > 0) {
@@ -761,8 +733,6 @@ inline std::vector<Hypothesis> branchAndBound(
     frontier.pop();
     ++stats.nodes_expanded;
 
-    // Frontier is ordered by bound descending: once the best remaining node can't beat the
-    // threshold, nothing behind it can either.
     if (node.bound <= prune_threshold) break;
 
     const int child_level = node.level - 1;
@@ -786,7 +756,6 @@ inline std::vector<Hypothesis> branchAndBound(
     }
   }
 
-  // Stable: equal scores keep their order, so the result is deterministic.
   std::stable_sort(
     leaves.begin(), leaves.end(), [](const LeafRecord & a, const LeafRecord & b) { return a.score > b.score; });
 
@@ -806,10 +775,8 @@ inline std::vector<Hypothesis> branchAndBound(
   return accepted;
 }
 
-// Exhaustively scores every root x every coarsest-level yaw bin (no pruning), via the same
-// scorePoseAtLevel() call that seeds branchAndBound()'s frontier -- validates the scoring
-// function independently of the bound-and-prune logic. `score_mode` must match what the pyramid
-// was actually built with, or this reads an empty/wrong score channel.
+/// Scores every root at every coarsest yaw bin, without pruning. `score_mode` must be the mode the pyramid was
+/// built with.
 inline std::vector<Hypothesis> bruteForceCoarse(
   const VoxelPyramid & pyramid,
   const std::vector<Eigen::Vector3d> & query,
@@ -826,7 +793,7 @@ inline std::vector<Hypothesis> bruteForceCoarse(
   const int coarsest = pyramid.numLevels() - 1;
   const double resolution = pyramid.level(coarsest).resolution;
   const int64_t n_coarse = yaw_disc.numBins(coarsest);
-  constexpr int kHitWeight = 3;  // matches SearchConfig::hit_weight's default
+  constexpr int kHitWeight = 3;  // SearchConfig::hit_weight default
 
   for (const auto & root : roots) {
     const Eigen::Vector3d translation = bnbCellCentre(root.ix, root.iy, root.iz, resolution);
@@ -854,9 +821,8 @@ inline std::vector<Hypothesis> bruteForceCoarse(
   return results;
 }
 
-// Exhaustively scores every level-0 cell in a box x every level-0 yaw bin. Reference oracle for
-// branch-and-bound equivalence testing; intentionally slow (cubic in box size x query size x yaw
-// bins) -- only suitable for small boxes in tests.
+/// Scores every level-0 cell in the box at every level-0 yaw bin. A test reference for branchAndBound(),
+/// only for small boxes.
 inline std::vector<Hypothesis> bruteForceLeaf(
   const VoxelPyramid & pyramid,
   const std::vector<Eigen::Vector3d> & query,

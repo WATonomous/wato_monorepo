@@ -30,7 +30,6 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -54,10 +53,9 @@ constexpr int kScanDownsampleThreads = 2;
 // An IMU sample older than this (s, by receipt time) is not used for the INS heading window.
 constexpr double kMaxImuHeadingAge = 0.5;
 
-// Re-anchor catch-up (catchUp()): minimum spacing of the buffered scans (s), their maximum number
-// (30 s at that spacing; the buffer is thinned beyond it) and the longest hop of one GICP step (s).
-// A hop must be short enough for the constant-velocity guess to stay within the polish bounds:
-// 1 s of braking at 3 m/s^2 already puts it 3 m off.
+// catchUp(): minimum spacing of the buffered scans (s), their maximum number (30 s at that spacing; the
+// buffer is thinned beyond it), and the longest hop of one GICP step (s). 1 s of braking at 3 m/s^2 puts
+// the constant-velocity guess 3 m off, beyond the polish bounds.
 constexpr double kCatchupSpacing = 0.25;
 constexpr std::size_t kCatchupMaxScans = 120;
 constexpr double kCatchupMaxHop = 0.5;
@@ -87,7 +85,7 @@ constexpr double kLockFirstMinReach = 0.25;
 constexpr double kHeadingRivalSeparation = 45.0 * M_PI / 180.0;
 constexpr double kHeadingRivalStep = 2.0 * M_PI / 180.0;
 
-// Ry(pitch) * Rx(roll) -- the de-tilt/re-tilt convention used throughout this plugin.
+// Ry(pitch) * Rx(roll), the levelling convention of this plugin.
 Eigen::Matrix3d rotYX(double pitch, double roll)
 {
   Eigen::Matrix3d rx;
@@ -97,11 +95,8 @@ Eigen::Matrix3d rotYX(double pitch, double roll)
   return ry * rx;
 }
 
-// Splits `roots` into up to `num_chunks` contiguous, near-equal-size, non-empty chunks -- spreads
-// branch-and-bound's parallel work across roots rather than only across roll/pitch offsets.
-// `headings`, when the same size as `roots`, is split in lockstep into `heading_chunks` so each
-// chunk's headings stay index-aligned with its roots for branchAndBound()'s heading gate;
-// otherwise `heading_chunks` comes back empty (caller passes nullptr onward, gate stays off).
+// Splits `roots` into at most `num_chunks` contiguous, non-empty chunks of near-equal size. `headings`, if
+// the same size as `roots`, is split alike into `heading_chunks`; otherwise `heading_chunks` is empty.
 std::vector<std::vector<eidos::reloc::RootCell>> chunkRoots(
   const std::vector<eidos::reloc::RootCell> & roots,
   int num_chunks,
@@ -143,8 +138,7 @@ std::size_t raycastStride(std::size_t n, int target)
   return std::max<std::size_t>(1, n / t);
 }
 
-// Parses "distance_field"/"occupancy"; an unrecognised value WARNs and falls back to
-// distance_field rather than throwing, so a launch-file typo degrades gracefully.
+// "distance_field" or "occupancy"; anything else warns and gives distance_field.
 eidos::reloc::ScoreMode parseScoreMode(const std::string & raw, const rclcpp::Logger & logger, const std::string & name)
 {
   if (raw == "distance_field") return eidos::reloc::ScoreMode::DistanceField;
@@ -163,8 +157,7 @@ const char * scoreModeLabel(eidos::reloc::ScoreMode mode)
   return mode == eidos::reloc::ScoreMode::DistanceField ? "distance_field" : "occupancy";
 }
 
-// Process RSS in MB from /proc/self/status, or 0.0 if unreadable. Used around
-// releasePyramidMemory() so "memory actually came back" is checkable in a log, not assumed.
+// Process RSS in MB from /proc/self/status, 0 if unreadable.
 double currentRssMb()
 {
   std::ifstream status("/proc/self/status");
@@ -185,7 +178,6 @@ const eidos::reloc::Hypothesis & hypothesisOf(const eidos::reloc::Hypothesis & h
   return h;
 }
 
-// For the plugin's ScoredHypothesis, which is private to the class.
 template <class T>
 const eidos::reloc::Hypothesis & hypothesisOf(const T & h)
 {
@@ -212,9 +204,6 @@ std::vector<T> suppressNearby(const std::vector<T> & sorted, double radius)
 
 }  // namespace
 
-// ---------------------------------------------------------------------------
-// Lifecycle
-// ---------------------------------------------------------------------------
 void BnbVoxelRelocalization::onInitialize()
 {
   std::string prefix = name_;
@@ -227,8 +216,6 @@ void BnbVoxelRelocalization::onInitialize()
   declareParameterOnce(node_, prefix + ".pointcloud_from", std::string("liso_factor/cloud"));
   declareParameterOnce(node_, prefix + ".prefer_downsampled_source", prefer_downsampled_source_);
   declareParameterOnce(node_, prefix + ".min_voxel_size", min_voxel_size_);
-  // Default 4, not 6: coarser levels' dilation (32m voxel -> ~96m coverage) saturates the BnB
-  // bound at ~100% for nearly every pose, so they add cost without pruning.
   declareParameterOnce(node_, prefix + ".num_levels", num_levels_);
   declareParameterOnce(node_, prefix + ".score_mode", std::string("distance_field"));
   declareParameterOnce(node_, prefix + ".df_sigma", df_sigma_);
@@ -315,7 +302,7 @@ void BnbVoxelRelocalization::onInitialize()
   std::string score_mode_str;
   node_->get_parameter(prefix + ".score_mode", score_mode_str);
   score_mode_ = parseScoreMode(score_mode_str, node_->get_logger(), name_);
-  active_score_mode_ = score_mode_;  // provisional; buildPyramid() may revise this on overflow.
+  active_score_mode_ = score_mode_;
   node_->get_parameter(prefix + ".df_sigma", df_sigma_);
   node_->get_parameter(prefix + ".df_truncation_voxels", df_truncation_voxels_);
   int max_score_voxels_int = static_cast<int>(max_score_voxels_);
@@ -352,7 +339,7 @@ void BnbVoxelRelocalization::onInitialize()
   node_->get_parameter(prefix + ".prune_slack", prune_slack_);
   node_->get_parameter(prefix + ".max_search_nodes", max_search_nodes_);
   if (max_search_nodes_ <= 0) {
-    // Cast to size_t, a non-positive budget would be unbounded, and deactivate() waits for the search.
+    // As a size_t a non-positive budget would be unbounded, and deactivate() waits for the search.
     RCLCPP_WARN(
       node_->get_logger(),
       "[%s] max_search_nodes must be > 0 (got %d), using 200000",
@@ -403,8 +390,7 @@ void BnbVoxelRelocalization::onInitialize()
   node_->get_parameter("frames.base_link", base_link_frame_);
   node_->get_parameter("frames.map", map_frame_);
 
-  // 0 means "only the heading itself". A negative value would switch the gate off in branch-and-bound
-  // but not in the prefilter, so it is rejected here.
+  // A negative tolerance would switch the gate off in branch-and-bound but not in the prefilter.
   for (auto * tol : {&imu_heading_tolerance_deg_, &heading_tolerance_deg_}) {
     if (*tol < 0.0) {
       RCLCPP_WARN(
@@ -418,12 +404,9 @@ void BnbVoxelRelocalization::onInitialize()
   }
 
   if (use_free_space_ && score_mode_ == eidos::reloc::ScoreMode::DistanceField) {
-    // Redundant under distance_field (a point far from structure already scores ~0), so it's
-    // skipped entirely at build time rather than built and ignored.
     RCLCPP_INFO(
       node_->get_logger(),
-      "[%s] use_free_space is set but score_mode=distance_field: the free-space channel is inactive "
-      "(the distance field subsumes it) -- it will not be built or raycast this session",
+      "[%s] use_free_space is ignored with score_mode=distance_field: the free-space channel is not built",
       name_.c_str());
   }
 
@@ -462,13 +445,11 @@ void BnbVoxelRelocalization::onInitialize()
 
 void BnbVoxelRelocalization::activate()
 {
-  // Every activation relocalizes afresh: a lock from an earlier one describes where the vehicle was
-  // then. deactivate() resets the same state; this covers an activate() without one before it. The node
-  // creates its SLAM timer after activating the plugins, so nothing polls tryRelocalize() yet.
+  // A lock from an earlier activation is stale. Nothing polls tryRelocalize() yet: the node creates its SLAM
+  // timer after activating the plugins.
   stop_requested_ = true;
   if (worker_.joinable()) worker_.join();
   resetHandOff();
-  // The callbacks skip scans while inactive, so the kept one may be from the previous activation.
   clearLatestScan();
   ended_ = false;
   relocalization_over_ = false;
@@ -482,8 +463,7 @@ void BnbVoxelRelocalization::activate()
 
 void BnbVoxelRelocalization::onCleanup()
 {
-  // Nothing of this plugin may start after this returns: the node waits for running callbacks and then
-  // destroys the plugin.
+  // The node destroys the plugin after this returns and its running callbacks finish.
   if (watchdog_timer_) {
     watchdog_timer_->cancel();
     watchdog_timer_.reset();
@@ -505,15 +485,12 @@ void BnbVoxelRelocalization::deactivate()
 {
   active_ = false;
   {
-    // With worker_mtx_ held neither tryRelocalize() nor the watchdog can launch or join the worker any
-    // more. Join outside the lock: the worker's exit path takes it.
+    // Join outside the lock: the worker's exit path takes it.
     std::lock_guard<std::mutex> lock(worker_mtx_);
     ended_ = true;
     stop_requested_ = true;
   }
   if (worker_.joinable()) worker_.join();
-  // Release the pyramid and reset build flags so the next activate() rebuilds fresh. Safe without
-  // extra synchronisation: the worker was just joined above.
   releaseSearchState("deactivate");
   pyramid_failed_ = false;
   resetHandOff();
@@ -527,7 +504,7 @@ void BnbVoxelRelocalization::resetHandOff()
     result_.reset();
   }
   result_ready_ = false;
-  search_running_ = false;  // a successful lock leaves it set to block further attempts
+  search_running_ = false;  // a lock leaves it set to block further attempts
   has_imu_yaw_to_map_ = false;  // the next activation may use another map
 }
 
@@ -573,7 +550,6 @@ std::vector<BnbVoxelRelocalization::PriorKeyframe> BnbVoxelRelocalization::prior
 
 void BnbVoxelRelocalization::onRelocalizationEnd()
 {
-  // Scans are of no use until relocalization begins again.
   relocalization_over_ = true;
   endRelocalization("relocalization ended (tracking began)");
 }
@@ -581,20 +557,18 @@ void BnbVoxelRelocalization::onRelocalizationEnd()
 void BnbVoxelRelocalization::onRelocalizationBegin(const std::optional<gtsam::Pose3> & last_pose)
 {
   std::lock_guard<std::mutex> lock(worker_mtx_);
-  // A lock handed off earlier describes where the vehicle was then. Its worker sets result_ready_ as its
-  // last step before freeing the search state, so clearing search_running_ lets tryRelocalize() join it
-  // and launch a new one.
+  // A lock handed off earlier is stale. Its worker sets result_ready_ as its last step before freeing the
+  // search state, so clearing search_running_ lets tryRelocalize() join it and launch a new one.
   if (result_ready_.exchange(false)) search_running_ = false;
   {
     std::lock_guard<std::mutex> rlock(result_mtx_);
     result_.reset();
   }
-  // The kept scan is from before the previous relocalization ended.
   clearLatestScan();
   last_poll_ns_ = 0;  // the watchdog measures from this relocalization's first poll
   if (search_running_.load()) {
-    // A search of the previous relocalization is still stopping. Leave ended_ set: tryRelocalize()
-    // re-arms once the worker has exited. Joining here would block the SLAM thread.
+    // The previous search is still stopping. ended_ stays set; tryRelocalize() re-arms once the worker
+    // has exited. Joining here would block the SLAM thread.
     RCLCPP_INFO(
       node_->get_logger(), "[%s] relocalization begins; waiting for the previous search to stop", name_.c_str());
   } else {
@@ -617,8 +591,8 @@ void BnbVoxelRelocalization::endRelocalization(const char * reason)
   stop_requested_ = true;
   if (search_running_.load()) {
     if (result_ready_.load()) return;  // the locking worker frees the search state itself
-    // The worker sees stop_requested_ and frees the search state on exit (finishAttempt()). Never join a
-    // running worker here: this may be the SLAM thread.
+    // The worker frees the search state on exit (finishAttempt()). Do not join it: this may be the SLAM
+    // thread.
     RCLCPP_INFO(node_->get_logger(), "[%s] %s: stopping the running search", name_.c_str(), reason);
     return;
   }
@@ -674,7 +648,7 @@ int BnbVoxelRelocalization::searchThreads() const
 
 void BnbVoxelRelocalization::releasePyramidMemory(const char * context)
 {
-  if (pyramid_.empty()) return;  // avoid a spurious RSS log on every exit path
+  if (pyramid_.empty()) return;
   const double rss_before_mb = currentRssMb();
   pyramid_.releaseMemory();
   const double rss_after_mb = currentRssMb();
@@ -687,17 +661,12 @@ void BnbVoxelRelocalization::releasePyramidMemory(const char * context)
     rss_after_mb);
 }
 
-// ---------------------------------------------------------------------------
-// Callbacks — buffer latest sensor data
-// ---------------------------------------------------------------------------
 void BnbVoxelRelocalization::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
-  // Scans are needed only while relocalizing against a prior map; skip the work otherwise.
   if (!active_.load() || result_ready_.load() || relocalization_over_.load() || !map_manager_->hasPriorMap()) {
     return;
   }
 
-  // Resolve base_link ← lidar TF (once)
   if (!has_lidar_tf_) {
     try {
       auto tf_msg = tf_->lookupTransform(base_link_frame_, lidar_frame_, tf2::TimePointZero);
@@ -712,7 +681,6 @@ void BnbVoxelRelocalization::lidarCallback(const sensor_msgs::msg::PointCloud2::
     }
   }
 
-  // Same range limits as the map's keyframe clouds if min_range / max_range match LISO's.
   std::string cloud_error;
   auto raw = fromRosMsg(*msg, range_filter_, &cloud_error);
   if (!raw || raw->empty()) {
@@ -731,41 +699,28 @@ void BnbVoxelRelocalization::lidarCallback(const sensor_msgs::msg::PointCloud2::
     pt.head<3>() = T_base_lidar_ * pt.head<3>();
   }
 
-  // Downsample only, not preprocess_points(): this runs on every incoming scan (10 Hz) but only
-  // one scan per search is ever used, so the KD-tree/covariances it would also compute were an
-  // all-cores cost competing with the search for nothing -- gicpPolish() derives those itself.
-  // Few threads, because this runs at sensor rate beside the search and the front end.
+  // Downsample only: one scan per search is used, and gicpPolish() computes the covariances. Few threads,
+  // because this runs at sensor rate beside the search and the front end.
   auto ds = small_gicp::voxelgrid_sampling_omp<small_gicp::PointCloud, small_gicp::PointCloud>(
     *raw, scan_ds_resolution_, std::max(1, std::min(num_threads_, kScanDownsampleThreads)));
   if (!ds || ds->empty()) return;
 
-  // Build the de-tilted BnB query set from the same downsampled cloud used for GICP, since the
-  // search cost is linear in query size and full-resolution points would dominate runtime.
   double roll = 0.0, pitch = 0.0;
   {
     std::lock_guard<std::mutex> lock(imu_lock_);
     roll = latest_imu_roll_;
     pitch = latest_imu_pitch_;
   }
-  // De-tilt takes a point from the tilted body frame into a gravity-levelled frame, which is
-  // R_level_body = Ry(pitch) * Rx(roll) -- the POSITIVE angles. (Negating them tilts the wrong
-  // way and doubles the error instead of removing it: at 40 m a 2 deg error displaces a point
-  // 1.4 m, more than one voxel at the default resolution, so far returns miss systematically.)
-  // Combined with the search's Rz(yaw) this reproduces gtsam's RzRyRx(roll, pitch, yaw).
+  // R_level_body = Ry(pitch) * Rx(roll); with the search's Rz(yaw) it is gtsam's RzRyRx(roll, pitch, yaw).
   const Eigen::Matrix3d r_detilt = rotYX(pitch, roll);
 
-  // Points beyond `max_query_range` are dropped. This matters for more than cost: the coarsest
-  // yaw-bin count is 2*pi / (r_coarse / max_range), so a 100 m sensor range inflates the seed set
-  // (measured: 79 bins per root at 8 m coarsest) until the node budget is spent before the search
-  // can descend to any leaf. Long-range returns are also the least reliable to match, since the
-  // prior map is rasterized from voxel-downsampled clouds.
+  // The coarsest yaw-bin count grows with the query range: 100 m gave 79 bins per root at 8 m coarsest
+  // voxels, which spent the node budget before the search reached a leaf.
   const double max_range_sq = max_query_range_ > 0.0 ? max_query_range_ * max_query_range_ : 0.0;
   std::vector<Eigen::Vector3d> query;
   query.reserve(ds->size());
   for (size_t i = 0; i < ds->size(); i++) {
     const Eigen::Vector3d b = ds->point(i).head<3>();
-    // The band is applied to the raw base_link z, as for the map. On the levelled z the two sides would
-    // keep different points on a slope or a pitched vehicle.
     if (!inHeightBand(b.z())) continue;
     const Eigen::Vector3d p = r_detilt * b;
     if (max_range_sq > 0.0 && p.head<2>().squaredNorm() > max_range_sq) continue;
@@ -786,9 +741,6 @@ void BnbVoxelRelocalization::lidarCallback(const sensor_msgs::msg::PointCloud2::
     query = std::move(strided);
   }
 
-  // The stamp travels with the scan, not the wall clock: it is the instant the pose eventually
-  // recovered from this scan actually describes, and reanchorToCurrent() measures the staleness
-  // of a finished lock against exactly this.
   const double stamp = rclcpp::Time(msg->header.stamp).seconds();
 
   std::lock_guard<std::mutex> lock(scan_lock_);
@@ -811,10 +763,8 @@ void BnbVoxelRelocalization::lidarCallback(const sensor_msgs::msg::PointCloud2::
 
 void BnbVoxelRelocalization::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
 {
-  // Same condition as in lidarCallback().
   if (!active_.load() || result_ready_.load() || relocalization_over_.load()) return;
 
-  // Resolve base_link ← imu TF (once, rotation only)
   if (!has_imu_tf_) {
     try {
       auto tf_msg = tf_->lookupTransform(base_link_frame_, imu_frame_, tf2::TimePointZero);
@@ -833,21 +783,15 @@ void BnbVoxelRelocalization::imuCallback(const sensor_msgs::msg::Imu::SharedPtr 
     }
   }
 
-  // IMU quaternion gives R_world_imu. Transform to body frame:
-  // R_world_base = R_world_imu * R_imu_base = R_world_imu * inv(R_base_imu)
   Eigen::Quaterniond q_imu(msg->orientation.w, msg->orientation.x, msg->orientation.y, msg->orientation.z);
   if (q_imu.squaredNorm() < 0.5) return;
   q_imu.normalize();
 
   Eigen::Matrix3d R_world_base = q_imu.toRotationMatrix() * R_base_imu_.transpose();
 
-  // Roll/pitch come from gravity and are always trustworthy. Yaw is only meaningful when the
-  // unit fuses a heading source (GNSS/INS, magnetometer) -- it is stored unconditionally but
-  // consumed only when use_imu_heading_ says this hardware observes it.
   gtsam::Rot3 body_rot(R_world_base);
 
-  // The heading is taken in the frame GpsFactor anchored the map's INS yaw with. That may differ from
-  // imu_frame, whose roll and pitch must agree with the prior map.
+  // The heading is in the frame GpsFactor anchored the map's INS yaw with, which may differ from imu_frame.
   const double heading_yaw =
     imu_heading_frame_ == imu_frame_
       ? body_rot.yaw()
@@ -861,9 +805,6 @@ void BnbVoxelRelocalization::imuCallback(const sensor_msgs::msg::Imu::SharedPtr 
   has_imu_ = true;
 }
 
-// ---------------------------------------------------------------------------
-// tryRelocalize — launch-or-poll only, never blocks
-// ---------------------------------------------------------------------------
 std::optional<RelocalizationResult> BnbVoxelRelocalization::tryRelocalize(  // NOLINT(readability/casting)
   double /*timestamp*/)
 {
@@ -884,8 +825,7 @@ std::optional<RelocalizationResult> BnbVoxelRelocalization::tryRelocalize(  // N
 
   std::lock_guard<std::mutex> lock(worker_mtx_);
   if (ended_.load()) {
-    // Polls stopped for abandon_timeout and have resumed: re-arm once the old worker has exited. Its
-    // pyramid is gone, so the next attempt rebuilds it.
+    // Polls resumed after the watchdog ended the search: re-arm once the old worker has exited.
     if (search_running_.load()) return std::nullopt;
     if (worker_.joinable()) worker_.join();
     ended_ = false;
@@ -893,7 +833,6 @@ std::optional<RelocalizationResult> BnbVoxelRelocalization::tryRelocalize(  // N
     RCLCPP_INFO(node_->get_logger(), "[%s] polled again after abandoning the search: re-armed", name_.c_str());
   }
 
-  // Join a finished-but-unlocked worker before relaunching, so std::thread doesn't accumulate.
   if (worker_.joinable() && !search_running_.load()) {
     worker_.join();
   }
@@ -905,15 +844,11 @@ std::optional<RelocalizationResult> BnbVoxelRelocalization::tryRelocalize(  // N
   return std::nullopt;
 }
 
-// ---------------------------------------------------------------------------
-// Worker thread
-// ---------------------------------------------------------------------------
 void BnbVoxelRelocalization::workerMain()
 {
-  const auto t_worker_start = std::chrono::steady_clock::now();  // phase timing, logged below
+  const auto t_worker_start = std::chrono::steady_clock::now();
   double build_s = 0.0;
 
-  // The map store was reloaded or re-indexed since the build. Also retry a build that failed.
   if ((pyramid_built_ || pyramid_failed_) && map_manager_->generation() != pyramid_generation_) {
     RCLCPP_INFO(node_->get_logger(), "[%s] the prior map changed: rebuilding the pyramid", name_.c_str());
     releaseSearchState("map changed");
@@ -924,8 +859,6 @@ void BnbVoxelRelocalization::workerMain()
   if (!pyramid_built_ && !pyramid_failed_) {
     const auto t_build_start = std::chrono::steady_clock::now();
     if (!buildPyramid()) {
-      // Either stop_requested_ fired mid-build, or the map has no usable clouds
-      // (pyramid_failed_ is set in the latter case so we never retry).
       finishAttempt();
       return;
     }
@@ -940,9 +873,6 @@ void BnbVoxelRelocalization::workerMain()
     return;
   }
 
-  // Latch the scan/query/stamp together ONCE per attempt -- the live buffers keep advancing at
-  // sensor rate while the search runs for seconds, and gicpPolish() must refine hypotheses against
-  // the same scan they were derived from, not a newer one.
   std::vector<Eigen::Vector3d> query;
   {
     std::lock_guard<std::mutex> lock(scan_lock_);
@@ -951,9 +881,6 @@ void BnbVoxelRelocalization::workerMain()
     search_scan_stamp_ = latest_scan_stamp_;
   }
 
-  // Diagnostic: substitute a keyframe self-query for the live scan, through the FULL production
-  // path (roots, prefilter, BnB, NMS, GICP) -- unlike debug_self_test_, which only scores a
-  // self-query in isolation, this checks whether the search MACHINERY finds a peak known to exist.
   if (debug_use_self_query_ && debug_probe_pose_.size() >= 4) {
     const Eigen::Vector3d probe_t(debug_probe_pose_[0], debug_probe_pose_[1], debug_probe_pose_[2]);
     std::vector<Eigen::Vector3d> self_query;
@@ -989,8 +916,7 @@ void BnbVoxelRelocalization::workerMain()
     return;
   }
 
-  // After a failed INS-gated attempt the next one uses the map-heading prior, then they alternate. A wrong
-  // INS->map offset or a relative IMU yaw would otherwise exclude the true yaw every time.
+  // INS-gated and map-heading attempts alternate after a failure, in case the INS offset to the map is wrong.
   attempt_imu_heading_ = !imu_attempt_failed_;
   last_attempt_used_imu_ = false;
 
@@ -1017,9 +943,7 @@ void BnbVoxelRelocalization::workerMain()
     result.has_value() ? "locked" : "no lock");
 
   if (result.has_value()) {
-    // Re-anchor onto the newest scan before handing off, since InitSequencer applies this pose as
-    // the CURRENT one. Must run before releasePyramidMemory() below: it searches the same pyramid.
-    // A failed re-anchor means the lock is stale, so drop it and let a later tick search afresh.
+    // InitSequencer applies the pose as the current one, so it moves onto the newest scan first.
     gtsam::Pose3 reanchored;
     double reanchored_stamp = search_scan_stamp_;
     if (!reanchorToCurrent(result->pose, reanchored, reanchored_stamp)) {
@@ -1029,7 +953,7 @@ void BnbVoxelRelocalization::workerMain()
       return;
     }
     result->pose = reanchored;
-    result->stamp = reanchored_stamp;  // the scan the handed-off pose describes
+    result->stamp = reanchored_stamp;
     if (map_manager_->generation() != pyramid_generation_) {
       RCLCPP_WARN(
         node_->get_logger(), "[%s] the prior map changed during the search, discarding the lock", name_.c_str());
@@ -1040,7 +964,6 @@ void BnbVoxelRelocalization::workerMain()
     {
       std::lock_guard<std::mutex> lock(worker_mtx_);
       if (ended_.load()) {
-        // Relocalization ended while this attempt ran: nobody will take this lock.
         RCLCPP_WARN(node_->get_logger(), "[%s] lock found after relocalization ended, discarding it", name_.c_str());
         releaseSearchState("search abandoned");
         search_running_ = false;
@@ -1056,7 +979,6 @@ void BnbVoxelRelocalization::workerMain()
     return;
   }
 
-  // No acceptable candidate this round -- let a later tick relaunch with a fresher scan.
   if (!stop_requested_.load()) imu_attempt_failed_ = last_attempt_used_imu_;
   search_scan_.reset();
   finishAttempt();
@@ -1065,8 +987,7 @@ void BnbVoxelRelocalization::workerMain()
 bool BnbVoxelRelocalization::buildPyramid()
 {
   resolveImuYawToMap();
-  // Keys, poses and prior-map flags of one state of the store. Separate getters could straddle a
-  // loadMap() and pair a key with another keyframe's pose.
+  // One snapshot: separate getters could straddle a loadMap() and pair a key with another keyframe's pose.
   auto snap = map_manager_->getKeyframeSnapshot(false);
   const std::vector<gtsam::Key> & key_list = snap.keys;
   poses6d_ = snap.poses_6d;
@@ -1077,8 +998,7 @@ bool BnbVoxelRelocalization::buildPyramid()
   eidos::reloc::VoxelPyramid::Config cfg;
   cfg.min_voxel_size = min_voxel_size_;
   cfg.num_levels = num_levels_;
-  // Height filtering happens in the BODY frame instead (see inHeightBand()) -- a map-frame clamp
-  // can't remove ground on a map whose elevation varies, so the pyramid's own clamp stays disabled.
+  // Off: inHeightBand() filters in the body frame, which also works on a map whose elevation varies.
   cfg.max_height = 0.0;
   cfg.max_voxels_per_level = max_voxels_per_level_;
   build_free_space_this_run_ = use_free_space_ && score_mode_ == eidos::reloc::ScoreMode::Occupancy;
@@ -1096,8 +1016,7 @@ bool BnbVoxelRelocalization::buildPyramid()
   cfg.build_threads = searchThreads();
   pyramid_.beginInsert(cfg);
 
-  // Free-space rays originate at the LiDAR, not base_link (which sits at ground level and would
-  // under-populate free space). Falls back to free_ray_origin_height_ if the TF hasn't resolved yet.
+  // Free-space rays start at the LiDAR, or at free_ray_origin_height_ before its TF has resolved.
   const bool origin_from_tf = has_lidar_tf_;
   const Eigen::Vector3d sensor_offset_body =
     origin_from_tf ? T_base_lidar_.translation() : Eigen::Vector3d(0.0, 0.0, free_ray_origin_height_);
@@ -1115,11 +1034,8 @@ bool BnbVoxelRelocalization::buildPyramid()
   trajectory_.clear();
   std::size_t rasterized_keyframes = 0;
 
-  // The sibling "/gicp_cloud" slot is derived whenever the configured key ends in "/cloud". It is
-  // tried ahead of the configured key when prefer_downsampled_source_ is set (default), because it
-  // is already voxel-downsampled to ~0.5 m -- which loses essentially nothing at a 1.0 m finest
-  // voxel and is far cheaper to rasterize than a full-resolution "*/cloud" -- and is otherwise kept
-  // as the fallback of last resort, exactly as before.
+  // For a key ending in "/cloud", the sibling "/gicp_cloud" (downsampled to about 0.5 m) is tried first with
+  // prefer_downsampled_source_, else last.
   const std::string cloud_suffix = "/cloud";
   const bool has_fallback =
     pointcloud_from_.size() >= cloud_suffix.size() &&
@@ -1130,12 +1046,8 @@ bool BnbVoxelRelocalization::buildPyramid()
 
   std::unordered_map<std::string, std::size_t> source_counts;
 
-  // Per-keyframe rasterization dominates buildPyramid()'s cost. Parallel below via per-thread
-  // shards (VoxelPyramid::insertIntoShard()/mergeShardsIntoLevel0(), union is commutative so the
-  // result is bit-identical to the serial loop) whenever free space isn't being built -- insertRay()
-  // mutates shared state with no thread-safe equivalent, so that (off-by-default) path keeps the
-  // original serial loop. MapManager lookups here are internally mutex-protected, so calling them
-  // concurrently is safe.
+  // Serial with free space, because insertRay() is not thread-safe. Otherwise parallel into per-thread
+  // shards, whose union gives the same pyramid.
   if (build_free_space_this_run_) {
     for (std::size_t i = 0; i < key_list.size(); ++i) {
       if (stop_requested_.load()) return false;
@@ -1186,8 +1098,7 @@ bool BnbVoxelRelocalization::buildPyramid()
     std::vector<eidos::reloc::VoxelSet> shards(static_cast<std::size_t>(nthreads));
     std::vector<std::size_t> shard_out_of_range(static_cast<std::size_t>(nthreads), 0);
 
-    // Per-index scratch, filled in parallel and drained back in key_list order afterward, so
-    // trajectory_/source_counts/rasterized_keyframes come out identical to the serial loop's.
+    // Filled in parallel, drained in key_list order.
     struct Slot
     {
       bool valid = false;
@@ -1273,8 +1184,7 @@ bool BnbVoxelRelocalization::buildPyramid()
   if (rasterized_keyframes == 0 || pyramid_.empty()) {
     RCLCPP_ERROR(
       node_->get_logger(),
-      "[%s] pyramid build failed: no usable prior-map clouds under '%s' (or fallback '%s') -- the map has no "
-      "usable clouds for relocalization",
+      "[%s] pyramid build failed: no usable prior-map clouds under '%s' (or fallback '%s')",
       name_.c_str(),
       pointcloud_from_.c_str(),
       has_fallback ? fallback_key.c_str() : "<none>");
@@ -1284,8 +1194,6 @@ bool BnbVoxelRelocalization::buildPyramid()
 
   pyramid_.finalize();
 
-  // The mode ACTUALLY built (may differ from score_mode_ after a max_score_voxels_ overflow
-  // fallback) -- everything downstream reads this, never score_mode_.
   active_score_mode_ = pyramid_.effectiveScoreMode();
   if (pyramid_.distanceFieldAbandoned()) {
     RCLCPP_WARN(
@@ -1369,9 +1277,7 @@ bool BnbVoxelRelocalization::insertKeyframeCloud(
     for (std::size_t i = 0; i < n; ++i) {
       const auto & pt = (*pcl_opt)->points[i];
       if (inHeightBand(pt.z)) pyramid_.insert(world_t * Eigen::Vector3d(pt.x, pt.y, pt.z));
-      // Rides the same loop as occupancy insertion (insertRay() isn't thread-safe, and a second
-      // pass would double the cost). Endpoint isn't height-filtered here: insertRay() applies the
-      // band per-voxel along the ray, so an out-of-band endpoint still marks the in-band path free.
+      // insertRay() applies the height band along the ray, so an out-of-band endpoint still clears the path.
       if (build_free_space_this_run_ && (i % stride == 0)) {
         if (stop_requested_.load()) break;
         pyramid_.insertRay(origin_world, world_t * Eigen::Vector3d(pt.x, pt.y, pt.z));
@@ -1453,11 +1359,8 @@ void BnbVoxelRelocalization::buildRoots()
 
     for (int64_t dx = -corridor_cells; dx <= corridor_cells; ++dx) {
       for (int64_t dy = -corridor_cells; dy <= corridor_cells; ++dy) {
-        // Cell-centre distance to the corridor is the wrong test: a boundary cell can contain
-        // in-corridor poses while its centre sits up to res*sqrt(3)/2 outside -- measured to
-        // silently drop the true root on the validation bag. Clamp the trajectory point into the
-        // cell's box instead and measure to that (nearest-point) test, which keeps a cell whenever
-        // ANY pose inside it could be in-corridor.
+        // Distance from the entry to the nearest point of the cell, not to its centre: the centre test
+        // dropped the true root on the validation bag.
         const double lo_x = static_cast<double>(cx + dx) * res;
         const double lo_y = static_cast<double>(cy + dy) * res;
         const double nx = std::clamp(entry.position.x(), lo_x, lo_x + res);
@@ -1465,7 +1368,6 @@ void BnbVoxelRelocalization::buildRoots()
         if (std::hypot(nx - entry.position.x(), ny - entry.position.y()) > search_corridor_) continue;
 
         for (int64_t dz = -z_cells; dz <= z_cells; ++dz) {
-          // Same clamp-to-nearest-point test on z, against z_margin_.
           const double lo_z = static_cast<double>(cz + dz) * res;
           const double nz = std::clamp(entry.position.z(), lo_z, lo_z + res);
           if (std::abs(nz - entry.position.z()) > z_margin_) continue;
@@ -1479,8 +1381,8 @@ void BnbVoxelRelocalization::buildRoots()
     }
   }
 
-  // Headings of the keyframes within one coarse cell of each root. The entry that first admitted a root
-  // may be a whole corridor width away, or a pass in the other direction.
+  // Labels from the keyframes within one coarse cell of each root, not from the entry that admitted it,
+  // which may be a corridor width away or a pass in the other direction.
   std::vector<Eigen::Vector3d> positions;
   std::vector<double> yaws;
   positions.reserve(trajectory_.size());
@@ -1517,8 +1419,7 @@ void BnbVoxelRelocalization::publishDebugGrid()
 {
   if (!debug_grid_pub_ || pyramid_.empty()) return;
 
-  // Level 0 is exact (undilated), which best matches the underlying map for visual comparison
-  // against slam/visualization/map in RViz.
+  // Level 0 is not dilated.
   const auto & lvl = pyramid_.level(0);
   const double res = lvl.resolution;
 
@@ -1582,14 +1483,10 @@ void BnbVoxelRelocalization::publishDebugGrid()
   }
 }
 
-// ---------------------------------------------------------------------------
-// Phase C — branch-and-bound search over a roll/pitch offset grid
-// ---------------------------------------------------------------------------
 bool BnbVoxelRelocalization::imuHeadingOverride(double & yaw, double & tol_rad) const
 {
   if (!use_imu_heading_) return false;
   if (!has_imu_yaw_to_map_) return false;
-  // Alternates with the map-heading prior after a failure, see workerMain().
   if (!attempt_imu_heading_) return false;
   std::lock_guard<std::mutex> lock(imu_lock_);
   if (!has_imu_) return false;
@@ -1615,12 +1512,10 @@ void BnbVoxelRelocalization::resolveHeadingGate()
   heading_gate_.imu = imuHeadingOverride(heading_gate_.imu_yaw, heading_gate_.imu_tol);
 }
 
-// Resolve the INS-world -> map-frame yaw offset from the map's persisted geodetic anchor. The
-// anchor's fifth element is a grid heading minus the map heading, for the IMU orientation in
-// gps_factor.imu_frame (imu_heading_frame must match it). The INS yaw is a true heading, so the grid
-// convergence is added to it. Maps saved by early versions of GpsFactor hold the raw IMU yaw at the first
-// fix instead, which can be wrong by any angle; workerMain() therefore alternates INS-gated attempts with
-// the map-heading prior.
+// Yaw offset from the INS frame to the map from the map's geodetic anchor. Its fifth element is a grid
+// heading minus the map heading, for the IMU orientation in gps_factor.imu_frame (imu_heading_frame must
+// match it). The INS yaw is a true heading, so the grid convergence is added to it. Maps saved by early
+// versions of GpsFactor hold the raw IMU yaw at the first fix instead, which can be wrong by any angle.
 void BnbVoxelRelocalization::resolveImuYawToMap()
 {
   if (has_imu_yaw_to_map_ || !use_imu_heading_) return;
@@ -1689,9 +1584,7 @@ std::vector<BnbVoxelRelocalization::FineRootScore> BnbVoxelRelocalization::score
   const int coarsest_level = pyramid_.numLevels() - 1;
   const double coarse_res = pyramid_.level(coarsest_level).resolution;
 
-  // Evenly divide [lo, lo+res] into ceil-ish n = max(1, round(res/step)) sub-cells and sample
-  // their CENTRES -- this both honours the requested step size and, by construction, always sits
-  // strictly inside the cell (never on a face), regardless of how step relates to res.
+  // Centres of round(res / step) equal sub-cells of [lo, lo + res].
   auto sampleAxis = [](double lo, double res, double step) {
     const int n = std::max(1, static_cast<int>(std::round(res / std::max(step, 1e-6))));
     const double sub = res / static_cast<double>(n);
@@ -1718,14 +1611,10 @@ std::vector<BnbVoxelRelocalization::FineRootScore> BnbVoxelRelocalization::score
 
   const double z_merge = 0.5 * pyramid_.level(0).resolution;
   std::vector<FineRootScore> scored(roots.size());
-  // Parallel over roots, exactly like the coarse path below and every other per-root loop in this
-  // file: each iteration writes only its own slot and the pyramid is read-only, so no
-  // synchronisation is required.
 #pragma omp parallel for schedule(static) num_threads(searchThreads())
   for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(roots.size()); ++i) {
     const std::size_t idx = static_cast<std::size_t>(i);
-    // OpenMP forbids breaking out of a parallel for, so a stop request marks the remaining roots
-    // unusable (score = -1) instead; the caller aborts right after.
+    // OpenMP forbids break in a parallel for.
     if (stop_requested_.load()) {
       scored[idx] = FineRootScore{-1, idx, Eigen::Vector3d::Zero(), 0.0};
       continue;
@@ -1737,7 +1626,6 @@ std::vector<BnbVoxelRelocalization::FineRootScore> BnbVoxelRelocalization::score
     const double lo_z = static_cast<double>(root.iz) * coarse_res;
     const auto xs = sampleAxis(lo_x, coarse_res, prefilter_xy_step_);
     const auto ys = sampleAxis(lo_y, coarse_res, prefilter_xy_step_);
-    // Sample z at the heights the mapping drive had around this column, where the vehicle stands.
     std::vector<double> zs;
     const auto col = root_column_heights_.find(eidos::reloc::packVoxel(root.ix, root.iy, 0));
     if (col != root_column_heights_.end()) zs = eidos::reloc::rootZSamples(col->second, lo_z, coarse_res, z_merge);
@@ -1756,10 +1644,6 @@ std::vector<BnbVoxelRelocalization::FineRootScore> BnbVoxelRelocalization::score
         for (double z : zs) {
           const Eigen::Vector3d pos(x, y, z);
           for (double off : yaw_offsets_rad) {
-            // hit_weight_ (configured), not the coarse path's hard-coded 3. Level 0, not
-            // coarsest_level: the coarse level is what saturates (see prefilterRoots()'s doc).
-            // min_required = best + 1 stops a sample once it cannot beat this root's best; a truncated
-            // score is never above the best, so the maximum is unchanged.
             const int score = eidos::reloc::scorePoseAtLevel(
               pyramid_, sub_query, pos, off + heading, 0, hit_weight_, best_score + 1, nullptr, active_score_mode_);
             if (score > best_score) {
@@ -1800,14 +1684,9 @@ BnbVoxelRelocalization::PrefilterResult BnbVoxelRelocalization::prefilterRoots(
   const std::vector<eidos::reloc::RootCell> & roots,
   const std::vector<float> & headings)
 {
-  // Two paths (prefilter_fine_): the original coarse-level ranking saturates almost every root at
-  // the same ceiling (11611/11613 tied at max on the validation bag) and was the measured cause of
-  // a 281m mislocalization, since std::nth_element's tie handling is unspecified. Level 0 DOES
-  // discriminate (94623 vs. 77885 for the best wrong pose), so the fine path (default) ranks roots
-  // by a heading-constrained level-0 scan instead -- see scoreRootsFine().
-  //
-  // Pruning roots and producing candidates are independent: with every root kept, the fine scan still
-  // runs, because searchPoses() needs its best poses when the coarse branch-and-bound bound saturates.
+  // On the validation bag the coarse ranking tied 11611 of 11613 roots at the maximum; level 0 scored the
+  // true pose 94623 against 77885 for the best wrong one. The fine scan runs even when every root is kept,
+  // because searchPoses() needs its candidates when the coarse branch-and-bound bound saturates.
   PrefilterResult out;
   const bool keep_all = root_prefilter_keep_ <= 0 || root_prefilter_keep_ >= static_cast<int>(roots.size());
   auto keepAll = [&]() {
@@ -1819,8 +1698,7 @@ BnbVoxelRelocalization::PrefilterResult BnbVoxelRelocalization::prefilterRoots(
     return out;
   }
 
-  // Strided subsample, not a contiguous prefix -- a prefix would be spatially biased because the
-  // scan is ordered. Shared by both paths below.
+  // Strided, because the scan is ordered and a prefix would cover only part of it.
   const std::size_t n = rotated_query.size();
   const std::size_t target = std::min(n, static_cast<std::size_t>(std::max(root_prefilter_points_, 1)));
   std::vector<Eigen::Vector3d> sub_query;
@@ -1835,10 +1713,9 @@ BnbVoxelRelocalization::PrefilterResult BnbVoxelRelocalization::prefilterRoots(
   }
 
   if (!prefilter_fine_) {
-    // Original coarse-level ranking, kept for A/B testing. Same discretisation branchAndBound()
-    // computes internally, so the yaw bins line up with the ones it seeds from. Produces no candidates.
+    // Coarse ranking on the yaw bins branchAndBound() seeds from. Produces no candidates.
     const eidos::reloc::YawDiscretization yaw_disc = eidos::reloc::YawDiscretization::compute(rotated_query, pyramid_);
-    if (yaw_disc.max_range <= 0.0) {  // degenerate query
+    if (yaw_disc.max_range <= 0.0) {
       keepAll();
       return out;
     }
@@ -1847,7 +1724,7 @@ BnbVoxelRelocalization::PrefilterResult BnbVoxelRelocalization::prefilterRoots(
     const double coarse_res = pyramid_.level(coarsest_level).resolution;
     const int64_t n_coarse_bins = yaw_disc.numBins(coarsest_level);
 
-    // (best coarse score over all yaw bins, index into roots)
+    // (best score over the yaw bins, index into roots)
     std::vector<std::pair<int, std::size_t>> scored(roots.size());
 #pragma omp parallel for schedule(static) num_threads(searchThreads())
     for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(roots.size()); ++i) {
@@ -1862,8 +1739,6 @@ BnbVoxelRelocalization::PrefilterResult BnbVoxelRelocalization::prefilterRoots(
       int best = -1;
       for (int64_t k = 0; k < n_coarse_bins; ++k) {
         const double yaw = yaw_disc.binCentre(coarsest_level, k);
-        // Must be active_score_mode_, not the DistanceField default: under occupancy mode the
-        // pyramid never built score grids, so the default here would silently read all zeros.
         const int score = eidos::reloc::scorePoseAtLevel(
           pyramid_, sub_query, centre, yaw, coarsest_level, 3, 0, nullptr, active_score_mode_);
         if (score > best) best = score;
@@ -1884,14 +1759,12 @@ BnbVoxelRelocalization::PrefilterResult BnbVoxelRelocalization::prefilterRoots(
     return out;
   }
 
-  // Fine, heading-constrained level-0 ranking (default) -- see scoreRootsFine().
   auto scored = scoreRootsFine(sub_query, roots, headings);
 
   const std::size_t keep = keep_all ? scored.size() : static_cast<std::size_t>(root_prefilter_keep_);
   const std::size_t n_candidates =
     std::min(scored.size(), static_cast<std::size_t>(std::max(4 * num_gicp_candidates_, 0)));
-  // partial_sort, not nth_element: nth_element's unspecified tie handling is what discarded the
-  // true root in the coarse path. Ties broken on idx, so selection is fully deterministic.
+  // Ties are broken on idx: unspecified tie order in nth_element discarded the true root in the coarse path.
   const std::size_t n_sorted = std::max(keep_all ? n_candidates : keep, n_candidates);
   std::partial_sort(
     scored.begin(),
@@ -1901,14 +1774,10 @@ BnbVoxelRelocalization::PrefilterResult BnbVoxelRelocalization::prefilterRoots(
       return a.score != b.score ? a.score > b.score : a.idx < b.idx;
     });
 
-  // Emit the top roots' argmax poses as real candidates (not just a kept-root list): BnB's own
-  // coarse bound saturates too, so a surviving root gets no guidance from it either. Capped at
-  // 4*num_gicp_candidates_ -- GICP can't productively use more than that.
   for (std::size_t i = 0; i < n_candidates; ++i) {
     const FineRootScore & fr = scored[i];
-    if (fr.score < 0) continue;  // stop_requested_ fired mid-scan
-    // Re-score against the FULL query at level 0, same as branchAndBound()'s leafHypothesis(), so
-    // this sits on equal footing when merged/NMS'd with BnB output in searchPoses().
+    if (fr.score < 0) continue;
+    // Scored on the full query, like the branchAndBound() leaves it is merged with.
     const eidos::reloc::ScoreBreakdown breakdown =
       eidos::reloc::scoreBreakdownAtLevel(pyramid_, rotated_query, fr.pos, fr.yaw, 0, hit_weight_, active_score_mode_);
     eidos::reloc::Hypothesis hyp;
@@ -1933,8 +1802,6 @@ BnbVoxelRelocalization::PrefilterResult BnbVoxelRelocalization::prefilterRoots(
   return out;
 }
 
-// Self-query builder -- a query drawn from a prior-map keyframe's own cloud, exactly registered to
-// the map by construction. Shared by debug_self_test_ and debug_use_self_query_.
 bool BnbVoxelRelocalization::buildSelfQuery(
   const Eigen::Vector3d & near_position,
   std::vector<Eigen::Vector3d> & query_out,
@@ -1947,7 +1814,6 @@ bool BnbVoxelRelocalization::buildSelfQuery(
   kf_yaw_out = 0.0;
   kf_index_out = -1;
 
-  // Nearest prior-map keyframe to near_position, same iteration pattern as buildPyramid().
   gtsam::Key kf_key = 0;
   int kf_idx = -1;
   Eigen::Isometry3d T_kf = Eigen::Isometry3d::Identity();
@@ -1976,8 +1842,7 @@ bool BnbVoxelRelocalization::buildSelfQuery(
     return false;
   }
 
-  // Decompose into roll/pitch/yaw (gtsam's RzRyRx == Rz(yaw) * rotYX(pitch, roll)) and verify that
-  // identity numerically -- if it doesn't hold, every de-tilt in this file is silently wrong.
+  // Checks that gtsam's RzRyRx equals Rz(yaw) * rotYX(pitch, roll), which every levelling here assumes.
   const gtsam::Vector3 rpy_kf = gtsam::Rot3(T_kf.rotation()).rpy();
   const double roll_kf = rpy_kf(0);
   const double pitch_kf = rpy_kf(1);
@@ -1990,16 +1855,15 @@ bool BnbVoxelRelocalization::buildSelfQuery(
     if (conv_err > 1e-6) {
       RCLCPP_WARN(
         node_->get_logger(),
-        "[%s] buildSelfQuery: rotation convention check failed for kf=%d (err=%.3e > 1e-6) -- every de-tilt in "
-        "this plugin is suspect, not just this diagnostic",
+        "[%s] buildSelfQuery: rotation convention check failed for kf=%d (err=%.3e > 1e-6); every levelling in "
+        "this plugin is suspect",
         name_.c_str(),
         kf_idx,
         conv_err);
     }
   }
 
-  // Keyframe's own body-frame cloud (untransformed, unfiltered) -- same retrieval/fallback as
-  // insertKeyframeCloud()/buildPyramid().
+  // Body-frame cloud, with the source-key order of buildPyramid().
   const std::string cloud_suffix = "/cloud";
   const bool has_fallback =
     pointcloud_from_.size() >= cloud_suffix.size() &&
@@ -2101,21 +1965,18 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
     }
   }
 
-  // Per-offset: rotate the query, prefilter roots (see prefilterRoots()), split survivors into
-  // chunks so the search loop below has (offset x chunk) tasks to parallelize over.
   struct OffsetPrep
   {
     double dr = 0.0;
     double dp = 0.0;
     std::vector<Eigen::Vector3d> rotated_query;
     std::vector<std::vector<eidos::reloc::RootCell>> root_chunks;
-    std::vector<std::vector<float>> heading_chunks;  // Index-aligned with root_chunks.
+    std::vector<std::vector<float>> heading_chunks;  // index-aligned with root_chunks
   };
 
   std::vector<OffsetPrep> preps(offsets.size());
 
-  // Resolved once: an IMU sample that ages past its limit during the attempt must not change the gate
-  // between the prefilter, the search, the chance floor and the heading rival.
+  // Once per search, so that the prefilter, the search, the chance floor and the heading rival use one gate.
   resolveHeadingGate();
   const double sp_imu_yaw = heading_gate_.imu_yaw;
   const double sp_imu_tol = heading_gate_.imu_tol;
@@ -2140,7 +2001,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
     RCLCPP_INFO(node_->get_logger(), "[%s] heading gate: none (every yaw)", name_.c_str());
   }
 
-  // Roots to search, each with the heading its yaw window is centred on.
   std::vector<eidos::reloc::RootCell> active_roots;
   std::vector<float> active_headings;
   activeRoots(sp_imu_heading, sp_imu_yaw, active_roots, active_headings);
@@ -2149,12 +2009,9 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
   std::size_t roots_after = roots_before;
   const auto t_prefilter_start = std::chrono::steady_clock::now();
 
-  // Best poses of the fine prefilter over all offsets, merged with the search output before the NMS.
   std::vector<ScoredHypothesis> prefilter_candidates;
 
-  // Deliberately serial over offsets: prefilterRoots() parallelises internally over roots (far
-  // finer-grained), and OpenMP serialises nested parallel regions -- a pragma here would silently
-  // disable that inner parallelism (measured 21.8s with one vs. full-core without).
+  // Serial: prefilterRoots() runs an OpenMP loop, and OpenMP serialises nested parallel regions.
   for (int i = 0; i < static_cast<int>(offsets.size()); ++i) {
     if (stop_requested_.load()) continue;
 
@@ -2181,9 +2038,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
     const int num_chunks = search_chunks_ > 0 ? search_chunks_ : search_threads * search_task_multiplier_;
     prep.root_chunks = chunkRoots(kept_roots, num_chunks, kept_headings, prep.heading_chunks);
 
-    // TRACE 9 -- prefilter kept-set: checks the ACTUAL kept_roots vector directly (unlike TRACE 4's
-    // independent rank recomputation), plus how saturated the coarse-level tie is, so "reference
-    // root never made the cut" and "tie-breaking is fine, something else is wrong" are told apart.
+    // TRACE 9: is the probe's root among the kept roots, and how many roots tie at the coarse maximum.
     if (debug_probe_pose_.size() >= 4) {
       const Eigen::Vector3d trace9_probe_t(debug_probe_pose_[0], debug_probe_pose_[1], debug_probe_pose_[2]);
       const int trace9_coarsest = pyramid_.numLevels() - 1;
@@ -2200,8 +2055,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         }
       }
 
-      // Reproduces prefilterRoots()'s own scoring pass exactly, so these numbers match what it
-      // actually computed and handed to std::nth_element().
       const std::size_t trace9_n = prep.rotated_query.size();
       const std::size_t trace9_target =
         std::min(trace9_n, static_cast<std::size_t>(std::max(root_prefilter_points_, 1)));
@@ -2266,13 +2119,9 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         trace9_ref_score,
         trace9_max_score);
 
-      // TRACE 9 fine-prefilter: extends the trace above with the fine, heading-constrained ranking
-      // prefilterRoots() actually uses by default, via the same scoreRootsFine() call it makes.
       if (prefilter_fine_) {
         const auto trace9_fine_scored = scoreRootsFine(trace9_sub_query, active_roots, active_headings);
 
-        // Deterministic full ranking, mirroring prefilterRoots()'s own comparator exactly (score
-        // descending, idx ascending on ties) so "rank" here means the same thing it means there.
         std::vector<std::size_t> trace9_order(trace9_fine_scored.size());
         for (std::size_t k = 0; k < trace9_order.size(); ++k) trace9_order[k] = k;
         std::sort(trace9_order.begin(), trace9_order.end(), [&](std::size_t a, std::size_t b) {
@@ -2282,7 +2131,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         });
 
         int trace9_ref_fine_score = -1;
-        std::size_t trace9_ref_fine_rank = 0;  // 1-based; 0 means "reference root not found" (should not happen).
+        std::size_t trace9_ref_fine_rank = 0;  // 1-based, 0 = not found
         for (std::size_t rank = 0; rank < trace9_order.size(); ++rank) {
           const auto & fr = trace9_fine_scored[trace9_order[rank]];
           const auto & r2 = active_roots[fr.idx];
@@ -2342,8 +2191,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
     roots_after,
     prefilter_ms);
 
-  // Flatten (offset, root-chunk) into one task list, trading a little pruning efficiency (each
-  // chunk keeps its own incumbent) for much better core utilization than one task per offset.
+  // One task per (offset, root chunk). Each chunk prunes against its own best score.
   struct Task
   {
     std::size_t offset_idx;
@@ -2362,8 +2210,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
 
   const auto t_start = std::chrono::steady_clock::now();
 
-  // Each iteration writes only its own per_task/per_task_stats slot -- race-free. Dynamic, not
-  // static: chunk cost varies by an order of magnitude with how much structure each root holds.
+  // Dynamic: chunk cost varies by an order of magnitude with how much structure the roots hold.
 #pragma omp parallel for schedule(dynamic, 1) num_threads(search_threads)
   for (int t = 0; t < static_cast<int>(tasks.size()); ++t) {
     if (stop_requested_.load()) continue;
@@ -2377,16 +2224,13 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
     scfg.prune_slack = prune_slack_;
     scfg.nms_radius = nms_radius_;
     scfg.hit_weight = hit_weight_;
-    scfg.score_mode = active_score_mode_;  // not score_mode_: may have fallen back to occupancy
+    scfg.score_mode = active_score_mode_;
     scfg.max_solutions = std::max(num_gicp_candidates_ + 3, 8);
-    // Negative disables the gate, so this is a no-op unless use_heading_prior_ is on -- see
-    // SearchConfig::heading_tolerance_rad's doc comment in bnb_search.hpp.
     scfg.heading_tolerance_rad = sp_imu_heading       ? sp_imu_tol
                                  : use_heading_prior_ ? (heading_tolerance_deg_ * M_PI / 180.0)
                                                       : -1.0;
     scfg.allow_reverse_heading = sp_imu_heading ? false : allow_reverse_heading_;
-    // The budget is split evenly, so max_search_nodes is the total. The search expands the best regions
-    // first, so cutting it costs optimality only; survivors still face the GICP and uniqueness gates.
+    // max_search_nodes is the total over the tasks.
     scfg.max_nodes =
       std::max<std::size_t>(1, static_cast<std::size_t>(max_search_nodes_) / std::max<std::size_t>(1, tasks.size()));
     scfg.stop_flag = &stop_requested_;
@@ -2400,21 +2244,14 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
     per_task[static_cast<std::size_t>(t)] = std::move(local);
   }
 
-  // Diagnostic: score a known pose with the exact scorer the search uses. If it scores well above
-  // the search's best, the search/prefilter is at fault; if comparably, scoring/frames are. The
-  // range-bucket table below further separates "map density falls off with range" (near-range hits
-  // high, far-range low) from "systematic misalignment" (flat hit rate across every bucket).
+  // Diagnostics at debug_probe_pose_, scored with the search's own scorer.
   if (debug_probe_pose_.size() >= 4 && !preps.empty()) {
     const Eigen::Vector3d probe_t(debug_probe_pose_[0], debug_probe_pose_[1], debug_probe_pose_[2]);
     const double probe_yaw = debug_probe_pose_[3] * M_PI / 180.0;
     const auto & pq = preps[0].rotated_query;
     const double n_pts = static_cast<double>(std::max<std::size_t>(1, pq.size()));
 
-    // TRACE 1-4: pipeline-order diagnostics against the DISCRETE machinery the search actually
-    // walks (query -> corridor roots -> yaw bins -> prefilter) -- an indexing bug here would be
-    // invisible to every other diagnostic in this function, which scores a continuous pose.
-
-    // TRACE 1 -- query: point count, applied IMU roll/pitch, range/z envelope.
+    // TRACE 1: query size, IMU roll and pitch, range and z extent.
     {
       double trace_roll = 0.0, trace_pitch = 0.0;
       {
@@ -2446,9 +2283,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         max_z);
     }
 
-    // TRACE 2 -- corridor roots: does the coarsest-level cell containing the reference
-    // translation even exist in roots_? If not, nothing downstream can succeed -- there is no
-    // frontier seed anywhere near the true pose, regardless of scoring or search correctness.
+    // TRACE 2: is the coarsest cell of the probe a root.
     const int trace_coarsest_level = pyramid_.numLevels() - 1;
     const auto & trace_coarse_lvl = pyramid_.level(trace_coarsest_level);
     const int64_t trace_ref_ix = eidos::reloc::voxelIndex(probe_t.x(), trace_coarse_lvl.inv_resolution);
@@ -2478,10 +2313,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         roots_.size(),
         nearest_root_dist);
 
-      // TRACE 2b -- the reference cell passes the corridor test on paper (its centre is well
-      // inside search_corridor horizontally and z_margin vertically of the start pose), so its
-      // absence means either no trajectory entry is near enough to generate it, or the generating
-      // loop rejects it. Dump both sides so the answer is data, not deduction.
+      // TRACE 2b: trajectory entries near the probe, and the roots next to its cell.
       int near_traj = 0;
       double nearest_traj = std::numeric_limits<double>::max();
       Eigen::Vector3d nearest_traj_pos = Eigen::Vector3d::Zero();
@@ -2526,31 +2358,21 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         near_roots.empty() ? "NONE" : near_roots.c_str());
     }
 
-    // TRACE 3 -- yaw binning: bin the reference yaw with the SAME YawDiscretization the search
-    // itself computes from this rotated query (YawDiscretization::compute()), then compare the
-    // DISCRETE cell/bin score against a CONTINUOUS score of the exact reference pose at the same
-    // level. A wild gap between the two means the discretisation -- not the underlying score
-    // field -- is where the true pose is being lost.
+    // TRACE 3: the probe's yaw bin score against the score at the exact probe pose.
     const eidos::reloc::YawDiscretization trace_yaw_disc = eidos::reloc::YawDiscretization::compute(pq, pyramid_);
     if (trace_yaw_disc.max_range > 0.0) {
       const int64_t n_coarse_bins = trace_yaw_disc.numBins(trace_coarsest_level);
-      // Wrap probe_yaw into [0, 2*pi) before binning -- binCentre()/numBins() assume a bin index
-      // in [0, n_coarse_bins), and a raw atan2-range yaw can be negative.
       double yaw_wrapped = std::fmod(probe_yaw, 2.0 * M_PI);
       if (yaw_wrapped < 0.0) yaw_wrapped += 2.0 * M_PI;
       int64_t ref_yaw_bin = static_cast<int64_t>(yaw_wrapped / (2.0 * M_PI) * static_cast<double>(n_coarse_bins));
       ref_yaw_bin = std::clamp<int64_t>(ref_yaw_bin, 0, n_coarse_bins - 1);
       const double bin_centre = trace_yaw_disc.binCentre(trace_coarsest_level, ref_yaw_bin);
       double yaw_err_deg = (bin_centre - probe_yaw) * 180.0 / M_PI;
-      // Wrap the angular error into (-180, 180] for a readable "how far off" figure.
       while (yaw_err_deg > 180.0) yaw_err_deg -= 360.0;
       while (yaw_err_deg <= -180.0) yaw_err_deg += 360.0;
 
       const Eigen::Vector3d trace_cell_centre =
         eidos::reloc::bnbCellCentre(trace_ref_ix, trace_ref_iy, trace_ref_iz, trace_coarse_lvl.resolution);
-      // active_score_mode_/hit_weight_ passed explicitly (not defaulted): scorePoseAtLevel()'s
-      // trailing ScoreMode parameter defaults to DistanceField, so omitting it here would
-      // silently score against the wrong channel if the pyramid fell back to Occupancy.
       const int discrete_score = eidos::reloc::scorePoseAtLevel(
         pyramid_, pq, trace_cell_centre, bin_centre, trace_coarsest_level, hit_weight_, 0, nullptr, active_score_mode_);
       const int continuous_score = eidos::reloc::scorePoseAtLevel(
@@ -2572,8 +2394,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         node_->get_logger(), "[%s] TRACE 3 yaw binning: degenerate query (max_range<=0), skipped", name_.c_str());
     }
 
-    // TRACE 4 -- prefilter: prefilterRoots() doesn't expose per-root scores, so this reproduces
-    // its exact computation (read-only) to read off where the reference root ranks.
+    // TRACE 4: rank of the probe's root in the coarse prefilter.
     if (trace_root_index < 0) {
       RCLCPP_WARN(
         node_->get_logger(),
@@ -2640,15 +2461,10 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         survived ? "yes" : "NO");
     }
 
-    // TRACE 8 -- bound monotonicity walk: if TRACE 6 shows the reference pose scoring near-perfectly
-    // at the coarsest level but TRACE 5 shows the search returning something far worse with an
-    // unforced-empty frontier, the reference node must have been pruned somewhere -- impossible for
-    // a sound bound. Walks the reference pose's path from coarsest level to leaf, computing the
-    // exact same quantity branchAndBound() would at each node (same cell-centre/bin-centre
-    // convention as boundOf()), so any drop below the leaf score is the real pruning-test number.
+    // TRACE 8: the bounds along the probe pose's path from the coarsest level to the leaf. A bound below the
+    // leaf score is unsound.
     if (trace_yaw_disc.max_range > 0.0) {
-      // Independently-computed yaw bin at an arbitrary level; lands on the same bin the search's
-      // own ck = yaw_bin*2 + dk recursion would reach (floor-doubling identity).
+      // Yaw bin at a level, the bin the search's ck = 2 * yaw_bin + dk recursion reaches.
       auto yawBinAt = [&](int level) -> int64_t {
         const int64_t n_bins = trace_yaw_disc.numBins(level);
         double yaw_wrapped = std::fmod(probe_yaw, 2.0 * M_PI);
@@ -2657,7 +2473,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         return std::clamp<int64_t>(bin, 0, n_bins - 1);
       };
 
-      // Leaf reference score -- the yardstick every coarser level's bound must never fall below.
       const auto & trace_leaf_lvl = pyramid_.level(0);
       const int64_t leaf_ix = eidos::reloc::voxelIndex(probe_t.x(), trace_leaf_lvl.inv_resolution);
       const int64_t leaf_iy = eidos::reloc::voxelIndex(probe_t.y(), trace_leaf_lvl.inv_resolution);
@@ -2682,16 +2497,13 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         while (yaw_err_deg > 180.0) yaw_err_deg -= 360.0;
         while (yaw_err_deg <= -180.0) yaw_err_deg += 360.0;
 
-        // bound_cc: what branchAndBound() actually computes for this node (cell/bin centre).
+        // What branchAndBound() computes for this node, at the cell and bin centre.
         const int bound_cc = eidos::reloc::scorePoseAtLevel(
           pyramid_, pq, cell_centre, bin_centre, l, hit_weight_, 0, nullptr, active_score_mode_);
-        // bound_exact: same scorer at the exact pose -- separates "representative pose loses
-        // score" (bound_cc << bound_exact) from "level l's field is too tight regardless" (both drop).
+        // The same at the exact pose.
         const int bound_exact = eidos::reloc::scorePoseAtLevel(
           pyramid_, pq, probe_t, probe_yaw, l, hit_weight_, 0, nullptr, active_score_mode_);
 
-        // deficit > 0 proves an unsound bound: bound_cc is what pruning compares against
-        // prune_threshold, and a sound bound can never fall below a score a descendant achieves.
         const int deficit = leaf_ref_score - bound_cc;
         const bool unsound = deficit > 0;
 
@@ -2724,9 +2536,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         node_->get_logger(), "[%s] TRACE 8 bound walk: degenerate query (max_range<=0), skipped", name_.c_str());
     }
 
-    // Diagnostics below report under active_score_mode_ (may differ from score_mode_ on a
-    // max_score_voxels fallback), except the exact/+-1/+-2 voxel occupancy tolerance sweep further
-    // down, which stays as originally measured regardless of mode.
+    // The diagnostics below score with active_score_mode_, except the occupancy tolerance sweep.
     RCLCPP_INFO(
       node_->get_logger(),
       "[%s] PROBE active score_mode=%s (requested=%s)",
@@ -2758,9 +2568,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       probe_bd.mean_cell_score,
       pq.size());
 
-    // Rebuild the query WITHOUT the height band to show whether the band (vs. the search/map
-    // itself) is discarding matching structure. Only isolates the query side -- the map was
-    // rasterized with the band applied -- but a hit with the band off is still a reliable signal.
+    // The query without the height band. The map keeps the band.
     std::vector<Eigen::Vector3d> unfiltered_query;
     {
       small_gicp::PointCloud::Ptr scan_copy;
@@ -2786,8 +2594,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       }
     }
 
-    // Range-bucket hit-fraction table: 0-10 / 10-20 / 20-30 / 30-40 m, at the probe pose. Run once
-    // against the real (height-band-filtered) query and once against `unfiltered_query`.
+    // Hit fraction by range: 0-10, 10-20, 20-30, 30-40 m.
     constexpr double kBucketEdges[5] = {0.0, 10.0, 20.0, 30.0, 40.0};
     auto rangeBucketRow = [&](const std::vector<Eigen::Vector3d> & q) {
       std::string row;
@@ -2822,10 +2629,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       name_.c_str(),
       rangeBucketRow(unfiltered_query).c_str());
 
-    // TOLERANCE SWEEP: exact (level(0).hit()) vs. +-1 voxel (hitBound()) vs. +-2 voxel (hand-rolled
-    // 5x5x5 probe). A jump from ~40% exact to ~85%+ at +-1 means a systematic pose/extrinsic offset
-    // (relaxing the test recovers it); staying low even at +-2 means the structure genuinely isn't
-    // in the map there (vegetation, dynamic objects). Range-bucketed like the table above.
+    // Hit fraction by range for exact, +-1 voxel (hitBound()) and +-2 voxel containment.
     const auto & probe_lvl0 = pyramid_.level(0);
     auto probeTransform = [&](const Eigen::Vector3d & q) {
       const double c = std::cos(probe_yaw), s = std::sin(probe_yaw);
@@ -2892,15 +2696,11 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       name_.c_str(),
       toleranceRow(hitPm2).c_str());
 
-    // Sweep yaw at the probe's translation. If the score is flat in yaw, the query is
-    // rotation-degenerate (dominated by ground returns) and no yaw search can disambiguate it.
-    // Logs normalized% (the ternary score the gates actually use) next to hit_fraction% (the raw
-    // occupancy hit rate) so the two are never confused in a field log.
+    // Yaw sweep at the probe translation: normalized score and hit fraction.
     std::string yaw_row;
     for (int deg = 0; deg < 360; deg += 30) {
       const auto bd = eidos::reloc::scoreBreakdownAtLevel(
         pyramid_, pq, probe_t, deg * M_PI / 180.0, 0, hit_weight_, active_score_mode_);
-      // raw/max_possible: correct in both modes (max_possible differs by mode)
       const double norm = static_cast<double>(bd.raw) / static_cast<double>(std::max(1, bd.max_possible));
       const double hitf = static_cast<double>(bd.hits) / n_pts;
       yaw_row += " " + std::to_string(deg) + ":" + std::to_string(static_cast<int>(norm * 100.0 + 0.5)) + "/" +
@@ -2909,14 +2709,12 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
     RCLCPP_INFO(
       node_->get_logger(), "[%s] PROBE yaw sweep (normalized%%/hit_fraction%%):%s", name_.c_str(), yaw_row.c_str());
 
-    // FINE LOCAL SWEEPS: tighter than the yaw sweep above, to tell a sharp local peak (good, the
-    // search can converge) from a flat lobe (bad, no gradient to find it by) apart.
+    // Fine yaw, x, y sweeps around the probe pose.
     std::string fine_yaw_row;
     for (int ddeg = -10; ddeg <= 10; ++ddeg) {
       const double yaw = probe_yaw + static_cast<double>(ddeg) * M_PI / 180.0;
       const auto bd =
         eidos::reloc::scoreBreakdownAtLevel(pyramid_, pq, probe_t, yaw, 0, hit_weight_, active_score_mode_);
-      // raw/max_possible: correct in both modes (max_possible differs by mode)
       const double norm = static_cast<double>(bd.raw) / static_cast<double>(std::max(1, bd.max_possible));
       const double hitf = static_cast<double>(bd.hits) / n_pts;
       fine_yaw_row += " " + std::to_string(ddeg) + ":" + std::to_string(static_cast<int>(norm * 100.0 + 0.5)) + "/" +
@@ -2928,8 +2726,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       name_.c_str(),
       fine_yaw_row.c_str());
 
-    // offsetLabel renders tenths-of-a-metre steps (e.g. i=-25 -> "-2.5") without pulling in
-    // <cstdio>/<sstream>, matching the plain std::to_string style already used in this block.
     auto offsetLabel = [](int tenths) {
       const int mag = std::abs(tenths);
       return std::string(tenths < 0 ? "-" : "") + std::to_string(mag / 10) + "." + std::to_string(mag % 10);
@@ -2939,7 +2735,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       const Eigen::Vector3d t(probe_t.x() + static_cast<double>(t10) / 10.0, probe_t.y(), probe_t.z());
       const auto bd =
         eidos::reloc::scoreBreakdownAtLevel(pyramid_, pq, t, probe_yaw, 0, hit_weight_, active_score_mode_);
-      // raw/max_possible: correct in both modes (max_possible differs by mode)
       const double norm = static_cast<double>(bd.raw) / static_cast<double>(std::max(1, bd.max_possible));
       const double hitf = static_cast<double>(bd.hits) / n_pts;
       x_row += " " + offsetLabel(t10) + ":" + std::to_string(static_cast<int>(norm * 100.0 + 0.5)) + "/" +
@@ -2956,7 +2751,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       const Eigen::Vector3d t(probe_t.x(), probe_t.y() + static_cast<double>(t10) / 10.0, probe_t.z());
       const auto bd =
         eidos::reloc::scoreBreakdownAtLevel(pyramid_, pq, t, probe_yaw, 0, hit_weight_, active_score_mode_);
-      // raw/max_possible: correct in both modes (max_possible differs by mode)
       const double norm = static_cast<double>(bd.raw) / static_cast<double>(std::max(1, bd.max_possible));
       const double hitf = static_cast<double>(bd.hits) / n_pts;
       y_row += " " + offsetLabel(t10) + ":" + std::to_string(static_cast<int>(norm * 100.0 + 0.5)) + "/" +
@@ -2968,9 +2762,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       name_.c_str(),
       y_row.c_str());
 
-    // CHANCE BASELINE: how far above chance (36 headings at this translation) the true yaw's hit
-    // fraction sits -- if true/mean is near 1.0, the raw hit count is driven by local map density,
-    // not alignment. true_yaw_rank tracks the same thing for the active-mode normalized score.
+    // Hit fraction at the probe yaw against the mean and maximum over 36 headings, and its rank.
     double chance_hit_sum = 0.0;
     double chance_hit_max = 0.0;
     int chance_samples = 0;
@@ -3015,13 +2807,12 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       true_yaw_rank,
       chance_samples);
 
-    // Sweep z at the probe's translation and yaw, to expose any vertical frame offset.
+    // z sweep at the probe translation and yaw.
     std::string z_row;
     for (double dz = -4.0; dz <= 4.01; dz += 1.0) {
       const Eigen::Vector3d t(probe_t.x(), probe_t.y(), probe_t.z() + dz);
       const auto bd =
         eidos::reloc::scoreBreakdownAtLevel(pyramid_, pq, t, probe_yaw, 0, hit_weight_, active_score_mode_);
-      // raw/max_possible: correct in both modes (max_possible differs by mode)
       const double norm = static_cast<double>(bd.raw) / static_cast<double>(std::max(1, bd.max_possible));
       const double hitf = static_cast<double>(bd.hits) / n_pts;
       z_row += " " + std::to_string(static_cast<int>(dz)) + ":" + std::to_string(static_cast<int>(norm * 100.0 + 0.5)) +
@@ -3030,10 +2821,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
     RCLCPP_INFO(
       node_->get_logger(), "[%s] PROBE dz sweep (normalized%%/hit_fraction%%):%s", name_.c_str(), z_row.c_str());
 
-    // ROLL/PITCH RESIDUAL SWEEP: the 4-DOF search fixes roll/pitch from the IMU de-tilt, so a
-    // residual attitude error is invisible elsewhere and uncorrectable by the search -- sweeps the
-    // query's de-tilt itself; a non-zero argmax means rp_search_steps:1 (trust IMU) is the wrong
-    // default for this platform.
+    // Roll and pitch sweep of the query levelling.
     {
       std::string best_line;
       double best_norm = -1.0;
@@ -3077,9 +2865,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         pitch_row.c_str());
     }
 
-    // EXACT vs +/-1 VOXEL DISCRIMINATION CHECK: the overall hit-fraction jump above (~38% exact ->
-    // 82%+ at +-1 voxel) alone can't tell "tolerance restores alignment" from "tolerance raises
-    // every pose's score equally" -- recomputes the chance-baseline/fine sweeps under hitPm1.
+    // The yaw and fine sweeps again, exact against +-1 voxel containment.
     auto hitFractionAt = [&](const Eigen::Vector3d & t, double yaw, auto && test) {
       const double c = std::cos(yaw), s = std::sin(yaw);
       std::size_t hits = 0;
@@ -3090,8 +2876,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       return static_cast<double>(hits) / n_pts;
     };
 
-    // 1. COARSE YAW SWEEP: 36 yaws at 10 degree steps at the probe translation, hit fraction only,
-    // under both tests. Same grid the exact-only chance baseline further above already samples.
     constexpr int kNumCoarseYaws = 36;
     std::vector<double> coarse_exact(kNumCoarseYaws), coarse_pm1(kNumCoarseYaws);
     for (int i = 0; i < kNumCoarseYaws; ++i) {
@@ -3120,8 +2904,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       name_.c_str(),
       formatCoarseRow(coarse_pm1).c_str());
 
-    // 2. CHANCE BASELINE under each test, plus true yaw's RANK among the 36 (1=best) -- the number
-    // that settles it: if tolerance is the right fix, true_rank under +-1vox climbs toward 1.
     double exact_sum = 0.0, exact_max = 0.0, pm1_sum = 0.0, pm1_max = 0.0;
     int exact_rank = 1, pm1_rank = 1;
     for (int i = 0; i < kNumCoarseYaws; ++i) {
@@ -3161,8 +2943,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       pm1_rank,
       kNumCoarseYaws);
 
-    // 3. Same exact vs +-1vox comparison over the fine local windows above, to see whether a local
-    // peak appears under tolerance where exact has none.
     auto formatFineYawRow = [&](auto && test) {
       std::string row;
       for (int ddeg = -10; ddeg <= 10; ++ddeg) {
@@ -3224,19 +3004,13 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       formatYRow(hitPm1).c_str());
   }
 
-  // TEMPORARY DIAGNOSTIC: height-band discrimination sweep. Both scoring functions failed to peak
-  // at the verified ground-truth pose, matching a query nearly pose-invariant w.r.t. the map --
-  // this checks whether the body-frame height band is selecting a non-discriminative slice. Part 1
-  // dumps z histograms (no band applied) of the scan and nearby keyframes; Part 2 re-scores
-  // candidate bands ("canopy" = negative control, "struct" = stable ground-level structure,
-  // "off"/"withground" test road-surface dilution) against a local pyramid built from each band.
-  // Read-only, gated behind debug_band_sweep_ (default false) -- not wired into the live path.
+  // Height-band sweep: z histograms of the scan and the nearby keyframes, then rank of the probe pose
+  // against local maps built from candidate bands.
   if (debug_band_sweep_ && debug_probe_pose_.size() >= 4) {
     const Eigen::Vector3d probe_t(debug_probe_pose_[0], debug_probe_pose_[1], debug_probe_pose_[2]);
     const double probe_yaw = debug_probe_pose_[3] * M_PI / 180.0;
 
-    // Part 1 setup: buffered live scan, de-tilted/range-filtered like lidarCallback() but WITHOUT
-    // the height band, so the query doesn't already discard what this diagnostic wants to see.
+    // The latest scan, levelled and range-filtered like lidarCallback(), without the height band.
     small_gicp::PointCloud::Ptr scan_copy;
     {
       std::lock_guard<std::mutex> lock(scan_lock_);
@@ -3260,7 +3034,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       }
     }
 
-    // Prior-map keyframes within 100 m of the probe, built once and reused by Part 2 below.
+    // Prior-map keyframes within 100 m of the probe.
     std::vector<std::pair<gtsam::Key, Eigen::Isometry3d>> near_kfs;
     {
       for (const auto & kf : priorKeyframes()) {
@@ -3269,7 +3043,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       }
     }
 
-    // Same retrieval/fallback insertKeyframeCloud() uses. Returns body-frame, unfiltered points.
+    // Body-frame points, with the source-key order of buildPyramid().
     const std::string cloud_suffix = "/cloud";
     const bool has_fallback =
       pointcloud_from_.size() >= cloud_suffix.size() &&
@@ -3304,8 +3078,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       return has_fallback && tryKey(fallback_key);
     };
 
-    // Cache every near keyframe's points once -- Part 2 needs all of them per candidate band, and
-    // retrieveBody()'s result doesn't depend on the band, only the filter applied afterward.
     std::vector<std::vector<Eigen::Vector3d>> near_kf_bodies(near_kfs.size());
     for (std::size_t i = 0; i < near_kfs.size(); ++i) {
       retrieveBody(near_kfs[i].first, near_kf_bodies[i]);
@@ -3317,8 +3089,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       return std::string(tenths < 0 ? "-" : "") + std::to_string(mag / 10) + "." + std::to_string(mag % 10);
     };
 
-    // Z HISTOGRAM: 0.5m buckets over [-3.0, 8.0) m, percentage per bin plus 5th/50th/95th
-    // percentile z -- makes "band is above/below the discriminative structure" directly checkable.
+    // 0.5 m buckets over [-3, 8) m, and the 5th, 50th and 95th percentile.
     constexpr double kHistLo = -3.0;
     constexpr double kHistHi = 8.0;
     constexpr double kHistBin = 0.5;
@@ -3381,10 +3152,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
     logHistogram("scan", scan_body);
     logHistogram("map", map_body);
 
-    // -----------------------------------------------------------------------------------------
-    // Part 2: band discrimination sweep. All bounds are metres above the road surface (the body
-    // frame's z=0), since base_link here is base_footprint -- see the block comment above.
-    // -----------------------------------------------------------------------------------------
+    // Band bounds are metres above base_link z = 0.
     struct BandCase
     {
       const char * label;
@@ -3405,12 +3173,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
 
     const eidos::reloc::VoxelPyramid::Config cfg_local_base = [&] {
       eidos::reloc::VoxelPyramid::Config c = pyramid_.config();
-      // build_free_space=false: the free-space channel is irrelevant to this diagnostic (it only
-      // ever consults occupancy/distance-field hits) and would only cost extra build time.
       c.build_free_space = false;
-      // max_height=0.0 (disabled): the whole point is a body-frame band applied by `inBand` below
-      // BEFORE insertion, not a map-frame clamp applied inside the pyramid -- see buildPyramid()'s
-      // identical reasoning for why cfg.max_height stays disabled on the real pyramid too.
       c.max_height = 0.0;
       return c;
     }();
@@ -3420,7 +3183,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
     for (const auto & band : kBands) {
       if (stop_requested_.load()) break;
 
-      // 1. Local pyramid built ONLY from points in this band, from every nearby keyframe.
       eidos::reloc::VoxelPyramid local;
       local.beginInsert(cfg_local_base);
       for (std::size_t i = 0; i < near_kfs.size(); ++i) {
@@ -3431,8 +3193,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       }
       local.finalize();
 
-      // 2. Query for this band: filter the (band-free) buffered scan by the band, then apply the
-      // SAME strided downsample the real query builder (lidarCallback()) uses.
+      // Query: the band, then the strided downsample of lidarCallback().
       std::vector<Eigen::Vector3d> band_query;
       band_query.reserve(scan_body.size());
       for (const auto & p : scan_body) {
@@ -3465,9 +3226,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         continue;
       }
 
-      // YAW SWEEP: 36 yaws starting at the true probe yaw. i==0 is the true yaw itself, so its
-      // rank among the 36 (1 = best) is the single number that decides whether this band lets the
-      // scorer tell the correct heading apart from a wrong one.
+      // 36 yaws from the probe yaw; i = 0 is the probe yaw.
       constexpr int kNumYaw = 36;
       double yaw_raws[kNumYaw];
       double true_raw = 0.0;
@@ -3492,7 +3251,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       const double yaw_ratio = yaw_mean > 0.0 ? true_raw / yaw_mean : 0.0;
       const double yaw_norm = true_raw / static_cast<double>(max_possible);
 
-      // XY SWEEP: 9x9 grid of 1 m steps at the true yaw. (dx,dy)=(0,0) is the true translation.
+      // 9 x 9 grid of 1 m steps at the probe yaw.
       double true_xy_raw = 0.0;
       double xy_sum = 0.0;
       std::vector<double> xy_raws;
@@ -3538,19 +3297,13 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
     RCLCPP_INFO(node_->get_logger(), "[%s] DIAG band sweep complete", name_.c_str());
   }
 
-  // TEMPORARY DIAGNOSTIC: resolution/scoring-mode/min-observation-count sweep. The band sweep
-  // exonerated the height band, leaving the hypothesis that the map is nearly space-filling at 1m
-  // resolution -- tests finer voxels, a per-voxel minimum observation count, and both scoring
-  // modes. Reports each case's peak location (argmax), not just rank: a bad rank with a
-  // consistent nonzero argmax means the score peaks but the reference pose is displaced (GICP
-  // moved 0.58m from it); a bad rank with a wandering argmax means there's genuinely no peak.
-  // Read-only, gated behind debug_res_sweep_ (default false) -- not wired into the live path.
+  // Resolution, score mode and minimum observation count sweep: rank and argmax of the probe pose for each
+  // case, on a local map.
   if (debug_res_sweep_ && debug_probe_pose_.size() >= 4) {
     const Eigen::Vector3d probe_t(debug_probe_pose_[0], debug_probe_pose_[1], debug_probe_pose_[2]);
     const double probe_yaw = debug_probe_pose_[3] * M_PI / 180.0;
 
-    // Shared setup, duplicated (not hoisted) from the debug_band_sweep_ block above -- both blocks
-    // are temporary/read-only, so the duplication is lower-risk than merging their guards.
+    // The setup repeats the band sweep's.
     small_gicp::PointCloud::Ptr scan_copy;
     {
       std::lock_guard<std::mutex> lock(scan_lock_);
@@ -3618,8 +3371,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       return has_fallback && tryKey(fallback_key);
     };
 
-    // Retrieve every near keyframe's points once, keep only those passing the real height band --
-    // reused by every case below since neither retrieval nor the band depends on resolution.
+    // Points of the near keyframes inside the height band.
     std::vector<std::pair<std::size_t, Eigen::Vector3d>> band_pts;
     {
       std::vector<Eigen::Vector3d> kf_body;
@@ -3632,7 +3384,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       }
     }
 
-    // Query: built once (case only affects the map side). Same semantics as lidarCallback().
+    // Query, like lidarCallback().
     std::vector<Eigen::Vector3d> q;
     {
       std::vector<Eigen::Vector3d> filtered;
@@ -3653,8 +3405,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       }
     }
 
-    // Case table: resolution x scoring mode x per-voxel minimum observation count (mp) -- tests
-    // whether a single stray point across 992 keyframes is enough to saturate a cell.
+    // Resolution x score mode x minimum observations per voxel (mp).
     struct ResCase
     {
       const char * label;
@@ -3678,9 +3429,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       {"df_0.25_s0.25", 0.25, 0.25, 4, true, 1},
       {"df_0.25_s0.5", 0.25, 0.50, 4, true, 1},
       {"occ_0.25", 0.25, 0.00, 0, false, 1},
-      // Added after the true pose scored BELOW ambient density at 1m containment -- the signature
-      // of a systematic query-to-map offset landing in the thin free layer beside surfaces. Only a
-      // fine-enough resolution can resolve that as a real peak instead of noise.
       {"df_0.25_s0.15", 0.25, 0.15, 2, true, 1},  // 0.5 m truncation
       {"occ_0.25_mp5", 0.25, 0.00, 0, false, 5},  // fine AND observation-thresholded
     };
@@ -3696,8 +3444,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
     for (const auto & rc : kCases) {
       if (stop_requested_.load()) break;
 
-      // Step 1: per-voxel observation counts at this case's resolution (recomputed per case since
-      // voxel keys depend on rc.res, unlike band_pts/q above).
+      // Observations per voxel at this resolution.
       std::unordered_map<int64_t, int> counts;
       counts.reserve(band_pts.size() / 4 + 16);
       const double inv_res = 1.0 / rc.res;
@@ -3710,21 +3457,16 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         ++counts[eidos::reloc::packVoxel(ix, iy, iz)];
       }
 
-      // Step 2: local pyramid, one point per surviving voxel centre (not the raw accumulation) --
-      // makes the distance field's source the thresholded structure, the quantity under test.
+      // One point per voxel that passes mp.
       eidos::reloc::VoxelPyramid::Config cfg_case = pyramid_.config();
       cfg_case.min_voxel_size = rc.res;
-      cfg_case.num_levels = 1;  // only level 0 is ever scored below; coarser levels would only
-        // cost build time, especially at the 0.25 m cases.
+      cfg_case.num_levels = 1;  // only level 0 is scored
       cfg_case.build_free_space = false;
-      cfg_case.max_height = 0.0;  // band already applied in body frame, above (band_pts).
+      cfg_case.max_height = 0.0;  // band_pts are already in the band
       cfg_case.score_mode =
         rc.distance_field ? eidos::reloc::ScoreMode::DistanceField : eidos::reloc::ScoreMode::Occupancy;
       cfg_case.df_sigma = rc.sigma;
       cfg_case.df_truncation_voxels = rc.trunc;
-      // cfg_case.max_score_voxels left at pyramid_.config()'s value -- the guard that lets a
-      // 0.25 m distance-field case abandon gracefully (see distanceFieldAbandoned() check below)
-      // instead of exhausting memory, exactly like the real pyramid build.
 
       eidos::reloc::VoxelPyramid local;
       local.beginInsert(cfg_case);
@@ -3740,8 +3482,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       local.finalize();
       const eidos::reloc::ScoreMode effective_mode = local.effectiveScoreMode();
 
-      // Step 4: coarse yaw sweep, 36 yaws from the true probe yaw (i==0) -- same rank statistic as
-      // the band sweep; the fine sweeps and their argmax below are what interpret a bad rank.
+      // 36 yaws from the probe yaw; i = 0 is the probe yaw.
       constexpr int kNumYaw = 36;
       double yaw_raws[kNumYaw];
       double true_yaw_raw = 0.0;
@@ -3765,8 +3506,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       const double yaw_ratio = yaw_mean > 0.0 ? true_yaw_raw / yaw_mean : 0.0;
       const double norm = true_yaw_raw / static_cast<double>(max_possible);
 
-      // Step 5: fine yaw sweep, 1deg steps over +-20deg. fyaw_argmax consistently nonzero means
-      // the score discriminates heading but off-centre; a wandering argmax means it doesn't at all.
+      // Fine yaw sweep: 1 deg steps over +-20 deg.
       constexpr int kNumFineYaw = 41;  // d = -20..20 inclusive
       double fyaw_raws[kNumFineYaw];
       double fyaw_true_raw = 0.0;
@@ -3789,8 +3529,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         if (d != 0 && fyaw_raws[idx] > fyaw_true_raw) ++fyaw_rank;
       }
 
-      // Step 6: fine xy sweep, 17x17 grid at 0.5m steps over +-4.0m. A consistent nonzero
-      // xy_argmax is a displaced-but-real reference pose; a wandering one means no structure.
+      // Fine xy sweep: 17 x 17 grid of 0.5 m steps over +-4 m.
       constexpr int kNumXY = 17;  // -4.0 .. 4.0 in 0.5 m steps
       std::vector<double> xy_raws;
       xy_raws.reserve(static_cast<std::size_t>(kNumXY) * static_cast<std::size_t>(kNumXY));
@@ -3819,7 +3558,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         if (raw > xy_true_raw) ++xy_rank;
       }
 
-      // Step 7: z sweep, same argmax logic applied to height.
+      // z sweep.
       constexpr int kNumZ = 13;  // -3.0 .. 3.0 in 0.5 m steps
       std::vector<double> z_raws;
       z_raws.reserve(kNumZ);
@@ -3843,9 +3582,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         if (raw > z_true_raw) ++z_rank;
       }
 
-      // Step 8: one log line per case. df_abandoned=yes means max_score_voxels fired and this
-      // case silently fell back to occupancy -- reported explicitly so it's never mistaken for a
-      // real distance-field result.
+      // df_abandoned = yes: max_score_voxels was hit and the case fell back to occupancy.
       RCLCPP_INFO(
         node_->get_logger(),
         "[%s] DIAG res %s res=%.2f mode=%s sigma=%.2f mp=%d map_vox=%zu raw_vox=%zu query=%zu yaw_rank=%d/%d "
@@ -3876,24 +3613,17 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         norm,
         local.distanceFieldAbandoned() ? "yes" : "no");
 
-      // Step 9: release this case's pyramid before the next -- the 0.25m cases can be multi-hundred-MB.
       local.releaseMemory();
     }
     RCLCPP_INFO(node_->get_logger(), "[%s] DIAG res sweep complete", name_.c_str());
   }
 
-  // TEMPORARY DIAGNOSTIC: self-test control -- scores a prior-map keyframe's own cloud at its own
-  // pose, removing every live-path suspect (TF calibration, IMU de-tilt, downsampling, height
-  // band) that the band/res sweeps above couldn't rule out. C1 tests the PLUMBING: scored against
-  // the pyramid that already includes this keyframe, so a bad result can only mean a transform or
-  // scoring bug (the query is literally a subset of the map). C2/C3 test the SCENE: scored against
-  // a local map with the keyframe (and its neighbourhood) surgically removed -- the honest
-  // single-scan test. C1 passing with C2/C3 failing means the scene genuinely lacks single-scan
-  // x/y/yaw observability, not a bug. Read-only, gated behind debug_self_test_ (default false).
+  // Self test: a prior-map keyframe's own cloud scored at its own pose. C1 against the full pyramid, which
+  // contains the keyframe; C2 and C3 against local maps without the keyframe's neighbourhood.
   if (debug_self_test_ && debug_probe_pose_.size() >= 4) {
     const Eigen::Vector3d probe_t(debug_probe_pose_[0], debug_probe_pose_[1], debug_probe_pose_[2]);
 
-    // Same retrieval/fallback insertKeyframeCloud() uses. Returns body-frame, unfiltered points.
+    // Body-frame points, with the source-key order of buildPyramid().
     const std::string cloud_suffix = "/cloud";
     const bool has_fallback =
       pointcloud_from_.size() >= cloud_suffix.size() &&
@@ -3928,9 +3658,8 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       return has_fallback && tryKey(fallback_key);
     };
 
-    // Mirrors lidarCallback()'s transform chain, same as buildSelfQuery() -- kept as a separate
-    // lambda only because C3 below selects its second keyframe by trajectory position, not
-    // nearest-point, so it can't use buildSelfQuery()'s selection logic (C1/C2 use it directly).
+    // The steps of lidarCallback(). C3 picks its keyframe by trajectory position, so it cannot use
+    // buildSelfQuery().
     auto filterSelfCloud = [&](const std::vector<Eigen::Vector3d> & body_pts, double pitch, double roll) {
       const Eigen::Matrix3d r_detilt = rotYX(pitch, roll);
       const double max_range_sq = max_query_range_ > 0.0 ? max_query_range_ * max_query_range_ : 0.0;
@@ -3959,8 +3688,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       return out;
     };
 
-    // Per-control metrics: exact hit fraction plus the same rank+argmax statistics the two
-    // sweeps above report, against whichever pyramid the caller passes in.
     struct SelfMetrics
     {
       double exact_hit_pct = 0.0;
@@ -3982,8 +3709,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       if (q.empty() || pyr.empty()) return m;
       const eidos::reloc::ScoreMode mode = pyr.effectiveScoreMode();
 
-      // Raw VoxelLevel::hit() containment, not scoreBreakdownAtLevel()'s hits (mode-dependent) --
-      // so this means the same thing under either scoring mode.
+      // VoxelLevel::hit(), the same in both score modes.
       {
         const double c = std::cos(yaw_ref);
         const double s = std::sin(yaw_ref);
@@ -3996,7 +3722,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         m.exact_hit_pct = 100.0 * static_cast<double>(hits) / static_cast<double>(q.size());
       }
 
-      // Coarse yaw sweep: 36 yaws at 10 deg steps starting at the true reference yaw (i==0).
+      // 36 yaws at 10 deg steps from the reference yaw.
       constexpr int kNumYaw = 36;
       double yaw_raws[kNumYaw];
       double true_raw = 0.0;
@@ -4014,7 +3740,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       const double yaw_mean = yaw_sum / static_cast<double>(kNumYaw);
       m.yaw_ratio = yaw_mean > 0.0 ? true_raw / yaw_mean : 0.0;
 
-      // Fine yaw sweep: 41 yaws at 1 deg steps over +/-20 deg around the reference yaw.
+      // 41 yaws at 1 deg steps over +-20 deg.
       constexpr int kNumFineYaw = 41;  // d = -20..20 inclusive
       double fyaw_raws[kNumFineYaw];
       double fyaw_true_raw = 0.0;
@@ -4035,7 +3761,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         if (d != 0 && fyaw_raws[idx] > fyaw_true_raw) ++m.fyaw_rank;
       }
 
-      // Fine xy sweep: 17x17 grid at 0.5 m steps over +/-4.0 m, at the reference yaw.
+      // 17 x 17 grid of 0.5 m steps over +-4 m, at the reference yaw.
       constexpr int kNumXY = 17;  // -4.0 .. 4.0 in 0.5 m steps
       std::vector<double> xy_raws;
       xy_raws.reserve(static_cast<std::size_t>(kNumXY) * static_cast<std::size_t>(kNumXY));
@@ -4064,8 +3790,8 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       return m;
     };
 
-    // Local single-level VoxelPyramid from keyframes within 100m of `center`, excluding those
-    // within kExcludeRadius of `exclude_pos` -- the leave-one-out map C2/C3 score against.
+    // Single-level map from the keyframes within 100 m of `center`, without those within kExcludeRadius of
+    // `exclude_pos`.
     constexpr double kExcludeRadius = 3.0;
     auto buildLocalMap = [&](
                            const Eigen::Vector3d & center,
@@ -4099,8 +3825,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       return local;
     };
 
-    // Reference keyframe and self-query, via the shared buildSelfQuery() (also used by
-    // debug_use_self_query_ in workerMain()).
     std::vector<Eigen::Vector3d> selfq;
     Eigen::Vector3d t_ref = Eigen::Vector3d::Zero();
     double yaw_ref = 0.0;
@@ -4121,8 +3845,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
         t_ref.z(),
         best_d);
 
-      // C1 -- plumbing control: scored against the pyramid that already includes this keyframe, so
-      // exact hit must be ~100% and yaw_rank 1/36; anything less is a transform/scoring bug.
+      // C1: against the full pyramid. Expect about 100 % exact hits and yaw rank 1.
       if (selfq.size() < 20 || pyramid_.empty()) {
         RCLCPP_WARN(
           node_->get_logger(),
@@ -4150,8 +3873,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
           c1.xy_argmax_dy);
       }
 
-      // C2 -- scene control: scored against a local map with this keyframe's neighbourhood
-      // excluded, so it can't trivially match itself -- the honest single-scan test.
+      // C2: against a map without the keyframe's neighbourhood.
       std::size_t c2_included = 0, c2_excluded = 0;
       eidos::reloc::VoxelPyramid local2 = buildLocalMap(t_ref, t_ref, c2_included, c2_excluded);
       if (selfq.size() < 20 || local2.empty()) {
@@ -4185,9 +3907,8 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       }
       local2.releaseMemory();
 
-      // C3 -- leave-one-out at a second, independent location (~300m along the route): two
-      // independent locations agreeing makes the "scene lacks observability" conclusion stronger.
-      // Matched by cloud_index, which buildSelfQuery()'s kf_idx and TrajectoryEntry share.
+      // C3: like C2, about 300 m further along the route. Matched by cloud_index, shared by kf_idx and
+      // TrajectoryEntry.
       std::size_t kf_traj_idx = trajectory_.size();
       for (std::size_t i = 0; i < trajectory_.size(); ++i) {
         if (trajectory_[i].cloud_index == kf_idx) {
@@ -4266,10 +3987,8 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
     for (auto & sh : v) merged.push_back(sh);
   }
 
-  // Load-bearing, not belt-and-braces: the coarse bound saturates on this map (11611/11613 roots
-  // tied at the ceiling), so BnB's tied-frontier expansion order is arbitrary and has no gradient
-  // to follow. The fine prefilter ranks at level 0 (the level that discriminates), so its argmax
-  // poses let the correct pose reach GICP on that discriminative score alone.
+  // The coarse bound saturates (11611 of 11613 roots tied on the validation bag), so the true pose may reach
+  // GICP only through the fine prefilter's candidates.
   for (const auto & cand : prefilter_candidates) merged.push_back(cand);
 
   eidos::reloc::SearchStats total_stats;
@@ -4287,9 +4006,8 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
   std::stable_sort(merged.begin(), merged.end(), byScore);
   nms_result = suppressNearby(merged, nms_radius_);
 
-  // Rank and gate on refined scores. Prefilter candidates and leaves lie on grids, so their raw scores
-  // depend on how far the sample falls from its peak. Refine the best places, runner-ups included, then
-  // rank and suppress again.
+  // Candidates and leaves lie on grids, so their scores depend on how far each falls from its peak. The
+  // best places, runner-ups included, are refined, then ranked and suppressed again.
   if (!nms_result.empty() && !preps.empty() && !stop_requested_.load()) {
     const eidos::reloc::YawDiscretization yd =
       eidos::reloc::YawDiscretization::compute(preps[0].rotated_query, pyramid_);
@@ -4354,19 +4072,13 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       h.hit_fraction);
   }
 
-  // -------------------------------------------------------------------
-  // TRACE 5-7: pipeline-order diagnostics against the search's ACTUAL output, run after NMS so
-  // nms_result is final. Same debug_probe_pose_ guard as TRACE 1-4 and the PROBE block above;
-  // zero cost when unset.
-  // -------------------------------------------------------------------
+  // TRACE 5-7: the search output against debug_probe_pose_.
   if (debug_probe_pose_.size() >= 4 && !preps.empty()) {
     const Eigen::Vector3d probe_t(debug_probe_pose_[0], debug_probe_pose_[1], debug_probe_pose_[2]);
     const double probe_yaw = debug_probe_pose_[3] * M_PI / 180.0;
     const auto & pq = preps[0].rotated_query;
 
-    // TRACE 5 -- search output: how close the search's ACTUAL returned hypotheses got to the
-    // reference pose, and where the reference pose's own exact leaf score sits relative to the
-    // winner's.
+    // TRACE 5: distance of the hypotheses from the probe, and the probe's leaf score against the winner's.
     {
       const int ref_leaf_score = eidos::reloc::scorePoseAtLevel(
         pyramid_, pq, probe_t, probe_yaw, 0, hit_weight_, 0, nullptr, active_score_mode_);
@@ -4428,12 +4140,8 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       }
     }
 
-    // TRACE 6 -- BnB versus exhaustive: THE decisive check for implementation correctness.
-    // bruteForceCoarse() (declared in bnb_search.hpp) scores every (root, coarsest yaw bin) pair
-    // with zero pruning, via the identical scorePoseAtLevel() the search's own frontier-seeding
-    // loop calls. If its best coarse cell differs from the coarse cell BnB's own best LEAF pose
-    // descended from, that is a pruning/indexing bug in the search; if they agree but neither is
-    // near the reference, the search is sound and the SCORE is the problem.
+    // TRACE 6: the best coarse cell of bruteForceCoarse() against the cell the best leaf descends from. A
+    // difference is a pruning or indexing bug.
     {
       const eidos::reloc::YawDiscretization trace_yaw_disc = eidos::reloc::YawDiscretization::compute(pq, pyramid_);
       if (nms_result.empty() || trace_yaw_disc.max_range <= 0.0) {
@@ -4444,9 +4152,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       } else {
         const int trace6_coarsest = pyramid_.numLevels() - 1;
         const auto & trace6_lvl = pyramid_.level(trace6_coarsest);
-        // active_score_mode_ passed explicitly: bruteForceCoarse()'s trailing ScoreMode
-        // parameter defaults to DistanceField, which would silently score against an empty grid
-        // if the pyramid fell back to Occupancy.
         const auto brute = eidos::reloc::bruteForceCoarse(pyramid_, pq, roots_, 1, active_score_mode_);
 
         if (brute.empty()) {
@@ -4482,8 +4187,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
             bnb_best.score,
             coarse_cell_match ? "yes" : "NO");
 
-          // Rank of the reference root by brute-force score (reproduces bruteForceCoarse()'s own
-          // classification, since it doesn't expose per-root scores).
           int trace6_root_index = -1;
           const int64_t rix = eidos::reloc::voxelIndex(probe_t.x(), trace6_lvl.inv_resolution);
           const int64_t riy = eidos::reloc::voxelIndex(probe_t.y(), trace6_lvl.inv_resolution);
@@ -4535,10 +4238,7 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
       }
     }
 
-    // TRACE 7 -- GICP from truth: run the plugin's own GICP polish starting from the REFERENCE
-    // pose (same submap-assembly and small_gicp settings gicpPolish() uses). GpsIcpRelocalization
-    // gets 69% inliers at this pose; if this plugin's GICP path does not, its GICP setup differs
-    // from GpsIcp's, which is a bug independent of anything the search does.
+    // TRACE 7: GICP from the probe pose with the settings of gicpPolish().
     {
       small_gicp::PointCloud::Ptr trace_live_scan;
       {
@@ -4595,9 +4295,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
             static_cast<double>(trace_result.num_inliers) / static_cast<double>(trace_live_scan->size());
           const Eigen::Isometry3d trace_delta = trace_init_guess.inverse() * trace_result.T_target_source;
           const auto trace_delta_rpy = gtsam::Rot3(trace_delta.rotation()).rpy();
-          // Absolute converged pose (map frame), not just its error from the reference -- lets a
-          // caller re-probe (e.g. the debug_res_sweep_ block above) at GICP's own optimum rather
-          // than at the GPS-ICP reference pose.
           const auto trace_abs_rpy = gtsam::Rot3(trace_result.T_target_source.rotation()).rpy();
           RCLCPP_INFO(
             node_->get_logger(),
@@ -4618,7 +4315,6 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
     }
   }
 
-  // Chance floor for gicpPolish()'s uniqueness gate, on the query the search scored.
   last_chance_floor_ = estimateChanceFloor(preps.empty() ? query : preps[0].rotated_query);
   RCLCPP_INFO(
     node_->get_logger(),
@@ -4632,9 +4328,8 @@ std::vector<BnbVoxelRelocalization::ScoredHypothesis> BnbVoxelRelocalization::se
 
 double BnbVoxelRelocalization::estimateChanceFloor(const std::vector<Eigen::Vector3d> & query) const
 {
-  // Drawn the way a runner-up arises: near the mapped route, at the height of a keyframe and with a yaw
-  // the search would admit there. Other heights would lie off the road surface and bias the floor low.
-  // The fixed seed makes a gate decision reproducible.
+  // Samples poses near the mapped route, at keyframe height, with a yaw the search admits there: other
+  // heights lie off the road and bias the floor low. The fixed seed makes the gate reproducible.
   if (trajectory_.empty() || query.empty() || pyramid_.empty()) return 0.0;
   constexpr int kFloorSamples = 96;
   const bool imu_heading = heading_gate_.imu;
@@ -4666,8 +4361,6 @@ double BnbVoxelRelocalization::estimateChanceFloor(const std::vector<Eigen::Vect
 std::shared_ptr<small_gicp::PointCloud> BnbVoxelRelocalization::assembleSubmap(
   const Eigen::Vector3d & centre, double radius) const
 {
-  // Linear scan over the cached trajectory -- never getKdTree(), which is non-const and unsafe to
-  // call off the SLAM thread.
   auto merged = std::make_shared<small_gicp::PointCloud>();
   for (const auto & entry : trajectory_) {
     if ((entry.position - centre).norm() > radius) continue;
@@ -4686,14 +4379,9 @@ std::shared_ptr<small_gicp::PointCloud> BnbVoxelRelocalization::assembleSubmap(
   return merged;
 }
 
-// Uniqueness gate shared by gicpPolish() and reanchorToCurrent(). Ratio measured in EXCESS
-// OVER THE CHANCE FLOOR, not a raw quotient: neither scoring mode's "no match" value is 0
-// (distance_field floors ~0.563 on ring_road.map, occupancy at 1/hit_weight), so a raw quotient
-// compresses every comparison toward 1.0 -- measured best=0.914 runner_up=0.795 fails the 1.20
-// default as a raw ratio (1.15) but passes easily (1.51) once the floor is subtracted.
-// The floor is estimated per query (estimateChanceFloor()); 0.0 degrades to raw quotient. A runner-up at or
-// below chance carries no evidence against the winner, so the ratio is unbounded and the gate
-// passes. The raw margin (min_score_margin) covers a floor close to the runner-up.
+// The ratio is of the excesses over the chance floor, because no score mode gives 0 for "no match"
+// (distance_field about 0.563 on ring_road.map). best 0.914 against 0.795 is 1.15 as a raw ratio and 1.51
+// above the floor.
 eidos::reloc::UniquenessGate BnbVoxelRelocalization::uniquenessGate(
   double best_normalized, double runner_up_normalized, bool has_runner_up, double floor) const
 {
@@ -4701,9 +4389,6 @@ eidos::reloc::UniquenessGate BnbVoxelRelocalization::uniquenessGate(
     best_normalized, runner_up_normalized, has_runner_up, floor, min_score_ratio_, min_score_margin_);
 }
 
-// ---------------------------------------------------------------------------
-// Phase E — re-anchor the lock onto the newest scan along the prior trajectory
-// ---------------------------------------------------------------------------
 bool BnbVoxelRelocalization::reanchorToCurrent(const gtsam::Pose3 & locked, gtsam::Pose3 & out, double & stamp)
 {
   stamp = search_scan_stamp_;
@@ -4711,7 +4396,7 @@ bool BnbVoxelRelocalization::reanchorToCurrent(const gtsam::Pose3 & locked, gtsa
     out = locked;
     return true;
   }
-  // Age by the node clock: the gap to the newest scan would hide a stalled lidar.
+  // By the node clock: the gap to the newest scan would hide a stalled lidar.
   const double age = node_->now().seconds() - search_scan_stamp_;
   if (age < reanchor_min_gap_) {
     RCLCPP_INFO(
@@ -4789,8 +4474,7 @@ bool BnbVoxelRelocalization::waitForNewerScan(double stamp, double timeout_s)
 
 bool BnbVoxelRelocalization::catchUp(const gtsam::Pose3 & locked, gtsam::Pose3 & pose, double & stamp)
 {
-  // The first velocity is the mean over the whole search. The vehicle may have stopped since, so the first
-  // step also tries standing still.
+  // The first velocity is the mean over the search, so the first step also tries standing still.
   Eigen::Vector3d vel = Eigen::Vector3d::Zero();
   double yaw_rate = 0.0;
   const auto setVelocity = [&](const gtsam::Pose3 & from, const gtsam::Pose3 & to, double dt) {
@@ -4839,7 +4523,6 @@ bool BnbVoxelRelocalization::catchUp(const gtsam::Pose3 & locked, gtsam::Pose3 &
     bool found = false;
     {
       std::lock_guard<std::mutex> lock(scan_lock_);
-      // At the live edge: further steps would only add risk.
       if (latest_scan_stamp_ - stamp <= kCatchupLiveEdge) break;
       std::vector<double> stamps;
       stamps.reserve(catchup_scans_.size() + 1);
@@ -4861,7 +4544,6 @@ bool BnbVoxelRelocalization::catchUp(const gtsam::Pose3 & locked, gtsam::Pose3 &
     const double dt = next.stamp - stamp;
     const double shift_bound = eidos::reloc::catchupBound(max_polish_shift_, kCatchupMaxAccel, dt);
     const double yaw_bound_deg = eidos::reloc::catchupBound(max_polish_yaw_deg_, kCatchupMaxYawAccelDeg, dt);
-    // Covariances of this scan, once for all guesses.
     const std::shared_ptr<small_gicp::PointCloud> src =
       small_gicp::preprocess_points(*next.cloud, scan_ds_resolution_, num_neighbors_, searchThreads()).first;
 
@@ -4894,8 +4576,7 @@ bool BnbVoxelRelocalization::catchUp(const gtsam::Pose3 & locked, gtsam::Pose3 &
       return r;
     };
 
-    // Constant velocity first; also standing still on the first step and whenever constant velocity fails
-    // (the vehicle braked to a stop).
+    // Standing still is also tried on the first step and when constant velocity fails.
     StepResult best = registerFrom(vel, yaw_rate);
     const bool moving = (vel * dt).norm() > 0.1 || std::abs(yaw_rate * dt) > 0.5 * M_PI / 180.0;
     if (moving && (first || !best.ok)) {
@@ -4971,8 +4652,7 @@ bool BnbVoxelRelocalization::reanchorAtLock(
       lock_hyp.yaw = locked.rotation().yaw();
       const PolishCheck chk =
         checkPolishedPose(lock_result.T_target_source, lock_hyp, query, src, *lock_tree, 0.0, false, floor);
-      // Aligning near the lock is not enough: on a repetitive road a scan taken far ahead can align there too.
-      // It must also lie within reach and score about as well as the searched scan did at the lock.
+      // On a repetitive road a scan taken far ahead can align near the lock too.
       const eidos::reloc::LockFirstCheck same_place = eidos::reloc::lockFirstCheck(
         chk.shift,
         reach,
@@ -5054,8 +4734,6 @@ void BnbVoxelRelocalization::refineHypotheses(
 
 bool BnbVoxelRelocalization::reanchorOnto(const gtsam::Pose3 & locked, gtsam::Pose3 & out, double & stamp)
 {
-  // Newest scan and its query set, latched together so the pose recovered below and the cloud it
-  // is refined against describe the same instant.
   std::vector<Eigen::Vector3d> query;
   small_gicp::PointCloud::Ptr scan;
   {
@@ -5077,13 +4755,11 @@ bool BnbVoxelRelocalization::reanchorOnto(const gtsam::Pose3 & locked, gtsam::Po
   const Eigen::Vector3d lock_t = locked.translation();
   const auto t_start = std::chrono::steady_clock::now();
 
-  // How far the vehicle can have moved since the searched scan; bounds the roots and the displacement.
+  // How far the vehicle can have moved since the searched scan.
   const double reach = reanchor_max_speed_mps_ > 0.0 ? std::min(reanchor_search_radius_, reanchor_max_speed_mps_ * gap)
                                                      : reanchor_search_radius_;
 
-  // The heading gate for this search.
   resolveHeadingGate();
-  // The gate compares scores of the fresh scan, so the floor must come from it too.
   const double floor = estimateChanceFloor(query);
 
   double imu_roll = 0.0, imu_pitch = 0.0;
@@ -5095,7 +4771,7 @@ bool BnbVoxelRelocalization::reanchorOnto(const gtsam::Pose3 & locked, gtsam::Po
     }
   }
 
-  // Covariances of the fresh scan. Not a structured binding: the lambdas below capture it.
+  // Not a structured binding: the lambdas below capture it.
   const small_gicp::PointCloud::Ptr src =
     small_gicp::preprocess_points(*scan, scan_ds_resolution_, num_neighbors_, searchThreads()).first;
   if (!src || src->empty()) return false;
@@ -5106,13 +4782,10 @@ bool BnbVoxelRelocalization::reanchorOnto(const gtsam::Pose3 & locked, gtsam::Po
   setting.max_iterations = max_icp_iterations_;
   setting.num_threads = searchThreads();
 
-  // Try the lock itself first: a slow or stationary vehicle is still there, and a budget-limited search of
-  // the same scene could lose a correct lock.
+  // The lock first: a slow vehicle is still there, and a search limited to few nodes could lose it.
   if (reanchorAtLock(locked, query, *src, setting, gap, reach, floor, t_start, out)) return true;
 
-  // Restrict the corridor to roots near the lock. The vehicle drove along the mapped route during
-  // the search, so it is within `reach` of the lock. A root stands for its whole cell, hence the added
-  // cell diagonal.
+  // Roots within reach of the lock, plus a cell diagonal.
   const double ra_imu_yaw = heading_gate_.imu_yaw;
   const double ra_imu_tol = heading_gate_.imu_tol;
   const bool ra_imu_heading = heading_gate_.imu;
@@ -5148,8 +4821,6 @@ bool BnbVoxelRelocalization::reanchorOnto(const gtsam::Pose3 & locked, gtsam::Po
   scfg.score_mode = active_score_mode_;
   scfg.max_solutions = std::max(num_gicp_candidates_ + 3, 8);
   scfg.max_nodes = static_cast<std::size_t>(std::max(1000, reanchor_max_nodes_));
-  // Negative disables the gate -- see SearchConfig::heading_tolerance_rad's doc comment in
-  // bnb_search.hpp.
   scfg.heading_tolerance_rad = ra_imu_heading       ? ra_imu_tol
                                : use_heading_prior_ ? (heading_tolerance_deg_ * M_PI / 180.0)
                                                     : -1.0;
@@ -5159,8 +4830,7 @@ bool BnbVoxelRelocalization::reanchorOnto(const gtsam::Pose3 & locked, gtsam::Po
   auto hyps = eidos::reloc::branchAndBound(pyramid_, query, near_roots, scfg, stats, &near_headings);
   const std::size_t n_bnb = hyps.size();
 
-  // Merge in the fine prefilter's best poses and refine, as searchPoses() does: the coarse bound saturates
-  // and a search limited to few nodes can miss the true leaf.
+  // The fine prefilter's candidates, as in searchPoses(): a search limited to few nodes can miss the true leaf.
   std::size_t n_prefilter = 0;
   if (prefilter_fine_ && !stop_requested_.load()) {
     const PrefilterResult pf = prefilterRoots(query, 0.0, 0.0, near_roots, near_headings);
@@ -5199,10 +4869,7 @@ bool BnbVoxelRelocalization::reanchorOnto(const gtsam::Pose3 & locked, gtsam::Po
     return false;
   }
 
-  // Uniqueness gate: the same excess-over-chance-floor check gicpPolish() applies to the BnB
-  // score landscape (is the match ambiguous?), evaluated once against the best spatially distinct
-  // runner-up. `hyps` comes from branchAndBound() with the same nms_radius_, so hyps[1] (if
-  // present) is always that runner-up to hyps[0].
+  // hyps went through the NMS, so hyps[1] is the best other place.
   const double heading_rival = headingRival(query, hyps[0]);
   const bool has_runner_up = hyps.size() > 1 || heading_rival >= 0.0;
   const double runner_up = std::max(hyps.size() > 1 ? hyps[1].normalized : 0.0, heading_rival);
@@ -5227,8 +4894,7 @@ bool BnbVoxelRelocalization::reanchorOnto(const gtsam::Pose3 & locked, gtsam::Po
     return false;
   }
 
-  // The same checks as in gicpPolish(), plus the displacement: a re-anchor must not pass on weaker evidence
-  // than the lock it replaces, nor on a jump no vehicle can make.
+  // The checks of gicpPolish(), plus the displacement.
   SeededGicp polished;
   small_gicp::PointCloud::Ptr polished_submap;
   std::shared_ptr<small_gicp::KdTree<small_gicp::PointCloud>> polished_tree;
@@ -5361,9 +5027,6 @@ bool BnbVoxelRelocalization::reanchorOnto(const gtsam::Pose3 & locked, gtsam::Po
   return false;
 }
 
-// ---------------------------------------------------------------------------
-// Phase D — GICP polish and acceptance
-// ---------------------------------------------------------------------------
 BnbVoxelRelocalization::PolishCheck BnbVoxelRelocalization::checkPolishedPose(
   const Eigen::Isometry3d & T,
   const eidos::reloc::Hypothesis & hyp,
@@ -5379,8 +5042,8 @@ BnbVoxelRelocalization::PolishCheck BnbVoxelRelocalization::checkPolishedPose(
   PolishCheck chk;
   if (max_shift < 0.0) max_shift = max_polish_shift_;
   if (max_yaw_deg < 0.0) max_yaw_deg = max_polish_yaw_deg_;
-  // Count only the points the search scores, with a tighter distance than GICP's. Ground returns lie near
-  // the map almost anywhere and would let a wrong pose pass.
+  // Only the points the search scores, at a tighter distance than GICP's: ground returns lie near the map
+  // almost anywhere.
   const double max_range_sq = max_query_range_ > 0.0 ? max_query_range_ * max_query_range_ : 0.0;
   const double inlier_sq = acceptance_inlier_distance_ * acceptance_inlier_distance_;
   std::size_t n = 0;
@@ -5398,12 +5061,11 @@ BnbVoxelRelocalization::PolishCheck BnbVoxelRelocalization::checkPolishedPose(
   }
   chk.inlier_ratio = n > 0 ? static_cast<double>(inliers) / static_cast<double>(n) : 0.0;
 
-  // GICP may refine the hypothesis, not slide to a pose that was never scored, e.g. along a corridor.
+  // GICP may refine the hypothesis but not slide to a pose that was never scored, e.g. along a corridor.
   const double yaw = gtsam::Rot3(T.rotation()).yaw();
   chk.shift = (T.translation() - hyp.translation).norm();
   chk.dyaw_deg = std::abs(std::remainder(yaw - hyp.yaw, 2.0 * M_PI)) * 180.0 / M_PI;
 
-  // The accepted pose itself must score and be unique.
   chk.post_normalized = polishedScore(T, scored_query);
   chk.other_normalized = best_other_normalized;
 
@@ -5442,9 +5104,7 @@ BnbVoxelRelocalization::SeededGicp BnbVoxelRelocalization::polishFromSeeds(
   const small_gicp::RegistrationSetting & setting,
   bool extra_seeds) const
 {
-  // GICP from the hypothesis alone can settle in a neighbouring minimum, so extra seeds are tried. All runs
-  // share submap and scan, so their errors compare. A candidate that cannot be accepted anyway gets only
-  // the run from the hypothesis.
+  // All runs share submap and scan, so their errors compare.
   const auto seeds = eidos::reloc::gicpSeeds(hyp.translation, hyp.yaw, extra_seeds ? gicp_seed_step_ : 0.0);
   std::vector<small_gicp::RegistrationResult> runs;
   std::vector<eidos::reloc::GicpTrial> trials;
@@ -5463,7 +5123,7 @@ BnbVoxelRelocalization::SeededGicp BnbVoxelRelocalization::polishFromSeeds(
   out.n_seeds = static_cast<int>(runs.size());
   for (const auto & t : trials) out.n_converged += t.converged ? 1 : 0;
   int k = eidos::reloc::pickGicpTrial(trials, kGicpSeedInlierSlack, kGicpSeedMinGain);
-  // Log the run with the lowest error if the margin refused it; its pose helps to judge a wrong lock.
+  // Logs the run with the lowest error if the margin refused it, to help judge a wrong lock.
   const int lowest = eidos::reloc::pickGicpTrial(trials, kGicpSeedInlierSlack, 0.0);
   if (k == 0 && lowest > 0) {
     const auto & kept = runs[0];
@@ -5507,8 +5167,8 @@ BnbVoxelRelocalization::SeededGicp BnbVoxelRelocalization::polishFromSeeds(
 double BnbVoxelRelocalization::headingRival(
   const std::vector<Eigen::Vector3d> & scored_query, const eidos::reloc::Hypothesis & hyp) const
 {
-  // Admissible yaws are those the search used here: the INS window, else the heading labels of this coarse
-  // cell, else every yaw.
+  // The yaws the search admitted here: the INS window, else the heading labels of this coarse cell, else
+  // every yaw.
   const bool imu_heading = heading_gate_.imu;
   const double imu_yaw = heading_gate_.imu_yaw;
   const double imu_tol = heading_gate_.imu_tol;
@@ -5566,9 +5226,8 @@ std::optional<RelocalizationResult> BnbVoxelRelocalization::gicpPolish(
     }
   }
 
-  // The gate compares the best hypothesis with the best one at another place (hypotheses are nms_radius_
-  // apart, so that is hypotheses[1]) and with the best other heading at its own place, which the NMS by
-  // position would hide.
+  // Runner-ups: hypotheses[1], the best other place after the NMS, and the best other heading at the same
+  // place, which the NMS by position hides.
   const double best_normalized = hypotheses[0].hyp.normalized;
   const double best_hit_fraction = hypotheses[0].hyp.hit_fraction;
   std::vector<Eigen::Vector3d> best_query;
@@ -5618,12 +5277,11 @@ std::optional<RelocalizationResult> BnbVoxelRelocalization::gicpPolish(
     return std::nullopt;
   }
 
-  // The scan latched at search start, NOT latest_scan_ -- these hypotheses are poses OF THAT SCAN.
+  // The hypotheses are poses of search_scan_, not of latest_scan_.
   if (!search_scan_ || search_scan_->empty()) {
     RCLCPP_INFO(node_->get_logger(), "[%s] no live scan available for GICP polish", name_.c_str());
     return std::nullopt;
   }
-  // Covariances computed once, only for the one scan that reaches GICP (not per scan at sensor rate).
   // Not a structured binding: the lambdas below capture it.
   const small_gicp::PointCloud::Ptr live_scan =
     small_gicp::preprocess_points(*search_scan_, scan_ds_resolution_, num_neighbors_, searchThreads()).first;
@@ -5631,8 +5289,6 @@ std::optional<RelocalizationResult> BnbVoxelRelocalization::gicpPolish(
     RCLCPP_INFO(node_->get_logger(), "[%s] GICP source preprocessing produced an empty cloud", name_.c_str());
     return std::nullopt;
   }
-  // small_gicp::align() takes the TARGET's tree only; the source tree is a by-product of the call
-  // above (which we make for its covariances) and has no consumer.
 
   double imu_roll = 0.0, imu_pitch = 0.0;
   {
@@ -5643,9 +5299,7 @@ std::optional<RelocalizationResult> BnbVoxelRelocalization::gicpPolish(
     }
   }
 
-  // The gate above compares only the two best hypotheses, so every candidate is checked again after GICP,
-  // with its polished score against the best other place (polishCandidates()). A lower-ranked candidate can
-  // be accepted only if that is unique.
+  // Every candidate is checked again after GICP against the best other place (polishCandidates()).
   std::vector<eidos::reloc::Hypothesis> all_hyps;
   all_hyps.reserve(hypotheses.size());
   for (const auto & sh : hypotheses) all_hyps.push_back(sh.hyp);
@@ -5696,7 +5350,6 @@ std::optional<RelocalizationResult> BnbVoxelRelocalization::gicpPolish(
     }
     std::tie(polished_submap, polished_tree) =
       small_gicp::preprocess_points(*submap_merged, submap_leaf_size_, num_neighbors_, searchThreads());
-    // all_hyps: candidates already polished count with their polished scores.
     double rival = 0.0;
     const bool can_win = eidos::reloc::polishCanBeAccepted(
       all_hyps,
@@ -5719,7 +5372,6 @@ std::optional<RelocalizationResult> BnbVoxelRelocalization::gicpPolish(
     polished = polishFromSeeds(
       *polished_submap, *polished_tree, *live_scan, hyp, imu_roll + sh.dr, imu_pitch + sh.dp, setting, can_win);
 
-    // Score on the query the hypothesis was scored on, with its roll/pitch offset.
     const Eigen::Matrix3d r_offset = rotYX(sh.dp, sh.dr);
     scored_query.clear();
     scored_query.reserve(query.size());
@@ -5777,7 +5429,6 @@ std::optional<RelocalizationResult> BnbVoxelRelocalization::gicpPolish(
       return false;
     }
 
-    // Accepted.
     gtsam::Pose3 relocalized_pose(
       gtsam::Rot3(result.T_target_source.rotation()), gtsam::Point3(result.T_target_source.translation()));
     auto t = relocalized_pose.translation();
