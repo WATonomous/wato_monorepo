@@ -14,7 +14,6 @@
 
 #include "eidos/plugins/relocalization/gps_icp_relocalization.hpp"
 
-#include <pcl/filters/voxel_grid.h>
 #include <tf2_ros/buffer.h>
 
 #include <algorithm>
@@ -44,11 +43,11 @@ constexpr double kClockJumpBack = 1.0;  // s; a sample this much older than the 
 constexpr double kGpsHistory = 10.0;  // s; recent fixes kept, for the scan's fix and the motion during the attempt
 constexpr size_t kMaxQueuedFixes = 1000;  // bounds memory only
 
-// Two results that differ by more than this are different poses (ambiguity check)
+// Two results that differ by more than this are different poses, for the ambiguity check.
 constexpr double kDistinctPoseDistance = 2.0;  // m
 constexpr double kDistinctPoseAngle = 20.0 * M_PI / 180.0;  // rad
 
-// Failed IMU-heading-seeded attempts before one attempt sweeps all yaw seeds
+// Failed IMU-heading-seeded attempts before one attempt sweeps all yaw seeds.
 constexpr int kImuSeedFailuresBeforeSweep = 3;
 
 // How long the yaw of a result that was too old to hand over may seed the next attempt (s): the relative IMU yaw
@@ -57,9 +56,6 @@ constexpr double kHintLifetime = 10.0;
 // IMU attitudes kept (s): the attitude at the scan is read only after the submap has been built, which takes seconds.
 constexpr double kImuHistory = 10.0;
 
-// ---------------------------------------------------------------------------
-// Lifecycle
-// ---------------------------------------------------------------------------
 void GpsIcpRelocalization::onInitialize()
 {
   std::string prefix = name_;
@@ -99,7 +95,6 @@ void GpsIcpRelocalization::onInitialize()
   trust_flagged_orientation_ =
     declareParameterOnce(node_, prefix + ".trust_flagged_orientation", trust_flagged_orientation_);
   imu_max_age_ = declareParameterOnce(node_, prefix + ".imu_max_age", imu_max_age_);
-  // Use LISO's range limits, so that the live scan sees what the map holds.
   range_filter_.min_range = declareParameterOnce(node_, prefix + ".min_range", range_filter_.min_range);
   range_filter_.max_range = declareParameterOnce(node_, prefix + ".max_range", range_filter_.max_range);
   node_->get_parameter("frames.base_link", base_link_frame_);
@@ -150,7 +145,7 @@ void GpsIcpRelocalization::deactivate()
 
 void GpsIcpRelocalization::onCleanup()
 {
-  // EidosNode destroys the plugin after this returns, so no callback may start from here on.
+  // EidosNode destroys the plugin after this returns.
   gps_sub_.reset();
   lidar_sub_.reset();
   imu_sub_.reset();
@@ -158,8 +153,7 @@ void GpsIcpRelocalization::onCleanup()
 
 void GpsIcpRelocalization::onRelocalizationEnd()
 {
-  // Frees the submap (up to max_candidates full keyframe clouds and its kd-tree) and the last scan. Runs on the SLAM
-  // thread, like tryRelocalize().
+  // On the SLAM thread, like tryRelocalize().
   armed_ = false;
   releaseRelocalizationData();
   RCLCPP_INFO(node_->get_logger(), "[%s] relocalization over, buffers released", name_.c_str());
@@ -167,7 +161,6 @@ void GpsIcpRelocalization::onRelocalizationEnd()
 
 void GpsIcpRelocalization::onRelocalizationBegin(const std::optional<gtsam::Pose3> & /*last_pose*/)
 {
-  // The last pose is not used: the GPS fix already bounds the search.
   armed_ = true;
 }
 
@@ -185,9 +178,6 @@ void GpsIcpRelocalization::releaseRelocalizationData()
   hint_.reset();
 }
 
-// ---------------------------------------------------------------------------
-// Callbacks — buffer latest sensor data
-// ---------------------------------------------------------------------------
 void GpsIcpRelocalization::gpsCallback(const sensor_msgs::msg::NavSatFix::SharedPtr msg)
 {
   // Also while tracking: canRelocalize() needs the newest fixes.
@@ -211,7 +201,6 @@ void GpsIcpRelocalization::gpsCallback(const sensor_msgs::msg::NavSatFix::Shared
 
 void GpsIcpRelocalization::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
-  // The scan is converted and preprocessed only in tryRelocalize(), so it costs nothing while tracking.
   std::lock_guard<std::mutex> lock(scan_lock_);
   if (!active_ || !armed_) return;
   latest_scan_msg_ = msg;
@@ -219,7 +208,6 @@ void GpsIcpRelocalization::lidarCallback(const sensor_msgs::msg::PointCloud2::Sh
 
 small_gicp::PointCloud::Ptr GpsIcpRelocalization::preprocessScan(const sensor_msgs::msg::PointCloud2 & msg)
 {
-  // base_link <- lidar TF, resolved once
   if (!has_lidar_tf_) {
     try {
       auto tf_msg = tf_->lookupTransform(base_link_frame_, lidar_frame_, tf2::TimePointZero);
@@ -269,7 +257,6 @@ void GpsIcpRelocalization::imuCallback(const sensor_msgs::msg::Imu::SharedPtr ms
 {
   if (!active_ || !armed_) return;
 
-  // base_link <- imu rotation, resolved once. No TF is needed if the orientation is already base_link's.
   if (!has_imu_tf_ && (imu_frame_.empty() || imu_frame_ == base_link_frame_)) {
     R_base_imu_ = Eigen::Matrix3d::Identity();
     has_imu_tf_ = true;
@@ -297,8 +284,6 @@ void GpsIcpRelocalization::imuCallback(const sensor_msgs::msg::Imu::SharedPtr ms
   // REP-145: a negative orientation_covariance[0] means "orientation not provided" (often sent as identity).
   if (msg->orientation_covariance[0] < 0.0 && !trust_flagged_orientation_) return;
 
-  // IMU quaternion gives R_world_imu. Transform to body frame:
-  // R_world_base = R_world_imu * R_imu_base = R_world_imu * inv(R_base_imu)
   Eigen::Quaterniond q_imu(msg->orientation.w, msg->orientation.x, msg->orientation.y, msg->orientation.z);
   if (q_imu.squaredNorm() < 0.5) return;
   q_imu.normalize();
@@ -314,9 +299,6 @@ void GpsIcpRelocalization::imuCallback(const sensor_msgs::msg::Imu::SharedPtr ms
   while (imu_queue_.front().stamp < stamp - kImuHistory) imu_queue_.pop_front();
 }
 
-// ---------------------------------------------------------------------------
-// tryRelocalize — match live scan against prior map submap
-// ---------------------------------------------------------------------------
 std::optional<RelocalizationResult> GpsIcpRelocalization::tryRelocalize(  // NOLINT(readability/casting)
   double timestamp)
 {
@@ -328,8 +310,7 @@ std::optional<RelocalizationResult> GpsIcpRelocalization::tryRelocalize(  // NOL
     return std::nullopt;
   }
 
-  // 1. The latest LiDAR scan. Its stamp is the time the result refers to. A scan left over from before a lidar dropout
-  // must not be matched against fresh fixes.
+  // The result refers to the scan's stamp. A scan from before a lidar dropout must not meet fresh fixes.
   sensor_msgs::msg::PointCloud2::SharedPtr scan_msg;
   {
     std::lock_guard<std::mutex> lock(scan_lock_);
@@ -351,15 +332,13 @@ std::optional<RelocalizationResult> GpsIcpRelocalization::tryRelocalize(  // NOL
       max_scan_age_);
     return std::nullopt;
   }
-  // This scan's result was already too old to hand over (step 9): keep the hint for a newer scan.
+  // This scan's result was already too old to hand over (handoffStamp()): keep the hint for a newer scan.
   if (hint_ && scan_stamp == hint_->stamp) return std::nullopt;
 
-  // 2. The usable GPS fix nearest the scan
   const auto nearest_fix = fixNearestScan(scan_stamp);
   if (!nearest_fix) return std::nullopt;
   const sensor_msgs::msg::NavSatFix & latest_fix = *nearest_fix;
 
-  // 3. The fix in the map frame, through the anchor the map stores.
   const auto fix_in_map = fixInMap(latest_fix);
   if (!fix_in_map) {
     RCLCPP_INFO_THROTTLE(
@@ -373,8 +352,7 @@ std::optional<RelocalizationResult> GpsIcpRelocalization::tryRelocalize(  // NOL
     (stored_lever && stored_lever->allFinite()) ? Eigen::Vector3d(*stored_lever) : Eigen::Vector3d::Zero();
   const Eigen::Vector3d map_guess = fix_in_map->position;
 
-  // 4. Prior keyframes near the GPS position, by horizontal distance only: GPS altitude is unrelated to map z when the
-  // map was built without elevation.
+  // Horizontal distance only: GPS altitude is unrelated to map z when the map was built without elevation.
   const PriorKeyframes prior = priorKeyframes();
   if (prior.xy.empty()) return std::nullopt;
 
@@ -421,18 +399,17 @@ std::optional<RelocalizationResult> GpsIcpRelocalization::tryRelocalize(  // NOL
   small_gicp::PointCloud::Ptr live_scan = preprocessScan(*scan_msg);
   if (!live_scan || live_scan->empty()) return std::nullopt;
 
-  // 5. Submap of the keyframes around the GPS position
   if (!updateSubmap(prior, map_guess.head<2>(), best_candidate)) return std::nullopt;
 
-  // 6. Initial attitude: the IMU's roll/pitch, and yaw seeds. With an absolute IMU heading there is one seed, the map
-  // heading it gives through the anchor. Without one, GICP runs from yaw_seeds evenly spaced yaws around the nearest
-  // keyframe's (that yaw alone is only the direction the mapping run drove).
+  // With an absolute IMU heading there is one yaw seed, its map heading through the anchor. Without one, GICP runs
+  // from yaw_seeds evenly spaced yaws around the nearest keyframe's, which is only the direction the mapping run drove.
   const ScanAttitude attitude = attitudeAt(scan_stamp);
   std::optional<double> heading_seed;  // map yaw
   if (attitude.yaw && use_imu_heading_) heading_seed = wrapAngle(*attitude.yaw + fix_in_map->heading_offset);
   // After kImuSeedFailuresBeforeSweep failed attempts from the IMU heading, one attempt sweeps all yaws, in case the
   // IMU yaw is relative or magnetic or the map was anchored with a wrong heading.
-  // A hint (step 9) replaces the heading for one attempt. If that attempt is rejected, the next goes on without it.
+  // A hint (handoffStamp()) replaces the heading for one attempt. If that attempt is rejected, the next goes on
+  // without it.
   const std::optional<YawHint> hint = std::exchange(hint_, std::nullopt);
   const bool hinted = hint && std::abs(scan_stamp - hint->stamp) <= kHintLifetime;
   if (hinted)
@@ -443,7 +420,6 @@ std::optional<RelocalizationResult> GpsIcpRelocalization::tryRelocalize(  // NOL
     relocalizationYawSeeds(heading_seed, prior.poses.points[best_candidate].yaw, num_yaw_seeds_, sweep);
   if (!hinted) imu_seed_failures_ = sweep ? 0 : imu_seed_failures_ + 1;  // reset on success via onRelocalizationEnd()
 
-  // 7. GICP from each seed
   const double cov_xy = std::max(latest_fix.position_covariance[0], latest_fix.position_covariance[4]);
   const bool cov_known = latest_fix.position_covariance_type != sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_UNKNOWN;
   const double gps_tolerance = (cov_known && std::isfinite(cov_xy) && cov_xy > 0.0)
@@ -460,7 +436,7 @@ std::optional<RelocalizationResult> GpsIcpRelocalization::tryRelocalize(  // NOL
     prior.poses.points[best_candidate].z,
     gps_tolerance};
 
-  // The heading seed's result comes first (the order only breaks exact score ties).
+  // The heading seed's result comes first; the order only breaks exact score ties.
   std::vector<SeedResult> seed_results;
   for (double yaw : yaw_seeds) {
     if (auto r = runSeed(attempt, yaw)) seed_results.push_back(*r);
@@ -485,7 +461,7 @@ std::optional<RelocalizationResult> GpsIcpRelocalization::tryRelocalize(  // NOL
   const auto & result = best_it->result;
   const gtsam::Pose3 best_pose = poseOf(*best_it);
 
-  // 8. Acceptance. GICP's own inlier count uses max_correspondence_distance, which ground and facade points satisfy
+  // Acceptance. GICP's own inlier count uses max_correspondence_distance, which ground and facade points satisfy
   // even for poses metres or tens of degrees off, so it does not separate right from wrong. All of these must hold:
   //  (a) GICP error per inlier <= fitness_threshold,
   //  (b) fraction of scan points with a submap point within inlier_distance >= min_inlier_ratio,
@@ -528,11 +504,9 @@ std::optional<RelocalizationResult> GpsIcpRelocalization::tryRelocalize(  // NOL
     return std::nullopt;
   }
 
-  // 9. Hand it over only if tracking can start from it.
   const auto pose_stamp = handoffStamp(best_pose, scan_stamp, attitude.yaw, latest_fix, map_guess);
   if (!pose_stamp) return std::nullopt;
 
-  // 10. The result
   const gtsam::Pose3 & relocalized_pose = best_pose;
 
   auto t = relocalized_pose.translation();
@@ -554,10 +528,9 @@ std::optional<RelocalizationResult> GpsIcpRelocalization::tryRelocalize(  // NOL
   RelocalizationResult reloc_result;
   reloc_result.pose = relocalized_pose;
   reloc_result.fitness_score = best_it->score;
-  // The keyframe nearest the result (not the GPS guess), as a map cloud index
+  // The keyframe nearest the result, not the GPS guess.
   reloc_result.matched_keyframe_index = prior.cloud_index[horizontalCandidates(
     prior.xy, relocalized_pose.translation().head<2>(), std::numeric_limits<double>::max(), 0.0, 1)[0]];
-  // The last time the vehicle is known to have been at this pose
   reloc_result.stamp = *pose_stamp;
   return reloc_result;
 }
@@ -643,7 +616,7 @@ bool GpsIcpRelocalization::updateSubmap(
   submap_keys.reserve(submap_indices.size());
   for (int idx : submap_indices) submap_keys.push_back(prior.keys[idx]);
 
-  // Failed attempts repeat from about the same place. A map load bumps the generation.
+  // A map load bumps the generation.
   if (cached_submap_ && submap_keys == cached_submap_keys_ && prior.generation == cached_submap_generation_) {
     RCLCPP_DEBUG(node_->get_logger(), "[%s] reusing the submap of %zu keyframes", name_.c_str(), submap_keys.size());
     return true;
@@ -915,7 +888,6 @@ bool GpsIcpRelocalization::buildSubmap(
   cached_submap_tree_.reset();
   cached_submap_keys_.clear();
 
-  // Collect the clouds first, so that the merged cloud is allocated once.
   std::vector<std::pair<pcl::PointCloud<PointType>::Ptr, Eigen::Isometry3d>> clouds;
   size_t missing_clouds = 0, wrong_type_clouds = 0, total_points = 0;
   for (size_t n = 0; n < indices.size(); ++n) {

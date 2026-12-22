@@ -89,8 +89,6 @@ TEST_F(GpsFactorTest, GpsIcpMapsAFixThroughTheAnchorLikeTheFactor)
   }
 }
 
-// ---- GpsIcpRelocalization ----
-
 TEST_F(GpsIcpRelocalizationTest, BuffersAreReleasedWhenRelocalizationEnds)
 {
   auto node = makeNode();

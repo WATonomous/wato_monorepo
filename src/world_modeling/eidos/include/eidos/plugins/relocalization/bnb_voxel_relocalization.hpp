@@ -48,12 +48,10 @@
 namespace eidos
 {
 
-// GPS-free global relocalization by branch-and-bound voxel search against a prior map. Builds a
-// multi-resolution voxel pyramid from the prior map's keyframe clouds, runs a best-first
-// branch-and-bound search over 4-DOF (x, y, z, yaw) with a small roll/pitch grid around the IMU
-// gravity estimate, then refines the top hypotheses with small_gicp GICP for a full 6-DOF pose.
-// Build and search run on a background worker thread; tryRelocalize() never blocks the SLAM
-// loop -- it only launches or polls the worker.
+/// GPS-free global relocalization by branch-and-bound search against a prior map. Builds a voxel pyramid
+/// from the prior map's keyframe clouds, searches x, y, z and yaw best-first on a small roll/pitch grid
+/// around the IMU gravity estimate, then refines the best hypotheses to a 6-DOF pose with small_gicp GICP.
+/// Build and search run on a worker thread.
 class BnbVoxelRelocalization : public RelocalizationPlugin
 {
 public:
@@ -64,7 +62,7 @@ public:
   void activate() override;
   void deactivate() override;
 
-  // Never does heavy work itself: launches the worker thread on first call, then polls it.
+  /// Starts the worker thread on the first call, then polls it. Does not block.
   std::optional<RelocalizationResult> tryRelocalize(double timestamp) override;
 
   /// @brief Tracking began: stop a running search, free the pyramid and stop the per-scan work in the
@@ -80,12 +78,10 @@ public:
   void onCleanup() override;
 
 private:
-  // Larger of num_threads_ (shared config cap) and the hardware thread count -- capping search
-  // loops at a configured GICP thread count left half a 32-core box idle during search.
+  /// Larger of num_threads_ and omp_get_max_threads().
   int searchThreads() const;
 
-  /// Body-frame height band. Always tested on the raw base_link z, before levelling, for the map clouds and
-  /// for every query, so that both sides keep the same points.
+  /// Height band on the base_link z before levelling, for the map clouds and every query alike.
   bool inHeightBand(double z) const
   {
     if (min_height_ > 0.0 && z < min_height_) return false;
@@ -93,7 +89,6 @@ private:
     return true;
   }
 
-  // One cached prior-map keyframe used for corridor roots and submap assembly.
   struct TrajectoryEntry
   {
     Eigen::Vector3d position = Eigen::Vector3d::Zero();
@@ -102,7 +97,7 @@ private:
     double yaw = 0.0;  // map-frame heading
   };
 
-  // A branch-and-bound hypothesis paired with the roll/pitch offset that produced it.
+  /// A branch-and-bound hypothesis and the roll/pitch offset (dr, dp) it was searched with.
   struct ScoredHypothesis
   {
     eidos::reloc::Hypothesis hyp;
@@ -110,11 +105,10 @@ private:
     double dp = 0.0;
   };
 
-  // Best level-0 score (and argmax pose) for one root cell from the fine prefilter scan. Same
-  // order/index as `roots_`.
+  /// Best level-0 score of one root in the fine prefilter, and its pose. Index-aligned with the roots.
   struct FineRootScore
   {
-    int score = -1;  // -1 if unscored (e.g. stop_requested_ fired mid-scan).
+    int score = -1;  // -1 = not scored
     std::size_t idx = 0;
     Eigen::Vector3d pos = Eigen::Vector3d::Zero();
     double yaw = 0.0;
@@ -123,18 +117,14 @@ private:
   void lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
   void imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg);
 
-  // Linear scan over the cached trajectory -- never MapManager::getKdTree(), which is non-const
-  // and unsafe off the SLAM thread.
+  /// Scans trajectory_, not MapManager::getKdTree(), which is not safe off the SLAM thread.
   std::shared_ptr<small_gicp::PointCloud> assembleSubmap(const Eigen::Vector3d & centre, double radius) const;
 
-  // Re-runs branch-and-bound against the CURRENT scan, restricted to a corridor of roots within
-  // reanchor_search_radius_ of `locked`, and refines with the same GICP gates the lock passed.
-  // Needed because a search can take tens of seconds, during which the vehicle drives on and no
-  // odometry is published while RELOCALIZING (both odometry producers gate on TRACKING) -- so the
-  // prior map's own trajectory plus a fresh scan is what's available to correct the stale pose.
-  // Returns true with out = locked if re-anchoring is disabled or the searched scan is younger than
-  // reanchor_min_gap_, and false if the lock must be discarded. On success catchUp() also follows the scans
-  // that arrived meanwhile. `stamp` is the stamp of the scan `out` describes.
+  /// Moves a lock onto the newest scan: a search can take tens of seconds, and no odometry runs while
+  /// RELOCALIZING. Searches the roots within reanchor_search_radius_ of `locked` with the same GICP checks.
+  /// Returns true with out = locked if re-anchoring is disabled or the searched scan is younger than
+  /// reanchor_min_gap_, and false if the lock must be discarded. On success catchUp() also follows the scans
+  /// that arrived meanwhile. `stamp` is the stamp of the scan `out` describes.
   bool reanchorToCurrent(const gtsam::Pose3 & locked, gtsam::Pose3 & out, double & stamp);
   /// Moves the lock onto the newest scan: GICP at the lock first, else a search of the roots in reach.
   bool reanchorOnto(const gtsam::Pose3 & locked, gtsam::Pose3 & out, double & stamp);
@@ -162,23 +152,19 @@ private:
 
   void workerMain();
 
-  // Rasterizes prior-map keyframe clouds into the pyramid and builds corridor roots. Runs once.
+  /// Rasterizes the prior-map keyframe clouds into the pyramid and builds the roots. Runs once.
   bool buildPyramid();
 
-  // Tries the PCL-typed cloud retrieval, then the small_gicp-typed one, so either source works
-  // regardless of the configured key's naming. Also raycasts free space when use_free_space_ is
-  // set, in the same pass as occupancy insertion (VoxelPyramid::insertRay() isn't thread-safe, so
-  // a second pass would double the iteration cost for nothing).
+  /// Reads the cloud under `data_key` as a PCL cloud, else as a small_gicp cloud. Raycasts free space in
+  /// the same pass when the build uses it.
   bool insertKeyframeCloud(
     gtsam::Key key,
     const std::string & data_key,
     const Eigen::Isometry3d & world_t,
     const Eigen::Vector3d & sensor_offset_body);
 
-  // Thread-safe insertKeyframeCloud() for buildPyramid()'s parallel path: rasterizes into a
-  // caller-owned shard instead of the shared pyramid, and never raycasts free space (see
-  // VoxelPyramid::insertIntoShard()). Safe to call concurrently across keyframes as long as each
-  // thread owns its shard/out_of_range and no keyframe is shared between threads.
+  /// insertKeyframeCloud() into a caller-owned shard, without free space. Safe to call concurrently when
+  /// each thread owns its shard and out_of_range.
   bool insertKeyframeCloudShard(
     gtsam::Key key,
     const std::string & data_key,
@@ -201,9 +187,9 @@ private:
 
   std::vector<ScoredHypothesis> searchPoses(const std::vector<Eigen::Vector3d> & query);
 
-  // Builds a query from the nearest prior-map keyframe's own cloud, de-tilted/filtered/
-  // downsampled exactly like the live path -- so the result is, by construction, exactly
-  // registered to the map. Used by the debug_self_test_/debug_use_self_query_ diagnostics.
+  /// Query from the nearest prior-map keyframe's own cloud, levelled, filtered and downsampled like a live
+  /// scan, so it matches the map exactly at that keyframe's pose. For debug_self_test_ and
+  /// debug_use_self_query_.
   bool buildSelfQuery(
     const Eigen::Vector3d & near_position,
     std::vector<Eigen::Vector3d> & query_out,
@@ -218,13 +204,10 @@ private:
     std::vector<ScoredHypothesis> candidates;  // empty in the coarse mode
   };
 
-  // Cheaply ranks roots and keeps only the top root_prefilter_keep_ before branchAndBound() --
-  // a heuristic shortcut (wrong survivors are still caught by the GICP/uniqueness gates
-  // downstream), not a soundness-preserving filter. Two modes via prefilter_fine_: the original
-  // coarse-level ranking (kept for A/B testing) saturates almost every root at the same ceiling
-  // on this map and was the measured cause of a 281m mislocalization; the fine, heading-
-  // constrained level-0 ranking (default) discriminates and is what scoreRootsFine() implements.
-  // The fine mode supplies its candidates even when every root is kept.
+  /// Ranks the roots cheaply and keeps the best root_prefilter_keep_ for branchAndBound(). A heuristic that
+  /// can drop the true root. prefilter_fine_ selects scoreRootsFine(); the coarse ranking gives almost every
+  /// root the same score on ring_road.map and caused a 281 m mislocalization there. The fine mode returns
+  /// its candidates even when every root is kept.
   PrefilterResult prefilterRoots(
     const std::vector<Eigen::Vector3d> & rotated_query,
     double dr,
@@ -238,10 +221,8 @@ private:
   void activeRoots(
     bool imu_heading, double imu_yaw, std::vector<eidos::reloc::RootCell> & roots, std::vector<float> & headings) const;
 
-  // Scores every root's best (position, yaw) at level 0 within a heading-constrained local
-  // search inside its cell. Shared verbatim by prefilterRoots() and the TRACE 9 diagnostic so
-  // the two can never disagree on ranking.
-  // `headings` is index-aligned with `roots`; NaN scans the full circle.
+  /// Best level-0 (position, yaw) of every root within its cell and heading window. `headings` is
+  /// index-aligned with `roots`; NaN scans every yaw.
   std::vector<FineRootScore> scoreRootsFine(
     const std::vector<Eigen::Vector3d> & sub_query,
     const std::vector<eidos::reloc::RootCell> & roots,
@@ -307,9 +288,8 @@ private:
   /// if there is none.
   double headingRival(const std::vector<Eigen::Vector3d> & scored_query, const eidos::reloc::Hypothesis & hyp) const;
 
-  // Heading to centre the yaw window on, and its half-width (rad). Returns false when no
-  // override applies and the caller should fall back to per-root map headings. Call it only through
-  // resolveHeadingGate(), because the answer depends on the age of the last IMU sample.
+  /// Map-frame heading to centre the yaw window on, and its half-width (rad). False when the INS heading
+  /// does not apply. Call it only through resolveHeadingGate(): the answer depends on the IMU sample's age.
   bool imuHeadingOverride(double & yaw, double & tol_rad) const;
 
   /// The heading gate used throughout one search.
@@ -332,9 +312,7 @@ private:
   /// Mean normalized level-0 score of random poses near the mapped route: the score of "no match".
   double estimateChanceFloor(const std::vector<Eigen::Vector3d> & query) const;
 
-  // Releases pyramid_'s memory and logs RSS before/after -- freeing the buffers doesn't by
-  // itself guarantee the OS reclaims them, so the log is what makes "memory actually came back"
-  // checkable instead of assumed. No-op when the pyramid is already empty.
+  /// Frees pyramid_ and logs the RSS before and after. No-op when the pyramid is empty.
   void releasePyramidMemory(const char * context);
 
   /// Clears the lock hand-off and the resolved INS anchor. Only while no worker runs.
@@ -358,18 +336,17 @@ private:
   /// Ends the relocalization if tryRelocalize() has not been polled for abandon_timeout_ seconds.
   void watchdogTick();
 
-  // Subscriptions / publisher
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr lidar_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::OccupancyGrid>::SharedPtr debug_grid_pub_;
 
-  // Buffered sensor data -- written by callbacks, read by the worker thread.
+  // Written by the sensor callbacks, read by the worker, under scan_lock_.
   small_gicp::PointCloud::Ptr latest_scan_;
   std::vector<Eigen::Vector3d> latest_query_;
   double latest_scan_stamp_ = 0.0;
 
-  // Scans kept for catchUp() while a re-anchor runs, also under scan_lock_. At most one per
-  // catchup_spacing_ s; when the buffer is full, every other scan is dropped and the spacing doubles.
+  // Scans kept for catchUp() while a re-anchor runs. At most one per catchup_spacing_ s; when the buffer
+  // is full, every other scan is dropped and the spacing doubles.
   struct BufferedScan
   {
     double stamp = 0.0;
@@ -382,19 +359,16 @@ private:
   double catchup_spacing_ = 0.0;
   std::mutex scan_lock_;
 
-  // Scan the CURRENT search is bound to, latched once at search start (worker-owned, no lock
-  // needed) -- the live buffers above keep advancing at sensor rate mid-search, and refining
-  // hypotheses against a newer cloud would register the wrong data against the right guess.
+  // Scan of the running search, latched at its start. Worker-owned.
   small_gicp::PointCloud::Ptr search_scan_;
   double search_scan_stamp_ = 0.0;
 
   double latest_imu_roll_ = 0.0;
   double latest_imu_pitch_ = 0.0;
-  // Absolute body-frame heading from the IMU. Only meaningful when the unit fuses a
-  // heading source (GNSS/INS, magnetometer); a bare gyro+accel IMU cannot observe it.
+  // Absolute heading. Only valid from a unit that fuses a heading source (GNSS/INS, magnetometer).
   double latest_imu_yaw_ = 0.0;
   std::chrono::steady_clock::time_point latest_imu_rx_time_{};  // receipt time
-  mutable std::mutex imu_lock_;  // mutable: imuHeadingOverride() reads under lock from const context
+  mutable std::mutex imu_lock_;
   bool has_imu_ = false;
 
   std::atomic<bool> active_{false};
@@ -411,7 +385,6 @@ private:
   std::string imu_frame_;
   std::string imu_heading_frame_;  // frame of the INS heading
 
-  // Launch-or-poll protocol
   std::atomic<bool> search_running_{false};
   std::atomic<bool> result_ready_{false};
   std::atomic<bool> stop_requested_{false};
@@ -429,7 +402,7 @@ private:
   rclcpp::TimerBase::SharedPtr watchdog_timer_;
   double abandon_timeout_ = 5.0;  // s
 
-  // Worker-owned state (touched only by the worker thread)
+  // Worker-owned from here to the parameters.
   eidos::reloc::VoxelPyramid pyramid_;
   bool pyramid_built_ = false;
   bool pyramid_failed_ = false;
@@ -452,20 +425,16 @@ private:
   // Post-GICP score of the last accepted lock, the reference of the lock-first check in reanchorOnto().
   double lock_score_ = 0.0;
   eidos::reloc::SearchStats last_search_stats_;  // totals of the latest searchPoses()
-  bool build_free_space_this_run_ = false;  // Whether free-space raycast actually ran this build.
-  eidos::reloc::ScoreMode active_score_mode_ = eidos::reloc::ScoreMode::DistanceField;  // Mode
-    // actually built with (may differ from score_mode_
-    // after an overflow fallback).
+  bool build_free_space_this_run_ = false;
+  // Mode the pyramid was built with; differs from score_mode_ after an overflow fallback.
+  eidos::reloc::ScoreMode active_score_mode_ = eidos::reloc::ScoreMode::DistanceField;
 
-  // ---- Parameters ----
   std::string pointcloud_from_;
   bool prefer_downsampled_source_ = false;
   double min_voxel_size_ = 1.0;
   int num_levels_ = 4;
 
-  // distance_field (default) vs occupancy (kept for A/B testing). Binary occupancy was measured
-  // to carry almost no alignment signal on ring_road.map; the distance field's graded falloff
-  // keeps the "near structure" distinction that binary containment throws away.
+  // Occupancy scores carried almost no alignment signal on ring_road.map.
   eidos::reloc::ScoreMode score_mode_ = eidos::reloc::ScoreMode::DistanceField;
   double df_sigma_ = 1.0;
   int df_truncation_voxels_ = 2;
@@ -477,17 +446,16 @@ private:
   double max_query_range_ = 40.0;
   // Set to LISO's limits, so that the scan is cut like the map's keyframe clouds.
   CloudRangeFilter range_filter_;
-  std::vector<double> debug_probe_pose_;  // Optional [x,y,z,yaw_deg] diagnostic probe.
+  std::vector<double> debug_probe_pose_;  // [x, y, z, yaw_deg], empty = off
 
-  // Diagnostic switches, all zero-cost/zero-behaviour-change when false and debug_probe_pose_
-  // unset -- see each block's doc comment in the .cpp for procedure/rationale.
-  bool debug_band_sweep_ = false;  // Height-band discrimination sweep.
-  bool debug_res_sweep_ = false;  // Resolution/scoring-mode/min-observation sweep.
-  bool debug_self_test_ = false;  // Scores a keyframe's own cloud at its own pose.
-  bool debug_use_self_query_ = false;  // Runs a self-query through the full production path.
+  // Diagnostics. They do nothing while false and debug_probe_pose_ is empty.
+  bool debug_band_sweep_ = false;
+  bool debug_res_sweep_ = false;
+  bool debug_self_test_ = false;  // scores a keyframe's own cloud at its own pose
+  bool debug_use_self_query_ = false;  // searches with a keyframe's own cloud
 
   double rp_search_range_ = 0.02;
-  int rp_search_steps_ = 1;  // 1 = trust IMU gravity; each extra step multiplies search cost
+  int rp_search_steps_ = 1;  // 1 = IMU gravity only
   double search_corridor_ = 30.0;
   double z_margin_ = 5.0;
   double prune_slack_ = 0.8;
@@ -496,22 +464,21 @@ private:
   int root_prefilter_points_ = 128;
   int root_prefilter_keep_ = 256;
 
-  bool prefilter_fine_ = true;  // false = old coarse prefilter (kept for A/B testing).
-  // Only correct with an absolute IMU yaw and a map whose anchor holds the INS -> map offset.
+  bool prefilter_fine_ = true;  // false = coarse prefilter
+  // Needs an absolute IMU yaw and a map whose anchor holds the offset from the INS frame to the map.
   bool use_imu_heading_ = false;
-  // Worker state: whether this attempt may use the INS window, and whether the last INS-gated attempt
-  // failed. The next one then uses the map-heading prior.
+  // Worker-owned. After an INS-gated attempt fails, the next one uses the map-heading prior.
   bool attempt_imu_heading_ = true;
   bool imu_attempt_failed_ = false;
   bool last_attempt_used_imu_ = false;
   HeadingGate heading_gate_;
-  double imu_heading_tolerance_deg_ = 10.0;  // Window half-width when use_imu_heading_.
+  double imu_heading_tolerance_deg_ = 10.0;  // half-width of the INS window
   double imu_yaw_to_map_ = 0.0;
   double imu_grid_convergence_ = 0.0;  // UTM grid convergence at the map origin (rad)
   bool has_imu_yaw_to_map_ = false;
   bool use_heading_prior_ = true;
   double heading_tolerance_deg_ = 30.0;
-  bool allow_reverse_heading_ = true;  // Also scan the tolerance window around heading+180deg.
+  bool allow_reverse_heading_ = true;  // also scan the window around heading + 180 deg
   double prefilter_xy_step_ = 2.0;
   double prefilter_z_step_ = 4.0;
   double prefilter_yaw_step_deg_ = 10.0;
@@ -534,26 +501,21 @@ private:
   bool publish_debug_grid_ = true;
   std::string debug_grid_topic_;
 
-  // ---- Trajectory re-anchor ----
   bool use_trajectory_reanchor_ = true;
-  double reanchor_search_radius_ = 250.0;  // Must cover distance travelled during a search.
+  double reanchor_search_radius_ = 250.0;  // must cover the distance driven during a search
   int reanchor_max_nodes_ = 40000;
   double reanchor_min_gap_ = 0.5;
   double reanchor_warn_distance_ = 25.0;
-  double reanchor_max_speed_mps_ = 30.0;  // Reject a re-anchor whose displacement implies a
-    // speed above this (m/s) over the gap between the searched and fresh scans.
+  // Rejects a re-anchor whose move over the gap between the searched and newest scans is faster (m/s).
+  double reanchor_max_speed_mps_ = 30.0;
 
-  // Root chunks per roll/pitch offset, as a multiple of the search thread count -- the search's
-  // only parallelism is over (offset x chunk) tasks, so with one offset (the default) this sets
-  // the task count directly; oversubscribing gives schedule(dynamic) something to balance since
-  // chunk cost varies widely with how much structure each root's subtree holds.
+  // With search_chunks_ = 0: root chunks per roll/pitch offset, as a multiple of the search thread count.
   int search_task_multiplier_ = 4;
   // Root chunks (parallel tasks) per roll/pitch offset. Fixed, so the result does not depend on the host.
   int search_chunks_ = 64;
 
-  // ---- Free-space channel (occupancy mode only; ignored under DistanceField) ----
-  bool use_free_space_ = false;  // Off by default: didn't help on ring_road.map (the underlying
-    // occupancy score wasn't discriminative there to begin with).
+  // Free-space channel, Occupancy mode only.
+  bool use_free_space_ = false;
   int free_rays_per_keyframe_ = 2000;
   double free_max_range_ = 40.0;
   double free_end_margin_ = 1.0;
