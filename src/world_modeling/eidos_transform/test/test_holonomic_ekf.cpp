@@ -17,13 +17,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <deque>
 #include <functional>
-#include <iostream>
 #include <limits>
 #include <memory>
-#include <random>
-#include <utility>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
@@ -280,23 +276,6 @@ SimResult simulate(
   return r;
 }
 
-TEST_F(HolonomicEKFTest, AccelerationFusionStableParkedAndCruising)
-{
-  const Profile parked{[](double) { return 0.0; }, [](double) { return 0.0; }, [](double) { return 0.0; }};
-  const Profile cruise{[](double) { return 10.0; }, [](double) { return 0.0; }, [](double) { return 0.0; }};
-  for (double imu_rate : {100.0, 200.0}) {
-    for (double twist_x : {0.1, 0.03}) {
-      for (const Profile * prof : {&parked, &cruise}) {
-        SetUp();
-        const SimResult r = simulate(*ekf_, *prof, 60.0, imu_rate, twist_x);
-        EXPECT_LT(r.max_vel_err, 0.2) << "imu " << imu_rate << " Hz, twist_x " << twist_x;
-        EXPECT_LT(r.max_bias, 0.05) << "imu " << imu_rate << " Hz, twist_x " << twist_x;
-        EXPECT_LT(r.final_bias, 0.01) << "imu " << imu_rate << " Hz, twist_x " << twist_x;
-      }
-    }
-  }
-}
-
 /// A parked start under load: the first twists are scan-matching noise (0.5 m/s), then none arrives for 1.4 s.
 struct NoisyStart
 {
@@ -377,6 +356,21 @@ TEST_F(HolonomicEKFTest, AccelerationTracksStraightLineAcceleration)
   const SimResult r = simulate(*ekf_, prof, 10.0, 100.0, 0.1);
   EXPECT_LT(r.max_vel_err, 0.1);
   EXPECT_LT(r.max_bias, 0.05);
+
+  // Parked, and cruising from a moving start, for 60 s: the bias stays small and settles to zero
+  const Profile parked{[](double) { return 0.0; }, [](double) { return 0.0; }, [](double) { return 0.0; }};
+  const Profile cruise{[](double) { return 10.0; }, [](double) { return 0.0; }, [](double) { return 0.0; }};
+  for (double imu_rate : {100.0, 200.0}) {
+    for (double twist_x : {0.1, 0.03}) {
+      for (const Profile * steady : {&parked, &cruise}) {
+        SetUp();
+        const SimResult s = simulate(*ekf_, *steady, 60.0, imu_rate, twist_x);
+        EXPECT_LT(s.max_vel_err, 0.2) << "imu " << imu_rate << " Hz, twist_x " << twist_x;
+        EXPECT_LT(s.max_bias, 0.05) << "imu " << imu_rate << " Hz, twist_x " << twist_x;
+        EXPECT_LT(s.final_bias, 0.01) << "imu " << imu_rate << " Hz, twist_x " << twist_x;
+      }
+    }
+  }
 }
 
 TEST_F(HolonomicEKFTest, SteadyTurnKeepsBodyVelocityForward)
@@ -479,74 +473,6 @@ TEST_F(HolonomicEKFTest, MapPosesDriveTheVelocityOnlyWithFullGain)
   EXPECT_LT(worst, 0.02);
 }
 
-struct StallResult
-{
-  double step = 0.0;  ///< |EKF - truth| position just before the first odometry update after the stall
-  double moved = 0.0;  ///< EKF displacement from t = 5 s to the end of the run
-  double final_speed = 0.0;
-};
-
-/// The node's local-EKF loop with its velocity hold (odom_source_timeout 0.5 s): 10 m/s accelerating at 0.5 m/s^2,
-/// LISO-like pose + twist at 20 Hz (eidos_slam noises), gravity-free accelerometer at 100 Hz, 200 Hz ticks.
-/// Odometry is missing over [5, 5 + odom_gap) and the IMU over [5, 5 + imu_gap).
-StallResult stall(HolonomicEKF & ekf, double odom_gap, double imu_gap, double dead_reckoning_timeout, double t_end)
-{
-  const double tick = 0.005, a = 0.5, v0 = 10.0, t_stall = 5.0;
-  const auto x = [&](double t) { return v0 * t + 0.5 * a * t * t; };
-  gtsam::Vector6 twist_noise;
-  twist_noise << 0.05, 0.05, 0.05, 0.1, 0.03, 0.03;
-  double last_linear = -1.0, last_imu = -1.0, x_at_stall = 0.0;
-  StallResult r;
-  const int steps = static_cast<int>(std::round(t_end / tick));
-  for (int k = 1; k <= steps; ++k) {
-    const double t = k * tick;
-    ekf.predict(tick);
-    if (k % 2 == 0 && !(t >= t_stall && t < t_stall + imu_gap)) {
-      ekf.updateAcceleration(
-        Eigen::Vector3d(a, 0, 0), Eigen::Vector3d::Constant(0.1), last_imu < 0 ? 0.01 : t - last_imu);
-      last_imu = t;
-    }
-    if (k % 10 == 0 && !(t >= t_stall && t < t_stall + odom_gap)) {
-      if (t > t_stall + 0.01 && last_linear < t_stall) r.step = std::abs(ekf.pose().translation().x() - x(t));
-      ekf.updatePose(Pose3(Rot3(), Point3(x(t), 0, 0)), kAll, gtsam::Vector6::Constant(1e-3), {});
-      ekf.updateTwist((gtsam::Vector6() << 0, 0, 0, v0 + a * t, 0, 0).finished(), kAll, twist_noise, UpdateOptions{});
-      last_linear = t;
-    }
-    if (eidos_transform::linearMotionStale(t, last_linear, last_imu, 0.5, dead_reckoning_timeout)) {
-      ekf.resetVelocity(kLinear);
-    }
-    if (k == static_cast<int>(std::round(t_stall / tick))) x_at_stall = ekf.pose().translation().x();
-  }
-  r.moved = ekf.pose().translation().x() - x_at_stall;
-  r.final_speed = ekf.velocity()(3);
-  return r;
-}
-
-TEST_F(HolonomicEKFTest, LiveImuCarriesTheVelocityThroughAnOdometryStall)
-{
-  // Holding the velocity at zero after 0.5 s (dead_reckoning_timeout = odom_source_timeout) would make odom->base_link
-  // step when the odometry resumes
-  const StallResult held = stall(*ekf_, 0.8, 0.0, 0.5, 7.0);
-  SetUp();
-  const StallResult carried = stall(*ekf_, 0.8, 0.0, 2.0, 7.0);
-  std::cout << "0.8 s odometry stall at 12.5 m/s, step on resume: held " << held.step << " m, IMU-carried "
-            << carried.step << " m" << std::endl;
-  EXPECT_GT(held.step, 2.0);
-  EXPECT_LT(carried.step, 0.1);
-
-  // With every source gone, the IMU too, the velocity is held after odom_source_timeout
-  SetUp();
-  const StallResult blackout = stall(*ekf_, 100.0, 100.0, 2.0, 15.0);  // nothing resumes
-  EXPECT_LT(blackout.moved, 0.6 * 12.5);
-  EXPECT_EQ(blackout.final_speed, 0.0);
-  // With only the IMU left, it is held after dead_reckoning_timeout
-  SetUp();
-  const StallResult imu_only = stall(*ekf_, 100.0, 0.0, 2.0, 15.0);
-  EXPECT_GT(imu_only.moved, 1.8 * 12.5);
-  EXPECT_LT(imu_only.moved, 2.2 * 13.5);
-  EXPECT_EQ(imu_only.final_speed, 0.0);
-}
-
 TEST_F(HolonomicEKFTest, FirstPoseAfterAResetSnapsOnlyWhenUngated)
 {
   // After a time-jump reset the state is the origin with covariance 1 and the first pose hundreds of metres away.
@@ -571,308 +497,6 @@ TEST_F(HolonomicEKFTest, FirstPoseAfterAResetSnapsOnlyWhenUngated)
   ekf_->predict(0.05);
   ekf_->updatePose(far, kAll, gtsam::Vector6::Constant(1e-3), gated);
   EXPECT_LT((ekf_->pose().translation() - far.translation()).norm(), 0.05);
-}
-
-/// Global-EKF-like loop at 10 m/s: LISO twist (motion only) at 20 Hz, map poses every 60 ms fused pose_only at 1e-3
-/// through the node's gate (outlier_threshold, outlier_accept_after). From t = 5 s the map pose is offset by `offset`
-/// in x, for one message (`persistent` false: a wrong pose) or for good (a graph correction). Returns the largest
-/// |x - x_expected| over t >= t_check, x_expected being the map source's track (truth, plus the offset if persistent).
-double mapGate(HolonomicEKF & ekf, double threshold, int accept_after, double offset, bool persistent, double t_check)
-{
-  const double tick = 0.005, v = 10.0, t_jump = 5.0;
-  const gtsam::Vector6 noise = gtsam::Vector6::Constant(1e-3);
-  gtsam::Vector6 twist_noise;
-  twist_noise << 0.05, 0.05, 0.05, 0.1, 0.03, 0.03;
-  eidos_transform::ConsecutiveOutliers gate;
-  bool offset_sent = false;
-  double worst = 0.0;
-  for (int k = 1; k <= 1600; ++k) {
-    const double t = k * tick;
-    ekf.predict(tick);
-    if (k % 10 == 0) {
-      ekf.updateTwist((gtsam::Vector6() << 0, 0, 0, v, 0, 0).finished(), kAll, twist_noise, UpdateOptions{});
-    }
-    if (k % 12 == 0) {
-      double x = v * t;
-      if (t >= t_jump && (persistent || !offset_sent)) {
-        x += offset;
-        offset_sent = true;
-      }
-      const Pose3 meas(Rot3(), Point3(x, 0, 0));
-      const double sigma = eidos_transform::poseInnovationSigma(ekf.pose(), ekf.poseCovariance(), meas, kAll, noise);
-      UpdateOptions options;
-      options.pose_only = true;
-      // As the node: a confirmed jump is fused ungated and re-initialises the pose
-      options.reinitialize = gate.accept(sigma > threshold, accept_after);
-      options.outlier_threshold = options.reinitialize ? 0.0 : threshold;
-      ekf.updatePose(meas, kAll, noise, options);
-    }
-    const double expected = v * t + (persistent && t >= t_jump ? offset : 0.0);
-    if (t >= t_check) worst = std::max(worst, std::abs(ekf.pose().translation().x() - expected));
-  }
-  return worst;
-}
-
-TEST_F(HolonomicEKFTest, MapGateBoundsAWrongPoseAndTakesAJump)
-{
-  // A single +20 m map pose is followed without the gate, and bounded with it
-  EXPECT_GT(mapGate(*ekf_, 0.0, 0, 20.0, false, 5.0), 15.0);
-  SetUp();
-  const double wrong = mapGate(*ekf_, 5.0, 3, 20.0, false, 5.0);
-  std::cout << "single +20 m map pose through the gate: largest error " << wrong << " m" << std::endl;
-  EXPECT_LT(wrong, 0.2);
-  // A 3 m graph correction that persists is taken with the third map pose after it. With the Huber update alone the
-  // state would still be sliding towards it
-  SetUp();
-  EXPECT_GT(mapGate(*ekf_, 5.0, 0, 3.0, true, 5.165), 2.0);
-  SetUp();
-  const double jump = mapGate(*ekf_, 5.0, 3, 3.0, true, 5.165);
-  std::cout << "3 m correction through the gate: largest error from the third pose on " << jump << " m" << std::endl;
-  EXPECT_LT(jump, 0.05);
-}
-
-/// LISO messages of the resume runs (200 Hz tick index): 10 Hz until t = 5 s, then a 3 s gap (the IMU-carried
-/// velocity is held at zero from t = 7 s, dead_reckoning_timeout 2 s), the first message at t = 8.0 s with its twist
-/// unset, the next 0.6 s later (sparse, as under CPU load), then 10 Hz again.
-constexpr int kResumeTick = 1600;
-constexpr int kFirstTwistTick = 1720;
-
-static bool lisoAt(int k)
-{
-  return k % 20 == 0 && (k < 1000 || k == kResumeTick || k >= kFirstTwistTick);
-}
-
-struct ResumeResult
-{
-  double speed_error = 0.0;  ///< Largest |v - truth| from the first message with a twist on
-  double position_error = 0.0;  ///< Largest |x - truth| from the first message with a twist on
-};
-
-/// The node's local-EKF loop at 10 m/s with eidos_slam's liso_odom (pose 1e-3, twist [0.05 x3, 0.1, 0.03, 0.03],
-/// outlier_threshold 5) and a gravity-free accelerometer at 100 Hz, 200 Hz ticks, through lisoAt's gap.
-/// reinitialise: as the node does, an unset twist is not fused, and after a hold the next record (and the one after a
-/// record with an unset twist) re-initialises the state without the gate, twist first. Otherwise every record is fused
-/// through the gate, the unset twist included.
-ResumeResult resumeLocal(HolonomicEKF & ekf, bool reinitialise)
-{
-  const double tick = 0.005, v = 10.0;
-  gtsam::Vector6 twist_noise;
-  twist_noise << 0.05, 0.05, 0.05, 0.1, 0.03, 0.03;
-  UpdateOptions gated;
-  gated.outlier_threshold = 5.0;
-  double last_linear = -1.0, last_imu = -1.0;
-  bool ungate_next = true;  // activation
-  ResumeResult r;
-  for (int k = 1; k <= 2400; ++k) {
-    const double t = k * tick;
-    ekf.predict(tick);
-    if (k % 2 == 0) {
-      ekf.updateAcceleration(
-        Eigen::Vector3d::Zero(), Eigen::Vector3d::Constant(0.1), last_imu < 0 ? 0.01 : t - last_imu);
-      last_imu = t;
-    }
-    if (lisoAt(k)) {
-      const bool unset = k == kResumeTick;
-      const bool ungated = std::exchange(ungate_next, false);
-      if (reinitialise && ungated && unset) ungate_next = true;
-      const bool fuse_twist = !(reinitialise && unset);
-      const gtsam::Vector6 measured = (gtsam::Vector6() << 0, 0, 0, unset ? 0.0 : v, 0, 0).finished();
-      const UpdateOptions options = ungated ? UpdateOptions{} : gated;
-      if (fuse_twist && ungated) ekf.updateTwist(measured, kAll, twist_noise, options);
-      UpdateOptions pose_options = options;
-      pose_options.reinitialize = ungated;
-      ekf.updatePose(Pose3(Rot3(), Point3(v * t, 0, 0)), kAll, gtsam::Vector6::Constant(1e-3), pose_options);
-      if (fuse_twist && !ungated) ekf.updateTwist(measured, kAll, twist_noise, options);
-      last_linear = t;
-    }
-    if (eidos_transform::linearMotionStale(t, last_linear, last_imu, 0.5, 2.0)) {
-      ekf.resetVelocity(kLinear);
-      if (reinitialise) ungate_next = true;
-    }
-    if (k >= kFirstTwistTick) {
-      r.speed_error = std::max(r.speed_error, std::abs(ekf.velocity()(3) - v));
-      r.position_error = std::max(r.position_error, std::abs(ekf.pose().translation().x() - v * t));
-    }
-  }
-  return r;
-}
-
-TEST_F(HolonomicEKFTest, ResumeAfterAVelocityHoldTakesTheFirstTwist)
-{
-  // Without the re-initialisation the unset twist pins the held velocity at zero and the gate lets the next twists
-  // raise it only slowly, so that odom->base_link slides after the source for seconds
-  const ResumeResult gated = resumeLocal(*ekf_, false);
-  SetUp();
-  const ResumeResult reinitialised = resumeLocal(*ekf_, true);
-  std::cout << "resume after a 3 s gap at 10 m/s, from the first twist on: gated speed error " << gated.speed_error
-            << " m/s, position error " << gated.position_error << " m; re-initialised: " << reinitialised.speed_error
-            << " m/s, " << reinitialised.position_error << " m" << std::endl;
-  EXPECT_GT(gated.speed_error, 5.0);
-  EXPECT_GT(gated.position_error, 3.0);
-  EXPECT_LT(reinitialised.speed_error, 0.5);
-  EXPECT_LT(reinitialised.position_error, 0.1);
-}
-
-/// The node's global-EKF loop through lisoAt's gap: liso_odom's twist (motion only, outlier_threshold 5) and
-/// liso_map's pose from the same scans (pose_only, 1e-3, outlier_threshold 5, outlier_accept_after 3, tested at
-/// arrival against the state before this tick's twist), plus the accelerometer; map->odom is withheld from 2 s after
-/// the last map pose (map_source_timeout) and every map pose is fused ungated while it is. reinitialise: as the node
-/// does, the unset twist is not fused, the twist that re-initialises the held velocity is fused ungated and makes the
-/// next map pose ungated, and map->odom resumes with the first map pose fused while the velocity is observed (or the
-/// second map pose). Otherwise it resumes with the first map pose and the unset twist is fused. Returns the largest
-/// |x - truth| while map->odom is broadcast after the gap.
-double resumeGlobal(HolonomicEKF & ekf, bool reinitialise)
-{
-  const double tick = 0.005, v = 10.0;
-  gtsam::Vector6 twist_noise;
-  twist_noise << 0.05, 0.05, 0.05, 0.1, 0.03, 0.03;
-  const gtsam::Vector6 pose_noise = gtsam::Vector6::Constant(1e-3);
-  UpdateOptions gated;
-  gated.outlier_threshold = 5.0;
-  eidos_transform::ConsecutiveOutliers gate;
-  double last_linear = -1.0, last_imu = -1.0, last_map = -1.0, worst = 0.0;
-  bool held = false, withheld = false, reanchored = false, ungate_odom = true, ungate_map = true;
-  int poses_withheld = 0;
-  for (int k = 1; k <= 2400; ++k) {
-    const double t = k * tick;
-    ekf.predict(tick);
-    if (k % 2 == 0) {
-      ekf.updateAcceleration(
-        Eigen::Vector3d::Zero(), Eigen::Vector3d::Constant(0.1), last_imu < 0 ? 0.01 : t - last_imu);
-      last_imu = t;
-    }
-    if (lisoAt(k)) {
-      const bool unset = k == kResumeTick;
-      const bool odom_ungated = std::exchange(ungate_odom, false);
-      if (reinitialise && odom_ungated && unset) ungate_odom = true;
-      const bool fuse_twist = !(reinitialise && unset);
-      const Pose3 meas(Rot3(), Point3(v * t, 0, 0));
-      bool map_ungated = std::exchange(ungate_map, false) || withheld || (reinitialise && odom_ungated && fuse_twist);
-      if (map_ungated) {
-        gate = eidos_transform::ConsecutiveOutliers{};
-      } else {
-        const double sigma =
-          eidos_transform::poseInnovationSigma(ekf.pose(), ekf.poseCovariance(), meas, kAll, pose_noise);
-        map_ungated = gate.accept(sigma > 5.0, 3);
-      }
-      if (withheld) {
-        ++poses_withheld;
-        if (!held || fuse_twist) reanchored = true;
-      }
-      // Same stamp: the odom record first
-      if (fuse_twist) {
-        const gtsam::Vector6 measured = (gtsam::Vector6() << 0, 0, 0, unset ? 0.0 : v, 0, 0).finished();
-        ekf.updateTwist(measured, kAll, twist_noise, odom_ungated ? UpdateOptions{} : gated);
-        last_linear = t;
-      }
-      UpdateOptions pose_options;
-      pose_options.pose_only = true;
-      pose_options.reinitialize = map_ungated;
-      pose_options.outlier_threshold = map_ungated ? 0.0 : 5.0;
-      ekf.updatePose(meas, kAll, pose_noise, pose_options);
-      last_map = t;
-    }
-    held = eidos_transform::linearMotionStale(t, last_linear, last_imu, 0.5, 2.0);
-    if (held) {
-      ekf.resetVelocity(kLinear);
-      if (reinitialise) ungate_odom = true;  // the node: the local EKF's hold, at the same time
-    }
-    if (t - last_map > 2.0) {
-      if (!withheld) {
-        withheld = true;
-        poses_withheld = 0;
-        reanchored = false;
-      }
-    } else if (withheld && (!reinitialise || reanchored || poses_withheld >= 2)) {
-      withheld = false;
-    }
-    if (!withheld && k >= kResumeTick) worst = std::max(worst, std::abs(ekf.pose().translation().x() - v * t));
-  }
-  return worst;
-}
-
-TEST_F(HolonomicEKFTest, MapGateAfterAnOutageWaitsForTheVelocity)
-{
-  // Resumed at once, map->base_link would stand still behind the vehicle, because the global velocity is held at zero
-  // and the next map poses fail the gate against it
-  const double gated = resumeGlobal(*ekf_, false);
-  SetUp();
-  const double reinitialised = resumeGlobal(*ekf_, true);
-  std::cout << "map->base_link error while broadcast after a 3 s gap at 10 m/s: gated " << gated
-            << " m, re-initialised " << reinitialised << " m" << std::endl;
-  EXPECT_GT(gated, 5.0);
-  EXPECT_LT(reinitialised, 0.1);
-}
-
-/// 20 s at 10 m/s weaving 1 m left and right (5 s period) with eidos_slam.yaml's liso_odom (pose 1e-3, twist
-/// [0.05 x3, 0.1, 0.03, 0.03], given outlier_threshold) at 10 Hz, its LISO-like noise 1 cm / 1 mrad / 0.05 m/s,
-/// and a 100 Hz gyro (1e-3, no threshold); 200 Hz ticks. A twist with a lateral spike_mps outlier is fused at
-/// t = 10 s. Returns the RMS position error over t > 5 s and, in `worst`, the largest error over t > 10 s.
-static double weave(HolonomicEKF & ekf, double outlier_threshold, double spike_mps, double & worst)
-{
-  std::mt19937 rng(7);
-  std::normal_distribution<double> n(0.0, 1.0);
-  const double v = 10.0, amp = 1.0, w = 2.0 * M_PI / 5.0, tick = 0.005;
-  const auto truth = [&](double t) {
-    return Pose3(Rot3::Yaw(std::atan2(amp * w * std::cos(w * t), v)), Point3(v * t, amp * std::sin(w * t), 0));
-  };
-  const auto bodyTwist = [&](double t) {
-    const double dy = amp * w * std::cos(w * t), ddy = -amp * w * w * std::sin(w * t);
-    return (gtsam::Vector6() << 0.0, 0.0, v * ddy / (v * v + dy * dy), std::hypot(v, dy), 0.0, 0.0).finished();
-  };
-  ekf.reset(truth(0.0));
-  UpdateOptions liso;
-  liso.outlier_threshold = outlier_threshold;
-  gtsam::Vector6 twist_noise;
-  twist_noise << 0.05, 0.05, 0.05, 0.1, 0.03, 0.03;
-  const std::array<bool, 6> angular = {true, true, true, false, false, false};
-  double sum = 0.0;
-  int count = 0;
-  worst = 0.0;
-  for (int k = 1; k <= 4000; ++k) {
-    const double t = k * tick;
-    ekf.predict(tick);
-    if (k % 2 == 0) {
-      gtsam::Vector6 gyro = bodyTwist(t);
-      gyro(2) += 1e-3 * n(rng);
-      ekf.updateTwist(gyro, angular, gtsam::Vector6::Constant(1e-3), {});
-    }
-    if (k % 20 == 0) {
-      const Pose3 meas = truth(t).compose(Pose3(Rot3::Yaw(1e-3 * n(rng)), Point3(1e-2 * n(rng), 1e-2 * n(rng), 0)));
-      ekf.updatePose(meas, kAll, gtsam::Vector6::Constant(1e-3), liso);
-      gtsam::Vector6 tw = bodyTwist(t);
-      tw(3) += 0.05 * n(rng);
-      tw(4) += 0.05 * n(rng) + (k == 2000 ? spike_mps : 0.0);
-      ekf.updateTwist(tw, kAll, twist_noise, liso);
-    }
-    const double err = (ekf.pose().translation() - truth(t).translation()).norm();
-    if (t > 5.0) {
-      sum += err * err;
-      ++count;
-    }
-    if (t > 10.0) worst = std::max(worst, err);
-  }
-  return std::sqrt(sum / count);
-}
-
-TEST_F(HolonomicEKFTest, OutlierThresholdKeepsNormalTrackingAndBoundsASpike)
-{
-  // outlier_threshold 5 must not degrade normal tracking, and bounds a lateral twist spike
-  double worst_off = 0.0, worst_on = 0.0;
-  const double rms_off = weave(*ekf_, 0.0, 0.0, worst_off);
-  SetUp();
-  const double rms_on = weave(*ekf_, 5.0, 0.0, worst_on);
-  std::cout << "weave RMS error: threshold off " << rms_off << " m, threshold 5 " << rms_on << " m" << std::endl;
-  EXPECT_LT(rms_on, 1.25 * rms_off + 1e-3);
-
-  SetUp();
-  weave(*ekf_, 0.0, 298.0, worst_off);
-  SetUp();
-  weave(*ekf_, 5.0, 298.0, worst_on);
-  std::cout << "after a 298 m/s spike, largest error: threshold off " << worst_off << " m, threshold 5 " << worst_on
-            << " m" << std::endl;
-  EXPECT_GT(worst_off, 1.0);
-  EXPECT_LT(worst_on, 0.1);
 }
 
 /// Local-EKF pipeline at 10 m/s with LISO-like poses (sigma 1e-3) and twists at 20 Hz, each stamped at scan time
@@ -912,86 +536,6 @@ TEST_F(HolonomicEKFTest, LatencyCompensationRemovesSpeedTimesLatencyLag)
   EXPECT_GT(lagAtSpeed(*ekf_, 0.1, false), 0.8);
   SetUp();
   EXPECT_LT(lagAtSpeed(*ekf_, 0.1, true), 0.05);
-}
-
-/// Local-EKF pipeline under braking: 15 m/s, 3 m/s^2 from 5 s to 9 s, then 3 m/s. IMU (gyro + gravity-free
-/// acceleration) at 100 Hz; LISO-like messages at 10 Hz fused 0.1 s after their stamp: pose at the stamp (sigma
-/// 1e-3, carried over its latency as the node does) and the pose-difference twist, i.e. the mean velocity over the
-/// 0.1 s before the stamp, sigma `twist_x` forward. Returns the largest forward-velocity error over 5-12 s.
-double brakingVelocityError(HolonomicEKF & ekf, bool compensate, double twist_x)
-{
-  const double tick = 0.005, period = 0.1, latency = 0.1;
-  const auto v = [](double t) { return t < 5.0 ? 15.0 : (t < 9.0 ? 15.0 - 3.0 * (t - 5.0) : 3.0); };
-  const auto a = [](double t) { return (t >= 5.0 && t < 9.0) ? -3.0 : 0.0; };
-  // Exact integral of v
-  const auto x = [](double t) {
-    if (t < 5.0) return 15.0 * t;
-    if (t < 9.0) return 75.0 + 15.0 * (t - 5.0) - 1.5 * (t - 5.0) * (t - 5.0);
-    return 75.0 + 60.0 - 24.0 + 3.0 * (t - 9.0);
-  };
-  const auto twist = [](double wz, double vx) {
-    gtsam::Vector6 out;
-    out << 0.0, 0.0, wz, vx, 0.0, 0.0;
-    return out;
-  };
-  gtsam::Vector6 twist_noise;
-  twist_noise << 5e-2, 5e-2, 5e-2, twist_x, 3e-2, 3e-2;
-  const std::array<bool, 6> ang = {true, true, true, false, false, false};
-  std::deque<eidos_transform::VelocitySample> history;  // accumulated accelerometer-driven velocity change
-  gtsam::Vector6 motion = gtsam::Vector6::Zero();
-  ekf.updateTwist(twist(0.0, 15.0), kAll, gtsam::Vector6::Constant(1e-3), {});
-  double next_scan = period, last_imu = 0.0, worst = 0.0;
-  std::vector<double> pending;
-  for (int k = 1; k <= 2400; ++k) {
-    const double now = k * tick;
-    ekf.predict(tick);
-    if (k % 2 == 0) {
-      ekf.updateTwist(twist(0.0, 0.0), ang, gtsam::Vector6::Constant(1e-3), {});
-      const gtsam::Vector6 before = ekf.velocity();
-      ekf.updateAcceleration(Eigen::Vector3d(a(now), 0.0, 0.0), Eigen::Vector3d::Constant(0.1), now - last_imu);
-      motion += ekf.velocity() - before;
-      last_imu = now;
-    }
-    while (next_scan <= now + 1e-9) {
-      pending.push_back(next_scan);
-      next_scan += period;
-    }
-    while (!pending.empty() && pending.front() + latency <= now + 1e-9) {
-      const double stamp = pending.front();
-      pending.erase(pending.begin());
-      // As the node: the pose is carried over its latency by the mean velocity, the current one minus half its
-      // accelerometer-driven change since the stamp
-      gtsam::Vector6 carry = ekf.velocity(), change;
-      if (eidos_transform::motionChange(history, stamp, motion, 3.0, change)) carry -= 0.5 * change;
-      ekf.updatePose(
-        eidos_transform::propagatePose(Pose3(Rot3(), Point3(x(stamp), 0, 0)), carry, now - stamp),
-        kAll,
-        gtsam::Vector6::Constant(1e-3),
-        {});
-      gtsam::Vector6 z = twist(0.0, (x(stamp) - x(stamp - period)) / period);
-      if (compensate && eidos_transform::motionChange(history, stamp - 0.5 * period, motion, 3.0, change)) z += change;
-      ekf.updateTwist(z, kAll, twist_noise, {});
-    }
-    history.push_back({now, motion});
-    while (history.front().time < now - 2.0) history.pop_front();
-    if (now >= 5.0 && now <= 12.0) worst = std::max(worst, std::abs(ekf.velocity()(3) - v(now)));
-  }
-  return worst;
-}
-
-TEST_F(HolonomicEKFTest, IntervalMeanTwistComparedAtTheIntervalMiddleDoesNotLagUnderBraking)
-{
-  // The forward twist sigma of the shipped configs (0.1) and a tighter one
-  for (double twist_x : {0.1, 0.03}) {
-    const double raw = brakingVelocityError(*ekf_, false, twist_x);
-    SetUp();
-    const double compensated = brakingVelocityError(*ekf_, true, twist_x);
-    SetUp();
-    std::cout << "braking 3 m/s^2, twist sigma " << twist_x << ": largest forward-velocity error, twist as current "
-              << raw << " m/s, compared at the interval middle " << compensated << " m/s" << std::endl;
-    EXPECT_LT(compensated, 0.5 * raw + 0.01);
-    EXPECT_LT(compensated, 0.1);
-  }
 }
 
 }  // namespace

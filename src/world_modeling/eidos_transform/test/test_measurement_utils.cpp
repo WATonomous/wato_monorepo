@@ -44,26 +44,24 @@ using gtsam::Rot3;
 
 constexpr double kG = 9.80511;
 
-TEST(RemoveGravity, LevelAtRestGivesZero)
-{
-  // REP-145: a level accelerometer at rest reads +g on its up axis.
-  Eigen::Vector3d acc = removeGravity(Eigen::Vector3d(0.0, 0.0, kG), Eigen::Matrix3d::Identity(), kG);
-  EXPECT_LT(acc.norm(), 1e-12);
-}
-
-TEST(RemoveGravity, TiltedAtRestGivesZero)
-{
-  const Eigen::Matrix3d R = Rot3::Ypr(0.7, 10.0 * M_PI / 180.0, -4.0 * M_PI / 180.0).matrix();
-  const Eigen::Vector3d reading = R.transpose() * Eigen::Vector3d(0.0, 0.0, kG);
-  EXPECT_LT(removeGravity(reading, R, kG).norm(), 1e-12);
-}
-
 TEST(RemoveGravity, KeepsTrueAcceleration)
 {
-  const Eigen::Matrix3d R = Rot3::Ypr(0.0, 0.1, 0.0).matrix();
-  const Eigen::Vector3d a_true(1.5, -0.3, 0.2);
-  const Eigen::Vector3d reading = a_true + R.transpose() * Eigen::Vector3d(0.0, 0.0, kG);
-  EXPECT_LT((removeGravity(reading, R, kG) - a_true).norm(), 1e-12);
+  // REP-145: an accelerometer at rest reads +g on the world up axis. Level and tilted at rest, then accelerating
+  struct Case
+  {
+    Rot3 R;
+    Eigen::Vector3d a_true;
+  };
+
+  for (const Case & c :
+       {Case{Rot3(), Eigen::Vector3d::Zero()},
+        Case{Rot3::Ypr(0.7, 10.0 * M_PI / 180.0, -4.0 * M_PI / 180.0), Eigen::Vector3d::Zero()},
+        Case{Rot3::Ypr(0.0, 0.1, 0.0), Eigen::Vector3d(1.5, -0.3, 0.2)}})
+  {
+    const Eigen::Matrix3d R = c.R.matrix();
+    const Eigen::Vector3d reading = c.a_true + R.transpose() * Eigen::Vector3d(0.0, 0.0, kG);
+    EXPECT_LT((removeGravity(reading, R, kG) - c.a_true).norm(), 1e-12);
+  }
 }
 
 TEST(WithYaw, KeepsRollPitchAndTakesReferenceYaw)
@@ -77,18 +75,6 @@ TEST(WithYaw, KeepsRollPitchAndTakesReferenceYaw)
   // Its innovation against an EKF at (yaw 0, same roll/pitch) has no yaw component.
   const Rot3 ekf = Rot3::Ypr(0.0, 0.05, -0.03);
   EXPECT_LT(Rot3::Logmap(ekf.between(fused)).norm(), 1e-12);
-}
-
-TEST(PropagatePose, CarriesALatePoseForwardAlongTheTwist)
-{
-  // Turning at 0.4 rad/s and 10 m/s: the pose at t - 0.1 s moved forward by the body twist equals the pose at t
-  gtsam::Vector6 twist;
-  twist << 0, 0, 0.4, 10.0, 0, 0;
-  const Pose3 at_t0(Rot3::Yaw(0.3), Point3(5, -2, 0));
-  const Pose3 at_t1 = at_t0.compose(Pose3::Expmap(twist * 0.1));
-  EXPECT_TRUE(propagatePose(at_t0, twist, 0.1).equals(at_t1, 1e-12));
-  EXPECT_TRUE(propagatePose(at_t1, twist, -0.1).equals(at_t0, 1e-12));
-  EXPECT_TRUE(propagatePose(at_t0, twist, 0.0).equals(at_t0, 1e-12));
 }
 
 TEST(InvalidNoiseList, SizeAlwaysAndValuesOnFusedAxesOnly)

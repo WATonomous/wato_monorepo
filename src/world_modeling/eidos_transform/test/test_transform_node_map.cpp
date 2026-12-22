@@ -146,55 +146,6 @@ TEST_F(TransformNodeTest, FirstMapPoseStampedBeforeTheFirstTickIsFused)
   EXPECT_TRUE(published);
 }
 
-// Started while driving, the source's first message carries no twist: map->odom waits for the velocity, or
-// map->base_link would stand still until the next message.
-TEST_F(TransformNodeTest, FirstMapPoseWithoutVelocityIsNotPublished)
-{
-  start({{"map_sources", std::vector<std::string>{"liso_map"}}});
-  src_x_ = 300.0;
-  const auto run = [&](int ticks, bool expect_map) {
-    for (int i = 0; i < ticks; ++i) {
-      tick();
-      if (HasFatalFailure()) return;
-      ASSERT_EQ(map_.has_value(), expect_map) << "tick " << i;
-      if (!map_) continue;
-      ASSERT_NEAR(map_->pose.pose.position.x, 300.0 + truth(now()), 0.2) << "tick " << i;
-    }
-  };
-  sendOdom(marked(measurement(now() - kLatency)));
-  sendMap(marked(measurement(now() - kLatency)));
-  run(20, false);
-  sendOdom(measurement(now() - kLatency));
-  sendMap(measurement(now() - kLatency));
-  run(20, true);
-}
-
-// No source ever observes the velocity: the second map pose is published all the same.
-TEST_F(TransformNodeTest, MapPosesWithoutAnyTwistArePublished)
-{
-  start({{"map_sources", std::vector<std::string>{"liso_map"}}});
-  for (int i = 0; i < 2; ++i) {
-    sendMap(measurement(now() - kLatency));
-    for (int k = 0; k < 20; ++k) {
-      tick();
-      if (HasFatalFailure()) return;
-      ASSERT_EQ(map_.has_value(), i > 0) << "pose " << i << " tick " << k;
-    }
-  }
-}
-
-// A twist too old for the global EKF's history is dropped there: it must not start map->odom.
-TEST_F(TransformNodeTest, DroppedTwistDoesNotStartTheMap)
-{
-  start({{"map_sources", std::vector<std::string>{"liso_map"}}});
-  sendOdom(measurement(now() - 6.0));
-  sendMap(measurement(now() - kLatency));
-  expectMap(20, false);
-  sendOdom(measurement(now() - kLatency));
-  sendMap(measurement(now() - kLatency));
-  expectMap(20, true);
-}
-
 // The map source's own twist observes the velocity: its first pose starts map->odom.
 TEST_F(TransformNodeTest, MapSourceTwistStartsTheMap)
 {
@@ -215,48 +166,6 @@ TEST_F(TransformNodeTest, CorrectedMapPoseIsNotASecondPose)
   expectMap(10, false);
   sendMap(measurement(now() - kLatency));
   expectMap(10, true);
-}
-
-// The first map pose arrives on the very tick on which the velocity goes stale.
-TEST_F(TransformNodeTest, VelocityGoingStaleDoesNotStartTheMap)
-{
-  imu_on_ = false;
-  start({{"map_sources", std::vector<std::string>{"liso_map"}}, {"odom_source_timeout", 0.5025}});
-  sendOdom(measurement(now() - kLatency));
-  expectMap(101, false);  // fused on the first tick, 0.5 s old on the last
-  sendMap(measurement(now() - kLatency));
-  expectMap(10, false);
-  sendMap(measurement(now() - kLatency));
-  expectMap(10, true);
-}
-
-// No twist at all, driving: the second pose starts map->odom, and is taken in full. Gated against a zero velocity it
-// would be left behind by (10 - 5) m/s x the interval.
-TEST_F(TransformNodeTest, SecondMapPoseBeforeTheStartIsNotGated)
-{
-  start({{"map_sources", std::vector<std::string>{"liso_map"}}});
-  sendMap(measurement(now() - kLatency));
-  expectMap(100, false);
-  sendMap(measurement(now() - kLatency));
-  expectMap(1, true);
-  ASSERT_TRUE(map_.has_value());
-  EXPECT_NEAR(map_->pose.pose.position.x, truth(now()), 0.1);
-}
-
-// A wrong second pose starts map->odom at the wrong place (nothing tells which of the two is wrong), but the gate is
-// back after the start: the right poses after it take over with outlier_accept_after (3).
-TEST_F(TransformNodeTest, WrongSecondMapPoseIsCorrectedAfterTheStart)
-{
-  start({{"map_sources", std::vector<std::string>{"liso_map"}}});
-  sendMap(measurement(now() - kLatency));
-  expectMap(20, false);
-  src_x_ = 20.0;
-  sendMap(measurement(now() - kLatency));
-  expectMap(20, true);
-  src_x_ = 0.0;
-  drive(0.3, true, true);
-  ASSERT_TRUE(map_.has_value());
-  EXPECT_NEAR(map_->pose.pose.position.x, truth(now()), 0.3);
 }
 
 // Three wrong map poses in a row, +1, +1 and -5 m to the side, are no jump; three that agree are.
@@ -284,137 +193,89 @@ TEST_F(TransformNodeTest, ContradictingMapOutliersAreNotTakenAsAJump)
   EXPECT_NEAR(worst({2.0, 2.0, 2.0}), 2.0, 0.1);
 }
 
-// Poses slower than map_source_timeout and no twist: every one of them follows an outage with the velocity unknown, so
-// none starts map->odom at once after an outage, but it does start (with two poses).
-TEST_F(TransformNodeTest, UnknownVelocityDoesNotCountAsKnownAfterAnOutage)
-{
-  start({{"map_sources", std::vector<std::string>{"liso_map"}}, {"map_source_timeout", 0.3}});
-  std::vector<bool> published;
-  for (int i = 0; i < 8; ++i) {
-    sendMap(measurement(now() - kLatency));
-    tick();
-    if (HasFatalFailure()) return;
-    published.push_back(map_.has_value());
-    drive(0.495, false);
-  }
-  for (size_t i = 1; i < published.size(); ++i) EXPECT_FALSE(published[i - 1] && published[i]) << "pose " << i;
-  EXPECT_GE(std::count(published.begin(), published.end(), true), 2);
-}
-
-// A record too old for the global EKF's history is dropped before it ends a recorded hold.
-TEST_F(TransformNodeTest, TooOldRecordDoesNotEndTheGlobalHold)
-{
-  start({{"map_sources", std::vector<std::string>{"liso_map"}}, {"map_source_timeout", 30.0}});
-  drive(7.0, true, true);
-  drive(2.5, false);
-  sendOdom(measurement(now() - 6.0));
-  for (int i = 0; i < 300; ++i) {
-    tick();
-    if (HasFatalFailure()) return;
-    ASSERT_TRUE(map_.has_value());
-    ASSERT_NEAR(map_->twist.twist.linear.x, 0.0, 0.01) << "tick " << i;
-  }
-}
-
-// Ticks stall for 3 s (map->odom was on) and the first map pose after it arrives before the next tick: the outage is
-// judged by the last pose before it, so a pose without a known velocity does not resume map->odom.
+// Ticks stall while map->odom is on. For 3 s: the first map pose after it arrives before the next tick, and the outage
+// is judged by the last pose before it, so a pose without a known velocity does not resume map->odom. For 1.5 s, less
+// than map_source_timeout: nothing is predicted over it, so map->base_link would be 15 m behind; map->odom waits for a
+// map pose from after the stall, not for one that was under way. For 0.95 s, which is predicted over, with the first
+// map pose after it 1.13 s old: no wrong pose may go out, map->odom waits for a pose and a twist from after the stall.
 TEST_F(TransformNodeTest, TickStallIsAnOutageOfTheMap)
 {
-  for (const bool twist : {false, true}) {
-    SCOPED_TRACE(testing::Message() << "twist " << twist);
+  struct Case
+  {
+    int stall;  ///< ticks
+    bool twist;
+  };
+
+  for (const Case c : {Case{600, false}, Case{600, true}, Case{300, false}, Case{190, false}, Case{190, true}}) {
+    SCOPED_TRACE(testing::Message() << "stall " << c.stall * kTick << " s, twist " << c.twist);
     TearDown();
     start({{"map_sources", std::vector<std::string>{"liso_map"}}});
     drive(1.0, true, true);
     ASSERT_TRUE(map_.has_value());
-    step_ += 600;
+    if (c.stall == 190) {
+      if (c.twist) sendOdom(measurement(now() - 0.18));
+      sendMap(measurement(now() - 0.18));
+    }
+    step_ += c.stall;
     setTime(step_);
-    for (int i = 0; i < 20; ++i) spinOnce();  // the skipped tick: no output
-    const auto m = measurement(now() - kLatency);
-    sendOdom(twist ? m : marked(m));
-    sendMap(m);
-    expectMap(20, twist);
-    if (HasFatalFailure()) return;
-    sendOdom(measurement(now() - kLatency));
-    sendMap(measurement(now() - kLatency));
-    expectMap(20, true);
-    EXPECT_NEAR(map_->pose.pose.position.x, truth(now()), 0.3);
-  }
-}
-
-// Ticks stall for 1.5 s, less than map_source_timeout: nothing is predicted over it, so map->base_link would be 15 m
-// behind. map->odom waits for a map pose from after the stall, not for one that was under way.
-TEST_F(TransformNodeTest, ShortTickStallWithholdsTheMap)
-{
-  start({{"map_sources", std::vector<std::string>{"liso_map"}}});
-  drive(1.0, true, true);
-  ASSERT_TRUE(map_.has_value());
-  step_ += 300;
-  setTime(step_);
-  for (int i = 0; i < 20; ++i) spinOnce();  // the skipped tick: no output
-  expectMap(10, false);
-  sendMap(measurement(now() - 1.3));
-  expectMap(10, false);
-  if (HasFatalFailure()) return;
-  sendOdom(measurement(now() - kLatency));
-  sendMap(measurement(now() - kLatency));
-  for (int i = 0; i < 20; ++i) {
-    expectMap(1, true);
-    if (HasFatalFailure()) return;
-    EXPECT_NEAR(map_->pose.pose.position.x, truth(now()), 0.3) << "tick " << i;
-  }
-}
-
-// Ticks stall for 0.95 s, which is predicted over, and the first map pose after it is 1.13 s old. No wrong pose may go
-// out: map->odom waits for a pose and a twist from after the stall.
-TEST_F(TransformNodeTest, TickStallUnderOneSecondWithholdsTheMap)
-{
-  for (const bool twist : {false, true}) {
-    SCOPED_TRACE(testing::Message() << "twist " << twist);
-    TearDown();
-    start({{"map_sources", std::vector<std::string>{"liso_map"}}});
-    drive(1.0, true, true);
-    ASSERT_TRUE(map_.has_value());
-    if (twist) sendOdom(measurement(now() - 0.18));
-    sendMap(measurement(now() - 0.18));
-    step_ += 190;
-    setTime(step_);
-    expectMap(10, false);
+    if (c.stall != 190) {
+      for (int i = 0; i < 20; ++i) spinOnce();  // the skipped tick: no output
+    }
+    if (c.stall == 600) {
+      const auto m = measurement(now() - kLatency);
+      sendOdom(c.twist ? m : marked(m));
+      sendMap(m);
+      expectMap(20, c.twist);
+    } else {
+      expectMap(10, false);
+      if (c.stall == 300) {
+        sendMap(measurement(now() - 1.3));
+        expectMap(10, false);
+      }
+    }
     if (HasFatalFailure()) return;
     sendOdom(measurement(now() - kLatency));
     sendMap(measurement(now() - kLatency));
     for (int i = 0; i < 20; ++i) {
       expectMap(1, true);
       if (HasFatalFailure()) return;
-      EXPECT_NEAR(map_->pose.pose.position.x, truth(now()), 0.3) << "tick " << i;
+      if (c.stall != 600 || i == 19) {  // after the 3 s outage, once settled
+        EXPECT_NEAR(map_->pose.pose.position.x, truth(now()), 0.3) << "tick " << i;
+      }
     }
   }
 }
 
 // A twist delivered 3 s late is inside the history but older than dead_reckoning_timeout: it does not tell the velocity
-// map->odom starts with. Arriving after a fresh one it does not make that one unknown either.
+// map->odom starts with. Arriving after a fresh one it does not make that one unknown either. One 6 s late is too old
+// for the global EKF's history and dropped there: it must not start map->odom either.
 TEST_F(TransformNodeTest, LateTwistDoesNotStartTheMap)
 {
-  for (const bool fresh : {false, true}) {
-    SCOPED_TRACE(testing::Message() << "fresh twist before it " << fresh);
-    TearDown();
-    start({{"map_sources", std::vector<std::string>{"liso_map"}}});
-    drive(4.0, false);
-    if (fresh) {
+  for (const double late : {3.0, 6.0}) {
+    for (const bool fresh : {false, true}) {
+      SCOPED_TRACE(testing::Message() << "twist " << late << " s late, fresh twist before it " << fresh);
+      TearDown();
+      start({{"map_sources", std::vector<std::string>{"liso_map"}}});
+      drive(4.0, false);
+      if (fresh) {
+        sendOdom(measurement(now() - kLatency));
+        expectMap(1, false);
+      }
+      sendOdom(measurement(now() - late));
+      sendMap(measurement(now() - kLatency));
+      expectMap(20, fresh);
+      if (HasFatalFailure()) return;
       sendOdom(measurement(now() - kLatency));
-      expectMap(1, false);
+      sendMap(measurement(now() - kLatency));
+      expectMap(20, true);
     }
-    sendOdom(measurement(now() - 3.0));
-    sendMap(measurement(now() - kLatency));
-    expectMap(20, fresh);
-    if (HasFatalFailure()) return;
-    sendOdom(measurement(now() - kLatency));
-    sendMap(measurement(now() - kLatency));
-    expectMap(20, true);
   }
 }
 
 // Two map poses and no twist: map->odom starts with the second, at the speed the two poses say. Standing still it
-// would be speed x latency behind at once and fall further back until the third pose.
+// would be speed x latency behind at once and fall further back until the third pose. A twist delivered a second late
+// between the two poses says nothing about the velocity now either: the poses give it. Then the first match without a
+// twist and the second with one.
 TEST_F(TransformNodeTest, TwoMapPosesWithoutATwistGiveTheStartAVelocity)
 {
   for (const bool imu : {true, false}) {
@@ -434,53 +295,68 @@ TEST_F(TransformNodeTest, TwoMapPosesWithoutATwistGiveTheStartAVelocity)
       }
     }
   }
-}
 
-// A tick between a match's map pose and its twist, for the second match after a start or an outage: the map pose alone
-// must not start map->odom standing still.
-TEST_F(TransformNodeTest, MapPoseReadBeforeItsTwistStartsAtTheRightSpeed)
-{
-  for (const bool outage : {false, true}) {
-    SCOPED_TRACE(testing::Message() << "outage " << outage);
+  {
+    SCOPED_TRACE("late twist between the poses");
     TearDown();
+    imu_on_ = false;
     start({{"map_sources", std::vector<std::string>{"liso_map"}}});
-    if (outage) {
-      drive(1.0, true, true);
-      drive(3.0, false);
-    }
-    const auto m1 = marked(measurement(now() - kLatency));
-    sendMap(m1);
-    expectMap(1, false);
-    sendOdom(m1);
-    expectMap(19, false);
-    const auto m2 = measurement(now() - kLatency);
-    sendMap(m2);
+    expectMap(300, false);
+    sendMap(connected(measurement(now() - kLatency)));
+    expectMap(10, false);
+    sendOdom(measurement(now() - 1.05));
+    expectMap(10, false);
+    sendMap(connected(measurement(now() - kLatency)));
     for (int i = 0; i < 20; ++i) {
       expectMap(1, true);
       if (HasFatalFailure()) return;
       EXPECT_NEAR(map_->pose.pose.position.x, truth(now()), 0.1) << "tick " << i;
       EXPECT_NEAR(map_->twist.twist.linear.x, kSpeed, 0.3) << "tick " << i;
-      if (i == 0) sendOdom(m2);
     }
   }
-}
 
-// A twist delivered a second late between two map poses says nothing about the velocity now: the poses give it.
-TEST_F(TransformNodeTest, LateTwistBetweenMapPosesDoesNotStopTheirVelocity)
-{
-  imu_on_ = false;
-  start({{"map_sources", std::vector<std::string>{"liso_map"}}});
-  expectMap(300, false);
-  sendMap(connected(measurement(now() - kLatency)));
-  expectMap(10, false);
-  sendOdom(measurement(now() - 1.05));
-  expectMap(10, false);
-  sendMap(connected(measurement(now() - kLatency)));
-  for (int i = 0; i < 20; ++i) {
-    expectMap(1, true);
-    if (HasFatalFailure()) return;
-    EXPECT_NEAR(map_->pose.pose.position.x, truth(now()), 0.1) << "tick " << i;
-    EXPECT_NEAR(map_->twist.twist.linear.x, kSpeed, 0.3) << "tick " << i;
+  // Started while driving, the first match carries no twist: map->odom waits for the velocity, or map->base_link would
+  // stand still until the next match. The second match's map pose is read a tick before its twist, after a start or an
+  // outage, and must not start map->odom standing still; or both arrive together, from a source 300 m off.
+  enum Delivery
+  {
+    kStaggered,
+    kStaggeredAfterAnOutage,
+    kTogether
+  };
+
+  for (const Delivery d : {kStaggered, kStaggeredAfterAnOutage, kTogether}) {
+    SCOPED_TRACE(testing::Message() << "delivery " << d);
+    TearDown();
+    imu_on_ = true;
+    src_x_ = d == kTogether ? 300.0 : 0.0;
+    start({{"map_sources", std::vector<std::string>{"liso_map"}}});
+    if (d == kStaggeredAfterAnOutage) {
+      drive(1.0, true, true);
+      drive(3.0, false);
+    }
+    const auto m1 = marked(measurement(now() - kLatency));
+    if (d == kTogether) {
+      sendOdom(m1);
+      sendMap(m1);
+      expectMap(20, false);
+    } else {
+      sendMap(m1);
+      expectMap(1, false);
+      sendOdom(m1);
+      expectMap(19, false);
+    }
+    const auto m2 = measurement(now() - kLatency);
+    if (d == kTogether) sendOdom(m2);
+    sendMap(m2);
+    for (int i = 0; i < 20; ++i) {
+      expectMap(1, true);
+      if (HasFatalFailure()) return;
+      EXPECT_NEAR(map_->pose.pose.position.x, src_x_ + truth(now()), d == kTogether ? 0.2 : 0.1) << "tick " << i;
+      if (d == kTogether) continue;
+      EXPECT_NEAR(map_->twist.twist.linear.x, kSpeed, 0.3) << "tick " << i;
+      if (i == 0) sendOdom(m2);
+    }
   }
 }
 

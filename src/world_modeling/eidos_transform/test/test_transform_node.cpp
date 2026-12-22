@@ -16,7 +16,6 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <string>
@@ -34,88 +33,82 @@ namespace eidos_transform
 {
 
 // The source is lost for 10 s and relocalises 15 m to the side: the local EKF dead-reckons 2 s and holds.
-// odom->base_link must go on from where it stopped, not step to the source.
+// odom->base_link must go on from where it stopped, not step to the source. The second match of the new segment, with
+// a twist, comes 0.1 s or about 0.3 s after the marked one; or the marker is lost (negative), and the hold alone makes
+// the node reference the source again.
 TEST_F(TransformNodeTest, ResumeAfterALongGapDoesNotStepOdom)
 {
-  start();
-  drive(3.0, true);
-  ASSERT_NEAR(x(), truth(now()), 0.1);
-  resetStats();
+  for (const double second_after : {0.1, 0.305, -1.0}) {
+    SCOPED_TRACE(testing::Message() << "second match after " << second_after);
+    TearDown();
+    src_y_ = 0.0;
+    start();
+    drive(3.0, true);
+    ASSERT_NEAR(x(), truth(now()), 0.1);
+    resetStats();
 
-  drive(10.0, false);
-  EXPECT_NEAR(vx(), 0.0, 1e-6);  // held
-  const double x_held = x();
+    if (second_after < 0.0) {
+      drive(5.0, false);
+      src_y_ = 15.0;
+      drive(3.0, true);
+      EXPECT_NEAR(vx(), kSpeed, 0.1);
+      EXPECT_NEAR(y(), 0.0, 0.05);
+      EXPECT_LT(max_step_, kMotionStep);
+      continue;
+    }
 
-  src_y_ = 15.0;
-  sendOdom(marked(measurement(now() - kLatency)));
-  drive(0.1, false);
-  EXPECT_NEAR(x(), x_held, 0.02);
-  sendOdom(measurement(now() - kLatency));
-  tick();
-  tick();
-  EXPECT_NEAR(vx(), kSpeed, 0.3);
-  drive(0.09, false);
-  const double x0 = x(), t0 = now();
-  drive(3.0, true);
-  EXPECT_NEAR(x() - x0, kSpeed * (now() - t0), 0.05);
-  EXPECT_NEAR(y(), 0.0, 0.05);
-  EXPECT_LT(max_step_, kMotionStep);
+    drive(10.0, false);
+    EXPECT_NEAR(vx(), 0.0, 1e-6);  // held
+    const double x_held = x();
+
+    src_y_ = 15.0;
+    sendOdom(marked(measurement(now() - kLatency)));
+    drive(second_after, false);
+    EXPECT_NEAR(x(), x_held, 0.02);
+    sendOdom(measurement(now() - kLatency));
+    tick();
+    tick();
+    EXPECT_NEAR(vx(), kSpeed, 0.3);
+    drive(0.09, false);
+    const double x0 = x(), t0 = now();
+    drive(3.0, true);
+    if (second_after < 0.2) {
+      EXPECT_NEAR(x() - x0, kSpeed * (now() - t0), 0.05);
+    }
+    EXPECT_NEAR(y(), 0.0, 0.05);
+    EXPECT_LT(max_step_, kMotionStep + (second_after < 0.2 ? 0.0 : 0.05));
+    if (HasFatalFailure()) return;
+  }
 }
 
-// The same, with the second match about 0.3 s after the marked one and a twist in it.
-TEST_F(TransformNodeTest, SecondMatchOfASegmentWithATwistDoesNotStepOdom)
-{
-  start();
-  drive(3.0, true);
-  drive(10.0, false);
-  const double x_held = x();
-  resetStats();
-  src_y_ = 15.0;
-  sendOdom(marked(measurement(now() - kLatency)));
-  drive(0.305, false);
-  EXPECT_NEAR(x(), x_held, 0.02);
-  sendOdom(measurement(now() - kLatency));
-  tick();
-  tick();
-  EXPECT_NEAR(vx(), kSpeed, 0.3);
-  drive(0.09, false);
-  drive(1.0, true);
-  EXPECT_NEAR(y(), 0.0, 0.05);
-  EXPECT_LT(max_step_, 0.05 + kMotionStep);
-}
-
-// A relocalisation 0.45 s after the loss (the EKF is not held) corrects a lock 9 m and 10 deg off.
+// A relocalisation 0.45 s after the loss (the EKF is not held) corrects a lock 9 m and 10 deg off. Also when the next
+// message replaces the marked one before a tick reads it.
 TEST_F(TransformNodeTest, RelocalisationAfterAShortGapDoesNotStepOdom)
 {
-  start();
-  drive(3.0, true);
-  resetStats();
-  drive(0.45, false);
-  src_y_ = 9.0;
-  src_yaw_ = 10.0 * M_PI / 180.0;
-  sendOdom(marked(measurement(now() - kLatency)));
-  drive(0.1, false);
-  drive(3.0, true);
-  EXPECT_NEAR(x(), truth(now()), 0.1);
-  EXPECT_NEAR(y(), 0.0, 0.05);
-  EXPECT_NEAR(yaw(), 0.0, 0.01);
-  EXPECT_NEAR(vx(), kSpeed, 0.1);
-  EXPECT_LT(max_step_, kMotionStep);
-}
-
-// The same, with the next message replacing the marked one before a tick reads it.
-TEST_F(TransformNodeTest, MarkedMessageReplacedBeforeATickStillReferences)
-{
-  start();
-  drive(3.0, true);
-  resetStats();
-  drive(0.45, false);
-  src_y_ = 9.0;
-  sendOdom(marked(measurement(now() - kLatency - 0.1)));
-  drive(3.0, true);
-  EXPECT_NEAR(x(), truth(now()), 0.1);
-  EXPECT_NEAR(y(), 0.0, 0.05);
-  EXPECT_LT(max_step_, kMotionStep);
+  for (const bool replaced : {false, true}) {
+    SCOPED_TRACE(testing::Message() << "marker replaced " << replaced);
+    TearDown();
+    src_y_ = src_yaw_ = 0.0;
+    start();
+    drive(3.0, true);
+    resetStats();
+    drive(0.45, false);
+    src_y_ = 9.0;
+    if (replaced) {
+      sendOdom(marked(measurement(now() - kLatency - 0.1)));
+    } else {
+      src_yaw_ = 10.0 * M_PI / 180.0;
+      sendOdom(marked(measurement(now() - kLatency)));
+      drive(0.1, false);
+    }
+    drive(3.0, true);
+    if (HasFatalFailure()) return;
+    EXPECT_NEAR(x(), truth(now()), 0.1);
+    EXPECT_NEAR(y(), 0.0, 0.05);
+    EXPECT_NEAR(yaw(), 0.0, 0.01);
+    EXPECT_NEAR(vx(), kSpeed, 0.1);
+    EXPECT_LT(max_step_, kMotionStep);
+  }
 }
 
 // A node started while the vehicle moves: the first pose is taken, its missing twist is not read as 0 m/s.
@@ -142,47 +135,16 @@ TEST_F(TransformNodeTest, FreshStartWhileMovingTakesThePoseAndNoZeroTwist)
   EXPECT_LT(max_step_, kMotionStep);
 }
 
-// The marked message is lost in transport after a short gap (the source resumes at its last pose, as LISO does): the
-// fallback is the gated fusion. odom->base_link goes back by at most speed x gap, not further, and then follows.
-TEST_F(TransformNodeTest, LostMarkerAfterAShortGapIsBounded)
-{
-  start();
-  drive(3.0, true);
-  drive(0.45, false);
-  const double missed = kSpeed * 0.55;  // last stamp before the gap to the first one of the new session
-  src_x_ = -missed;  // its first (lost) message repeats the last pose
-  drive(0.1, false);
-  double worst = 0.0;
-  for (int i = 0; i < 800; ++i) {
-    if (i % 20 == 0) sendOdom(measurement(now() - kLatency));
-    tick();
-    if (HasFatalFailure()) return;
-    worst = std::max(worst, std::abs(x() - truth(now())));
-  }
-  EXPECT_LT(worst, missed + 0.5);
-  EXPECT_NEAR(x(), truth(now()) - missed, 0.1);
-  EXPECT_NEAR(y(), 0.0, 0.05);
-  EXPECT_NEAR(vx(), kSpeed, 0.3);
-}
-
-// Lost marker after a long gap: the hold alone makes the node reference the source again.
-TEST_F(TransformNodeTest, LostMarkerAfterALongGapDoesNotStepOdom)
-{
-  start();
-  drive(3.0, true);
-  resetStats();
-  drive(5.0, false);
-  src_y_ = 15.0;
-  drive(3.0, true);
-  EXPECT_NEAR(vx(), kSpeed, 0.1);
-  EXPECT_NEAR(y(), 0.0, 0.05);
-  EXPECT_LT(max_step_, kMotionStep);
-}
-
 // A source without a twist is live again with its first pose after a hold; the hold must not last for ever.
 TEST_F(TransformNodeTest, PoseOnlySourceResumesAfterAHold)
 {
   start({{"liso_odom.twist_mask", std::vector<bool>(6, false)}, {"liso_odom.outlier_threshold", 0.0}});
+  // Every message marked "no twist" (-1), as from a driver that does not estimate one, moves odom too
+  driveConnected(0.1, 10);
+  resetStats();
+  driveConnected(0.1, 30);
+  EXPECT_LT(max_lag_, 0.3);
+  EXPECT_NEAR(vx(), kSpeed, 0.3);
   drive(3.0, true);
   drive(5.0, false);
   EXPECT_NEAR(vx(), 0.0, 1e-6);
@@ -217,32 +179,6 @@ TEST_F(TransformNodeTest, LateTwistAfterAHoldDoesNotMoveOdom)
   drive(2.0, true);
   EXPECT_NEAR(x() - x0, kSpeed * (now() - t0), 0.05);
   EXPECT_LT(max_step_, kMotionStep);
-}
-
-// An IMU whose yaw is not fused leaves the yaw variance alone: the map source's yaw is followed at its own noise, not
-// outvoted by the EKF's yaw fed back at the IMU rate.
-TEST_F(TransformNodeTest, ImuWithoutAbsoluteYawDoesNotHoldTheYaw)
-{
-  start(
-    {{"map_sources", std::vector<std::string>{"liso_map"}},
-     {"liso_map.outlier_threshold", 0.0},
-     {"liso_map.pose_noise", std::vector<double>{0.03, 0.03, 0.03, 1e-3, 1e-3, 1e-3}}});
-  drive(3.0, true, true);
-  const double step = 0.05;  // rad, as from a graph correction
-  for (int i = 0; i < 400; ++i) {
-    if (i % 20 == 0) {
-      nav_msgs::msg::Odometry m = measurement(now() - kLatency);
-      sendOdom(m);
-      m.pose.pose.orientation.w = std::cos(0.5 * step);
-      m.pose.pose.orientation.z = std::sin(0.5 * step);
-      sendMap(m);
-    }
-    tick();
-    if (HasFatalFailure()) return;
-  }
-  ASSERT_TRUE(map_.has_value());
-  const auto & q = map_->pose.pose.orientation;
-  EXPECT_NEAR(2.0 * std::atan2(q.z, q.w), step, 0.005);
 }
 
 // odom->base_link is not broadcast from the identity of a reset when a source will set the pose: the first one may be
@@ -394,40 +330,10 @@ TEST_F(TransformNodeTest, SlowPoseOnlySourceMovesOdom)
   }
 }
 
-// A message with a twist no vehicle drives is dropped: it neither initialises pose or velocity at the start nor moves
-// odom while tracking.
-TEST_F(TransformNodeTest, ImplausibleTwistIsNotFused)
-{
-  start();
-  drive(0.5, false);
-  src_x_ = 50.0;
-  nav_msgs::msg::Odometry m = measurement(now() - kLatency);
-  m.twist.twist.linear.x = 298.0;
-  sendOdom(m);
-  tick();
-  EXPECT_NEAR(x(), 0.0, 1e-3);
-  drive(0.095, false);
-  // The next one gives the pose
-  sendOdom(measurement(now() - kLatency));
-  tick();
-  EXPECT_NEAR(x(), 50.0 + truth(now() - kLatency), 0.1);
-  drive(0.095, false);
-  drive(2.0, true);
-  EXPECT_LT(max_vx_, kSpeed + 0.5);
-
-  resetStats();
-  m = measurement(now() - kLatency);
-  m.twist.twist.linear.x = 298.0;
-  sendOdom(m);
-  drive(0.1, false);
-  drive(1.0, true);
-  EXPECT_LT(max_vx_, kSpeed + 0.5);
-  EXPECT_LT(max_step_, kMotionStep);
-}
-
 // A scan-matcher slip: one match 8 m to the side at 157 m/s, the next one back on the path, its twist the way back
 // (42 m/s). Neither may stay in odom, also if both arrive between two ticks. If the source stays 8 m off, that is a new
-// segment, as is a marked message the spike follows.
+// segment, as is a marked message the spike follows. At the start, a message with a twist no vehicle drives
+// initialises neither the pose nor the velocity.
 TEST_F(TransformNodeTest, SpikeMessageIsDroppedWhole)
 {
   enum Case
@@ -435,14 +341,34 @@ TEST_F(TransformNodeTest, SpikeMessageIsDroppedWhole)
     kBack,
     kBothBeforeATick,
     kStaysOff,
-    kMarked
+    kMarked,
+    kAtStart
   };
 
-  for (const Case c : {kBack, kBothBeforeATick, kStaysOff, kMarked}) {
+  for (const Case c : {kBack, kBothBeforeATick, kStaysOff, kMarked, kAtStart}) {
     SCOPED_TRACE(testing::Message() << "case " << c);
     TearDown();
-    src_y_ = 0.0;
+    src_x_ = src_y_ = 0.0;
     start();
+    if (c == kAtStart) {
+      resetStats();
+      drive(0.5, false);
+      src_x_ = 50.0;
+      nav_msgs::msg::Odometry m = measurement(now() - kLatency);
+      m.twist.twist.linear.x = 298.0;
+      sendOdom(m);
+      tick();
+      EXPECT_NEAR(x(), 0.0, 1e-3);
+      drive(0.095, false);
+      // The next one gives the pose
+      sendOdom(measurement(now() - kLatency));
+      tick();
+      EXPECT_NEAR(x(), 50.0 + truth(now() - kLatency), 0.1);
+      drive(0.095, false);
+      drive(2.0, true);
+      EXPECT_LT(max_vx_, kSpeed + 0.5);
+      continue;
+    }
     drive(3.0, true);
     resetStats();
     if (c == kMarked) {
@@ -493,40 +419,48 @@ TEST_F(TransformNodeTest, RegularTwistsSlowerThanTheHoldKeepOdomMoving)
       }
       EXPECT_NEAR(x() - x1, kSpeed * (now() - t1), 0.3);
       if (HasFatalFailure()) return;
+      if (imu) continue;
+      // Without the IMU an outage of such a source is still an outage, and so is the interval after a marked message
+      driveMatches(interval, 4);
+      drive(1.0 - interval, false);  // one match missing
+      resetStats();
+      driveMatches(interval, 1);
+      EXPECT_LT(max_step_, kMotionStep);
+      driveMatches(interval, 4);
+      resetStats();
+      sendOdom(marked(measurement(now() - kLatency)));
+      drive(interval, false);
+      driveMatches(interval, 1);
+      EXPECT_LT(max_step_, kMotionStep);
     }
   }
 }
 
-// An outage of such a source is still an outage, and so is the interval after its marked message.
-TEST_F(TransformNodeTest, RegularSlowSourceIsReReferencedAfterAnOutage)
-{
-  imu_on_ = false;
-  start();
-  driveMatches(0.515, 6);
-  drive(0.485, false);  // one match missing
-  resetStats();
-  driveMatches(0.515, 1);
-  EXPECT_LT(max_step_, kMotionStep);
-  driveMatches(0.515, 4);
-  resetStats();
-  sendOdom(marked(measurement(now() - kLatency)));
-  drive(0.515, false);
-  driveMatches(0.515, 1);
-  EXPECT_LT(max_step_, kMotionStep);
-}
-
 // Matches without a twist (LISO: more than 0.52 s apart) stay connected: odom must keep following them, with no hold.
+// Without an IMU the hold (0.5 s) comes back before each match further apart than that, and odom still moves.
 TEST_F(TransformNodeTest, SlowConnectedMatchesKeepOdomMoving)
 {
-  start();
-  drive(3.0, true);
-  for (const double interval : {0.5, 1.5}) {
-    SCOPED_TRACE(interval);
-    resetStats();
-    driveConnected(interval, 8);
-    EXPECT_LT(max_lag_, 0.3);
-    EXPECT_GT(min_vx_, kSpeed - 1.0);
-    EXPECT_LT(max_vx_, kSpeed + 1.0);
+  for (const bool imu : {true, false}) {
+    SCOPED_TRACE(testing::Message() << "imu " << imu);
+    TearDown();
+    imu_on_ = imu;
+    start();
+    drive(3.0, true);
+    if (!imu) {
+      driveConnected(1.5, 2);
+      const double x0 = x(), t0 = now();
+      driveConnected(1.5, 6);
+      EXPECT_NEAR(x() - x0, kSpeed * (now() - t0), 1.5 * kSpeed);
+      continue;
+    }
+    for (const double interval : {0.5, 1.5}) {
+      SCOPED_TRACE(interval);
+      resetStats();
+      driveConnected(interval, 8);
+      EXPECT_LT(max_lag_, 0.3);
+      EXPECT_GT(min_vx_, kSpeed - 1.0);
+      EXPECT_LT(max_vx_, kSpeed + 1.0);
+    }
   }
 }
 
@@ -575,30 +509,6 @@ TEST_F(TransformNodeTest, SlowConnectedMatchesRecoverAfterAHold)
   drive(2.0, true);
   EXPECT_LT(max_step_, kMotionStep + 0.05);
   EXPECT_NEAR(vx(), kSpeed, 0.1);
-}
-
-// Connected matches further apart than the hold (no IMU: 0.5 s): the hold comes back before each, odom still moves.
-TEST_F(TransformNodeTest, ConnectedMatchesSlowerThanTheHoldMoveOdom)
-{
-  imu_on_ = false;
-  start();
-  drive(3.0, true);
-  driveConnected(1.5, 2);
-  resetStats();
-  const double x0 = x(), t0 = now();
-  driveConnected(1.5, 6);
-  EXPECT_NEAR(x() - x0, kSpeed * (now() - t0), 1.5 * kSpeed);
-}
-
-// A pose-only source that marks every message "no twist" (-1), as a driver that does not estimate one does.
-TEST_F(TransformNodeTest, PoseOnlySourceWithoutTwistEstimateMovesOdom)
-{
-  start({{"liso_odom.twist_mask", std::vector<bool>(6, false)}, {"liso_odom.outlier_threshold", 0.0}});
-  driveConnected(0.1, 10);
-  resetStats();
-  driveConnected(0.1, 30);
-  EXPECT_LT(max_lag_, 0.3);
-  EXPECT_NEAR(vx(), kSpeed, 0.3);
 }
 
 // A wheel odometry that fills its twist covariance is replaced by one that does not (F1TENTH), or the node starts

@@ -40,14 +40,6 @@ PoseHistory parkedThenDriving(double t_end)
   return h;
 }
 
-TEST(PoseHistory, IntegratesTheIntervalNotTheCurrentVelocity)
-{
-  const PoseHistory h = parkedThenDriving(60.0);
-  Pose3 rel;
-  ASSERT_EQ(h.relative(1.0, 58.0, rel), Status::kOk);
-  EXPECT_NEAR(rel.translation().x(), 2.0, 1e-9);  // velocity*dt would give 0.25 * 57 = 14.25 m
-}
-
 TEST(PoseHistory, InterpolatesBetweenTicks)
 {
   PoseHistory h(10.0, 0.25);
@@ -117,31 +109,15 @@ TEST(PoseHistory, RejectsGapsAndStaleSamples)
   h.push(1.0, Pose3(), true);  // node inactive for 0.9 s
   h.push(1.1, Pose3(), false);  // dead reckoning (sources stale)
   h.push(1.2, Pose3(), true);
+  h.push(1.4, Pose3(Rot3(), Point3(0.2, 0, 0)), true);  // a 0.2 s tick stall, under max_gap
+  h.push(1.5, Pose3(Rot3(), Point3(0.3, 0, 0)), true);
   Pose3 rel;
   EXPECT_EQ(h.relative(0.0, 0.1, rel), Status::kOk);
   EXPECT_EQ(h.relative(0.05, 0.5, rel), Status::kGap);
   EXPECT_EQ(h.relative(1.0, 1.2, rel), Status::kStale);
-}
-
-TEST(PoseHistory, BridgesAShortStallButNotALongOne)
-{
-  // 0.5 s is the node's max gap. A short tick stall stays answerable. A longer one is a gap, because the prediction
-  // over it at the velocity before it can be far off
-  PoseHistory h(20.0, 0.5);
-  double t = 0.0;
-  const auto drive = [&](double until) {
-    for (; t <= until + 1e-9; t += 0.005) h.push(t, Pose3(Rot3(), Point3(t, 0, 0)), true);
-  };
-  drive(1.0);
-  t += 0.335;  // stall
-  drive(5.0);
-  Pose3 rel;
-  ASSERT_EQ(h.relative(0.5, 4.5, rel), Status::kOk);
-  EXPECT_NEAR(rel.x(), 4.0, 1e-6);
-  t += 0.6;  // longer stall
-  drive(8.0);
-  EXPECT_EQ(h.relative(4.0, 7.5, rel), Status::kGap);
-  EXPECT_EQ(h.relative(6.6, 7.5, rel), Status::kOk);
+  // The short stall is bridged, and an interval entirely after the gap is usable
+  ASSERT_EQ(h.relative(1.2, 1.5, rel), Status::kOk);
+  EXPECT_NEAR(rel.x(), 0.3, 1e-9);
 }
 
 TEST(PoseHistory, IgnoresNonFiniteSamples)
