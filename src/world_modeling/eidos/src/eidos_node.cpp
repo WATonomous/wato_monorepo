@@ -266,6 +266,7 @@ void EidosNode::beginTracking(const gtsam::Pose3 & initial_pose)
   initial_pose_pub_->publish(initial);
 
   graph_optimizer_.reset();
+  has_prior_ = false;
   state_.store(SlamState::TRACKING, std::memory_order_release);
 
   for (auto & plugin : registry_.factor_plugins) {
@@ -367,7 +368,8 @@ void EidosNode::handleTracking(double timestamp)
     }
 
     // First state ever: add PriorFactor
-    if (graph_optimizer_.getNextStateIndex() == 1) {
+    if (!has_prior_) {
+      has_prior_ = true;
       auto & cov = graph_optimizer_.getPriorPoseCov();
       if (cov.size() >= 6) {
         auto noise = gtsam::noiseModel::Diagonal::Variances(
@@ -401,11 +403,13 @@ void EidosNode::handleTracking(double timestamp)
   }
 
   // Track latest state for cross-plugin bridging
-  auto & last = new_states.back();
-  last_state_key_ = last.key;
-  last_state_ts_ = last.ts;
-  last_state_owner_ = last.owner;
-  has_last_state_ = true;
+  if (!new_states.empty()) {
+    auto & last = new_states.back();
+    last_state_key_ = last.key;
+    last_state_ts_ = last.ts;
+    last_state_owner_ = last.owner;
+    has_last_state_ = true;
+  }
 
   RCLCPP_INFO(
     get_logger(),

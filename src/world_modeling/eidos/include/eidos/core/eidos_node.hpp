@@ -218,6 +218,7 @@ private:
   double last_state_ts_{0.0};
   std::string last_state_owner_;
   bool has_last_state_{false};
+  bool has_prior_{false};  ///< the prior on the first state has been added
 
   // ---- Parameters ----
   double slam_rate_;
