@@ -14,7 +14,7 @@ This is an **experiment**: MapAnything's odometry is about 5–7 % per step, aga
    - the first one as soon as tracking begins;
    - then the first time the GPS (`gps_topic`) shows `keyframe_distance` of travel since the previous keyframe, or `keyframe_max_interval` after it, whichever comes first.
 
-   The GPS only times the keyframes; it does not enter this plugin's factors. A keyframe is skipped if a camera has no image within `frame_tolerance` of it; the next frame is tried.
+   The GPS only times the keyframes; it does not enter this plugin's factors. With `keyframe_trigger: camera` no GPS is read: the speed of the last accepted measurement predicts when `keyframe_distance` is covered. A keyframe is skipped if a camera has no image within `frame_tolerance` of it; the next frame is tried.
 2. **Measure.** The pose service returns the rig's motion from the previous keyframe's images to the new one's, and with `cloud.enabled` the new keyframe's points in the rig frame (one per `cloud.voxel`, up to `cloud.max_range` from their camera). One request takes about 0.7 s for two sets of 8 images on an RTX 4090, 3.5 s with the points.
 3. **Check.** A measurement is rejected when fewer than `min_cameras` cameras contributed, or when they disagree by more than `max_trans_spread` / `max_rot_spread`.
 4. **Create.** `produceFactor()` creates the state at the images' time with:
@@ -63,7 +63,7 @@ With `mode: latch` the keyframes are the states another plugin creates, e.g. `Li
 
 An own keyframe is measured before it becomes a state. If another plugin created a newer state while it was being measured, the SLAM loop drops it, and that state is measured instead, so states stay in time order. With `create_without_measurement`, an own keyframe whose measurement failed is still created; `ImuFactor` must then constrain it.
 
-While parked, LISO creates no states but the GPS shows no travel either, so the plugin adds nothing. Without a `gps_topic` it never creates states.
+While parked, LISO creates no states but the GPS shows no travel either, so the plugin adds nothing. Without a `gps_topic` it never creates states, unless `keyframe_trigger` is `camera`: then it measures the motion since the last state every `keyframe_max_interval`, and makes a keyframe once that reaches `fallback_distance`.
 
 **Lidar outages.** The camera worker waits for the lidar to fire past each image's time only while the lidar keeps up; a lidar more than 0.5 s behind the images is taken to be out. Images then go without depth instead of holding up every measurement for 2 s.
 
@@ -87,6 +87,7 @@ On the July 7 2026 drive, see `tools/eidos_regression/README.md` for the configu
 | `send_image_refs` | bool | `false` | Send camera + stamp only, and the images only if the server answers `need_images`. Needs the C++ map_anything node with live frames (`ros2 launch map_anything map_anything.launch.yaml container:=perception_container`); saves the JPEG transfer and decode (about 50 ms per request). |
 | `time_offset` | double | `0.0` | An image was taken at its stamp + this (s). States are created at that time, and lidar depth is moved to it. |
 | `gps_topic` | string | `"/novatel/oem7/fix"` | `sensor_msgs/NavSatFix` timing the keyframes. Empty: by time only. |
+| `keyframe_trigger` | string | `"gps"` | What tells the distance travelled: `gps` (`gps_topic`), or `camera`, the plugin's own measurements (`gps_topic` is then not read; needs `keyframe_max_interval`). |
 | `keyframe_distance` | double | `5.0` | GPS travel between keyframes (m); in latch mode, between own keyframes. |
 | `keyframe_max_interval` | double | `1.0` | Longest time between keyframes (s), e.g. when stopped; in latch mode, between own keyframes. `0`: none (needs `gps_topic`). |
 | `add_factors` | bool | `true` | `false` = shadow mode: create the states, measure and publish, add no factors. |

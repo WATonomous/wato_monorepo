@@ -110,6 +110,7 @@ void MultiViewOdometryFactor::onInitialize()
   node_->declare_parameter(prefix + ".depth.enabled", false);
   node_->declare_parameter(prefix + ".keyframe_distance", keyframe_distance_);
   node_->declare_parameter(prefix + ".keyframe_max_interval", keyframe_max_interval_);
+  node_->declare_parameter(prefix + ".keyframe_trigger", std::string("gps"));
   node_->declare_parameter(prefix + ".add_factors", add_factors_);
   node_->declare_parameter(prefix + ".create_without_measurement", create_without_measurement_);
   node_->declare_parameter(prefix + ".cloud.enabled", true);
@@ -139,6 +140,18 @@ void MultiViewOdometryFactor::onInitialize()
   node_->get_parameter(prefix + ".depth.enabled", depth_enabled);
   node_->get_parameter(prefix + ".keyframe_distance", keyframe_distance_);
   node_->get_parameter(prefix + ".keyframe_max_interval", keyframe_max_interval_);
+  std::string trigger;
+  node_->get_parameter(prefix + ".keyframe_trigger", trigger);
+  if (trigger != "gps" && trigger != "camera") {
+    throw std::invalid_argument(name_ + ": keyframe_trigger must be 'gps' or 'camera', not '" + trigger + "'");
+  }
+  camera_trigger_ = trigger == "camera";
+  if (camera_trigger_) {
+    if (keyframe_max_interval_ <= 0.0) {
+      throw std::invalid_argument(name_ + ": keyframe_trigger 'camera' needs a keyframe_max_interval");
+    }
+    gps_topic.clear();  // the camera's own motion decides; no GPS is read
+  }
   node_->get_parameter(prefix + ".add_factors", add_factors_);
   node_->get_parameter(prefix + ".create_without_measurement", create_without_measurement_);
   node_->get_parameter(prefix + ".cloud.enabled", cloud_request_.enabled);
@@ -175,7 +188,7 @@ void MultiViewOdometryFactor::onInitialize()
   if (mode_ == Mode::kCreate && keyframe_max_interval_ <= 0.0 && gps_topic.empty()) {
     throw std::invalid_argument(name_ + ": needs a gps_topic or a keyframe_max_interval to choose keyframes");
   }
-  if (mode_ == Mode::kLatch && fallback_distance_ > 0.0 && gps_topic.empty()) {
+  if (mode_ == Mode::kLatch && fallback_distance_ > 0.0 && gps_topic.empty() && !camera_trigger_) {
     RCLCPP_WARN(
       node_->get_logger(),
       "[%s] latch mode without a gps_topic: fallback keyframes (fallback_distance) are never created",
@@ -207,7 +220,9 @@ void MultiViewOdometryFactor::onInitialize()
       "create_without_measurement=%d, cloud=%d, lidar depth=%d, camera time offset %.3f s, bias states=%d)",
       name_.c_str(),
       keyframe_distance_,
-      gps_topic.empty() ? "(no GPS)" : gps_topic.c_str(),
+      camera_trigger_     ? "the camera's own motion"
+      : gps_topic.empty() ? "(no GPS)"
+                          : gps_topic.c_str(),
       keyframe_max_interval_,
       add_factors_,
       create_without_measurement_,
@@ -223,7 +238,9 @@ void MultiViewOdometryFactor::onInitialize()
       "offset %.3f s, bias states=%d)",
       name_.c_str(),
       fallback_distance_,
-      gps_topic.empty() ? "(no GPS: never)" : gps_topic.c_str(),
+      camera_trigger_     ? "the camera's own motion"
+      : gps_topic.empty() ? "(no GPS: never)"
+                          : gps_topic.c_str(),
       keyframe_distance_,
       keyframe_max_interval_,
       add_factors_,
@@ -314,6 +331,11 @@ std::optional<double> MultiViewOdometryFactor::nextKeyframeTime(
 {
   const double limit =
     max_interval > 0.0 ? std::max(after + max_interval, not_before) : std::numeric_limits<double>::infinity();
+  if (camera_trigger_) {
+    // The time the last measured speed takes to cover the distance
+    const double t = camera_speed_ > 0.0 ? after + distance / camera_speed_ : limit;
+    return std::max(std::min(t, limit), not_before);
+  }
   std::lock_guard<std::mutex> lock(gps_mtx_);
   // GPS position at `after` (the first fix after it if none is before)
   std::optional<Eigen::Vector2d> start;
@@ -397,9 +419,12 @@ std::optional<VisualPoseEstimate> MultiViewOdometryFactor::measure(
   ++counters_.measured;
   if (!check(*estimate, reject)) {
     ++counters_.rejected;
-  } else if (estimate->cloud && estimate->cloud->width > 0) {
-    cloud_out = pcl::make_shared<pcl::PointCloud<pcl::PointXYZRGB>>();
-    pcl::fromROSMsg(*estimate->cloud, *cloud_out);
+  } else {
+    if (b.stamp > a.stamp) camera_speed_ = estimate->a_from_b.translation().norm() / (b.stamp - a.stamp);
+    if (estimate->cloud && estimate->cloud->width > 0) {
+      cloud_out = pcl::make_shared<pcl::PointCloud<pcl::PointXYZRGB>>();
+      pcl::fromROSMsg(*estimate->cloud, *cloud_out);
+    }
   }
   estimate->cloud.reset();  // kept in cloud_out
   return estimate;
@@ -412,6 +437,7 @@ void MultiViewOdometryFactor::workLoop()
     if (restart_.exchange(false)) {
       anchor_.reset();
       anchor_depth_.clear();
+      camera_speed_ = 0.0;
       not_before = 0.0;
     }
     if (!tracking_) {
@@ -491,6 +517,7 @@ void MultiViewOdometryFactor::latchLoop()
       anchor_depth_.clear();
       anchor_key_.reset();
       anchor_own_ = false;
+      camera_speed_ = 0.0;
       not_before = 0.0;
     }
     if (!tracking_) {
@@ -574,9 +601,13 @@ void MultiViewOdometryFactor::latchLoop()
       sleepMs(10);
       continue;
     }
-    const auto t = anchor_own_
-                     ? nextKeyframeTime(anchor_->stamp, not_before, keyframe_distance_, keyframe_max_interval_)
-                     : nextKeyframeTime(anchor_->stamp, not_before, fallback_distance_, 0.0);
+    // keyframe_trigger camera: a look every keyframe_max_interval, which becomes a state once the
+    // measured motion since the anchor reaches fallback_distance.
+    const bool probing = camera_trigger_ && !anchor_own_;
+    const std::optional<double> t =
+      probing       ? std::max(anchor_->stamp + keyframe_max_interval_, not_before)
+      : anchor_own_ ? nextKeyframeTime(anchor_->stamp, not_before, keyframe_distance_, keyframe_max_interval_)
+                    : nextKeyframeTime(anchor_->stamp, not_before, fallback_distance_, 0.0);
     if (!t || !keyframes_->covers(*t)) {
       sleepMs(10);
       continue;
@@ -594,6 +625,13 @@ void MultiViewOdometryFactor::latchLoop()
     cloud.enabled = cloud.enabled && counters_.keyframes % static_cast<std::size_t>(cloud_every_n_) == 0;
     proposal.keyframe.estimate =
       measure(*anchor_, anchor_depth_, *frames, depth, cloud, proposal.keyframe.reject, proposal.keyframe.cloud);
+    if (
+      probing && (!proposal.keyframe.estimate || !proposal.keyframe.reject.empty() ||
+                  proposal.keyframe.estimate->a_from_b.translation().norm() < fallback_distance_))
+    {
+      not_before = frames->stamp + keyframe_max_interval_;
+      continue;
+    }
     if (proposal.keyframe.estimate) {
       // The new state is at its images' time; only the anchor end needs moving.
       proposal.keyframe.estimate->a_from_b =

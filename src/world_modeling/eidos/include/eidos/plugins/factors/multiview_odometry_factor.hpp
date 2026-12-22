@@ -182,7 +182,8 @@ private:
    *
    * The first GPS fix at least `distance` from where the vehicle was at `after`, or `max_interval`
    * after it (0: never), whichever comes first, and not before `not_before`. nullopt while neither
-   * is known yet.
+   * is known yet. With keyframe_trigger camera the time the last measured speed needs for `distance`
+   * replaces the GPS (worker thread only).
    */
   std::optional<double> nextKeyframeTime(double after, double not_before, double distance, double max_interval) const;
 
@@ -255,6 +256,7 @@ private:
   std::optional<gtsam::Key> anchor_key_;  ///< worker thread only (latch mode): the previous keyframe's state
   double anchor_stamp_ = 0.0;  ///< worker thread only (latch mode): its time
   bool anchor_own_ = false;  ///< worker thread only (latch mode): a fallback keyframe of this plugin
+  double camera_speed_ = 0.0;  ///< worker thread only: m/s of the last accepted measurement (0: none yet)
   std::unique_ptr<LidarDepth> depth_;  ///< null unless depth.enabled
 
   // ---- Shared between the worker and the SLAM loop (guarded by ready_mtx_) ----
@@ -294,6 +296,7 @@ private:
   double time_offset_ = 0.0;  ///< s: an image was taken at its stamp + time_offset
   double keyframe_distance_ = 5.0;
   double keyframe_max_interval_ = 1.0;
+  bool camera_trigger_ = false;  ///< keyframes by the camera's own measured motion instead of GPS travel
   double fallback_distance_ = 10.0;  ///< latch mode: GPS travel without states before creating (0: never)
   double max_frame_wait_ = 0.5;  ///< latch mode: s a silent camera may delay measuring a state
   bool add_factors_ = true;
