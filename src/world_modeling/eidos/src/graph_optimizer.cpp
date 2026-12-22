@@ -30,24 +30,31 @@ GraphOptimizer::GraphOptimizer()
 }
 
 void GraphOptimizer::configure(
-  rclcpp::Logger logger, double relinearize_threshold, int relinearize_skip, const std::vector<double> & prior_pose_cov)
+  rclcpp::Logger logger,
+  double relinearize_threshold,
+  int relinearize_skip,
+  const std::vector<double> & prior_pose_cov,
+  bool use_qr)
 {
   logger_ = logger;
   relinearize_threshold_ = relinearize_threshold;
   relinearize_skip_ = relinearize_skip;
   prior_pose_cov_ = prior_pose_cov;
+  use_qr_ = use_qr;
 
   gtsam::ISAM2Params params;
   params.relinearizeThreshold = relinearize_threshold_;
   params.relinearizeSkip = relinearize_skip_;
+  if (use_qr_) params.factorization = gtsam::ISAM2Params::QR;
   isam_ = std::make_unique<gtsam::ISAM2>(params);
   current_estimate_ = gtsam::Values();
 
   RCLCPP_INFO(
     logger_,
-    "\033[36m[GraphOptimizer]\033[0m Configured (relinearize_threshold=%.4f, relinearize_skip=%d)",
+    "\033[36m[GraphOptimizer]\033[0m Configured (relinearize_threshold=%.4f, relinearize_skip=%d, %s)",
     relinearize_threshold,
-    relinearize_skip);
+    relinearize_skip,
+    use_qr_ ? "QR" : "Cholesky");
 }
 
 void GraphOptimizer::reset()
@@ -55,6 +62,7 @@ void GraphOptimizer::reset()
   gtsam::ISAM2Params params;
   params.relinearizeThreshold = relinearize_threshold_;
   params.relinearizeSkip = relinearize_skip_;
+  if (use_qr_) params.factorization = gtsam::ISAM2Params::QR;
   isam_ = std::make_unique<gtsam::ISAM2>(params);
   current_estimate_ = gtsam::Values();
 

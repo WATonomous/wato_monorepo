@@ -67,6 +67,7 @@ EidosNode::CallbackReturn EidosNode::on_configure(const rclcpp_lifecycle::State 
   // ISAM2 + prior params (read as locals, passed to GraphOptimizer::configure)
   declare_parameter("isam2.relinearize_threshold", 0.1);
   declare_parameter("isam2.relinearize_skip", 1);
+  declare_parameter("isam2.factorization", std::string("cholesky"));  // or "qr"
   declare_parameter("isam2.update_iterations", 2);
   declare_parameter("isam2.correction_iterations", 5);
   declare_parameter("isam2.loop_closure_iterations", 20);
@@ -105,7 +106,13 @@ EidosNode::CallbackReturn EidosNode::on_configure(const rclcpp_lifecycle::State 
   get_parameter("isam2.relinearize_threshold", relinearize_threshold);
   get_parameter("isam2.relinearize_skip", relinearize_skip);
   get_parameter("prior.pose_cov", prior_pose_cov);
-  graph_optimizer_.configure(get_logger(), relinearize_threshold, relinearize_skip, prior_pose_cov);
+  const std::string factorization = get_parameter("isam2.factorization").as_string();
+  if (factorization != "cholesky" && factorization != "qr") {
+    RCLCPP_ERROR(get_logger(), "isam2.factorization is '%s', not 'cholesky' or 'qr'", factorization.c_str());
+    return CallbackReturn::FAILURE;
+  }
+  graph_optimizer_.configure(
+    get_logger(), relinearize_threshold, relinearize_skip, prior_pose_cov, factorization == "qr");
   map_manager_.configure(get_logger());
 
   // Iteration counts (owned by the node, passed to optimizer per call)

@@ -108,6 +108,7 @@ The following are the base parameters for Eidos. These are no plugin-specific.
 | `isam2.loop_closure_iterations` | `20` | (not set) | Extra iterations when loop closure is detected |
 | `isam2.relinearize_threshold` | `0.01` | `0.01` | Variable relinearization threshold |
 | `isam2.relinearize_skip` | `1` | `1` | Steps between relinearization checks |
+| `isam2.factorization` | `"cholesky"` | `"cholesky"` | `cholesky`, or `qr`: slower, but numerically safer |
 
 ### Prior
 
