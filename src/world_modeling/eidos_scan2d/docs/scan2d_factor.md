@@ -68,10 +68,10 @@ Do not turn anti-aliasing on without the coarse covariance and with a 9 m² gate
 ## Differences from slam_toolbox
 
 - **Back end.** Eidos' ISAM2, updated every SLAM tick. slam_toolbox solves with Ceres after a loop closure only.
-- **Sequential match.** The second search at the window border, the wider covariance there and the fallback to the prediction are new. Karto takes every match as it is.
+- **Sequential match.** The second search at the window border, the wider covariance there and the fallback to the prediction are not in slam_toolbox, which takes every match as it is.
 - **Loop closures.** Huber kernel on loop edges by default (slam_toolbox has none), and the options above. A match that cannot be linked leaves the pose unchanged.
 - **Extra factors.** Other Eidos factor plugins can add constraints to the same states.
-- **Reading order.** Scans from lasers that are mounted upside down or publish a negative `angle_increment` are put in counter-clockwise order, which the culling of back-facing surfaces needs.
+- **Reading order.** Scans from lasers that are mounted upside down or publish a negative `angle_increment` are put in counter-clockwise order, because the culling of back-facing surfaces needs that order.
 
 ## Results
 

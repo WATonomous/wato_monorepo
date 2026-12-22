@@ -2,52 +2,52 @@
 
 Dual-EKF multi-source odometry fusion and TF broadcasting for ROS 2.
 
-`eidos_transform` runs as a standalone lifecycle node, separate from eidos SLAM. It maintains two independent EKF instances -- a **local EKF** operating in the odom frame and a **global EKF** operating in the map frame -- fuses configurable measurement sources into each, broadcasts the resulting TF tree, and publishes a fused odometry topic.
+`eidos_transform` is a lifecycle node of its own, separate from the Eidos SLAM node. It runs two EKFs, a **local EKF** in the odom frame and a **global EKF** in the map frame. It fuses the configured measurement sources into each, broadcasts the TF tree, and publishes the fused odometry.
 
 ## Architecture
 
 ### Dual-EKF design
 
-The node follows a robot_localization-style dual-EKF architecture:
+The node uses two EKFs, as robot_localization does:
 
-- **Local EKF (odom frame):** Fuses `odom_sources` only. Produces a smooth, continuous `odom -> base_link` transform and the published `/odom` topic. This EKF never receives map-frame corrections, so it remains jitter-free.
-- **Global EKF (map frame):** Fuses `odom_sources` (same data as the local EKF) plus `map_sources` (e.g. SLAM pose, GPS corrections). Used solely to derive the `map -> odom` transform.
+- The **local EKF** (odom frame) fuses `odom_sources` only. It gives the continuous `odom -> base_link` transform and the `topics.odom` output (`transform/odometry`). It never receives map-frame corrections, so `odom -> base_link` does not jump.
+- The **global EKF** (map frame) fuses `odom_sources` (the same data as the local EKF) plus `map_sources`, such as the SLAM pose. It is used only to compute `map -> odom`.
 
-Both EKFs are the same pluginlib-loaded model (e.g. `HolonomicEKF`), instantiated twice with separate parameter namespaces (`holonomic_ekf` for local, `holonomic_ekf_global` for global).
+Both EKFs are instances of the same pluginlib model, such as `HolonomicEKF`, with separate parameter namespaces: `holonomic_ekf` for the local one and `holonomic_ekf_global` for the global one.
 
 ### map -> odom computation
 
-The `map -> odom` transform is computed directly from the two EKF poses without any TF lookup:
+The `map -> odom` transform comes from the two EKF poses, without a TF lookup:
 
 ```
 map_to_odom = global_ekf_pose * inverse(local_ekf_pose)
 ```
 
-Both EKFs are updated in the same tick, so the local EKF pose used here is exactly the `odom -> base_link` that was just broadcast. This eliminates timestamp-matching issues entirely.
+Both EKFs are updated in the same tick, so the local EKF pose used here is exactly the `odom -> base_link` that was just broadcast, and no timestamps need to be matched.
 
 ### Rewind-replay for delayed measurements
 
-Map-frame sources (e.g. SLAM) often arrive with latency. The global EKF handles this with a rewind-replay mechanism:
+Map-frame sources such as SLAM arrive late. The global EKF rewinds and replays:
 
 1. Every tick (and after each replayed measurement), a `StateSnapshot` of the global EKF is saved to a history bounded by `history_window` seconds.
-2. When a measurement arrives stamped at or before the latest snapshot, the algorithm finds the latest snapshot before that timestamp. Measurements older than the whole window are dropped with a throttled warning.
+2. When a measurement arrives stamped at or before the latest snapshot, the node finds the latest snapshot before that timestamp. Measurements older than the whole window are dropped with a throttled warning.
 3. The global EKF is restored to that snapshot.
 4. All measurements from that point forward (including the delayed one) are sorted by time and replayed with predict steps between them.
 5. Snapshots are rebuilt during replay and a final predict brings the EKF to the current time.
 
-This only applies to the global EKF. The local EKF fuses each measurement when it arrives, without rewinding, which would make `odom -> base_link` jump. It compensates the latency instead: a pose stamped `L` seconds ago (up to 1 s) is compared with the state moved back by the EKF's own motion over `L` and then carried forward to now. Otherwise `odom -> base_link` would lag by speed x `L`.
+Only the global EKF rewinds. The local EKF fuses each measurement when it arrives, because a rewind would make `odom -> base_link` jump. It compensates the latency instead: a pose stamped `L` seconds ago (up to 1 s) is compared with the state moved back by the EKF's own motion over `L` and then carried forward to now. Otherwise `odom -> base_link` would lag by speed x `L`.
 
-Twists are fused as current. A twist that is a pose difference (LISO: the motion since its previous scan divided by the interval) is really the velocity at the middle of that interval, and would pull the estimate back under acceleration (0.45 m/s at 10 Hz, 0.1 s latency and 3 m/s^2 braking). Set `twist_interval_mean: true` for such a source.
+Twists are fused as current. A twist that is a pose difference (LISO: the motion since its previous scan divided by the interval) is the velocity at the middle of that interval. Fused as current, it pulls the estimate back under acceleration: 0.45 m/s at 10 Hz, 0.1 s latency and 3 m/s^2 braking. Set `twist_interval_mean: true` for such a source.
 
 A message that repeats the previous one is ignored. One with the same stamp but another value replaces the earlier one in the global EKF.
 
 ### When sources stop
 
-Both EKFs are constant-velocity models, so without measurements they would drive on forever.
+Both EKFs are constant-velocity models, so without measurements they would extrapolate the last velocity without end.
 
 - The angular velocity is held at zero once nothing has observed the rotation for `odom_source_timeout`.
-- The linear velocity is held at zero once nothing has observed the translation for `odom_source_timeout`, or, while an IMU is live, for `dead_reckoning_timeout`. The IMU carries the vehicle through short stalls of the odometry front end.
-- The TF keeps being broadcast, standing still. A warning is logged once per outage.
+- The linear velocity is held at zero once nothing has observed the translation for `odom_source_timeout`, or, while an IMU is live, for `dead_reckoning_timeout`. The IMU keeps the estimate moving through short stalls of the odometry front end.
+- The TF is still broadcast, with the vehicle standing still. A warning is logged once per outage.
 
 A source with a twist should be faster than `odom_source_timeout`, or the distance driven during each hold is lost. For a source close to that limit the hold waits up to 1.2 times the timeout.
 
@@ -75,7 +75,7 @@ A twist and covariance that are all zero count as `-1` if the source has filled 
 
 ### When map -> odom is broadcast
 
-`map -> odom` is only broadcast while the map pose is trustworthy, so that TF consumers notice a lost localization:
+`map -> odom` is broadcast only while the map pose is current, so that TF consumers notice a lost localization:
 
 - It **starts** with the first map pose fused while the velocity is known from a twist, at the latest with the second map pose.
 - It **stops** when no map pose stamped within the last `map_source_timeout` seconds has arrived for that long, after a tick stall of more than 1 s, or briefly after a stall longer than `odom_source_timeout`.
@@ -101,12 +101,12 @@ If ROS time jumps back by more than 1 s (bag loop or seek, simulator reset), bot
 
 ### Measurement sources
 
-Sources are configured as a unified `MeasurementSource` struct supporting two types via the `type` field:
+Each source has a `type`:
 
-- **`type: "odom"`** -- subscribes to a `nav_msgs/Odometry` topic. Provides 6-DOF pose and 6-DOF twist, each independently masked and with per-DOF noise. Pose masks select axes of the error in the body frame. If no rotation (or no translation) is fused, that part of the message is ignored.
-- **`type: "imu"`** -- subscribes to a `sensor_msgs/Imu` topic. Provides angular velocity, orientation, and optionally linear acceleration with gravity compensation and accelerometer bias estimation.
+- `type: "odom"` subscribes to a `nav_msgs/Odometry` topic. It gives a 6-DOF pose and a 6-DOF twist, each with its own mask and per-DOF noise. Pose masks select axes of the error in the body frame. If no rotation (or no translation) is fused, that part of the message is ignored.
+- `type: "imu"` subscribes to a `sensor_msgs/Imu` topic. It gives the angular velocity, the orientation, and optionally the linear acceleration, with gravity removal and accelerometer bias estimation.
 
-Sources are assigned to EKFs by which list they appear in:
+The list a source is in decides which EKFs fuse it:
 
 | List | Local EKF | Global EKF |
 |---|---|---|
@@ -115,18 +115,18 @@ Sources are assigned to EKFs by which list they appear in:
 
 ### IMU source processing
 
-When an IMU source is fused:
+An IMU source is fused in four parts:
 
-1. **Frame rotation:** The `imu_frame -> base_link` static TF is looked up once and cached. All IMU measurements are rotated into the base link frame before fusion. Until the TF is available the IMU is not fused.
-2. **Angular velocity:** Fused as a twist update (rotation DOFs only) using `updateTwist`.
-3. **Orientation:** The IMU quaternion is converted to a rotation matrix, combined with the IMU-to-base rotation, and fused as a pose update (rotation DOFs only) using `updatePose`. The current EKF translation is preserved so `Logmap` only sees rotation error. Only roll and pitch are fused unless `use_absolute_yaw` is set, because an INS reports an absolute heading while the odom frame starts at yaw 0. The global EKF takes them only if it removes gravity itself (`use_linear_acceleration` without `gravity_compensated`); otherwise they come from the map poses, which must therefore fuse rotation. An odom source that also fuses rotation must report a gravity-aligned odom frame; if it does not, set `use_orientation: false`.
-4. **Linear acceleration** (optional): Gravity is removed using the EKF's current orientation estimate (unless `gravity_compensated` is true). The raw reading is expected to follow REP-145: +g upwards at rest. The centripetal acceleration at the IMU's mounting position is removed too. The result is passed to `updateAcceleration`, which subtracts the estimated bias and integrates it into the velocity.
+1. **Frame rotation.** The `imu_frame -> base_link` static TF is looked up once and cached. All IMU measurements are rotated into the base link frame before fusion. Until the TF is available, the IMU is not fused.
+2. **Angular velocity.** Fused as a twist update of the rotation DOFs with `updateTwist`.
+3. **Orientation.** The IMU quaternion, combined with the IMU-to-base rotation, is fused as a pose update of the rotation DOFs with `updatePose`. The measurement keeps the EKF's current translation, so `Logmap` sees only the rotation error. Only roll and pitch are fused unless `use_absolute_yaw` is set, because an INS reports an absolute heading while the odom frame starts at yaw 0. The global EKF takes them only if it removes gravity itself (`use_linear_acceleration` without `gravity_compensated`); otherwise they come from the map poses, which must therefore fuse rotation. An odom source that also fuses rotation must report a gravity-aligned odom frame; if it does not, set `use_orientation: false`.
+4. **Linear acceleration** (optional). Gravity is removed with the EKF's current orientation estimate, unless `gravity_compensated` is true. The raw reading is expected to follow REP-145: +g upwards at rest. The centripetal acceleration at the IMU's mounting position is removed too. The result is passed to `updateAcceleration`, which subtracts the estimated bias and integrates it into the velocity.
 
 ### Data flow
 
 ```
-odom_sources (wheel odom, LiDAR odom, IMU) --> [Local EKF]  --> odom->base_link TF + /odom topic
-odom_sources + map_sources (SLAM, GPS)      --> [Global EKF] --> map->odom TF + map_odometry, map_valid
+odom_sources (wheel odom, LiDAR odom, IMU) --> [Local EKF]  --> odom->base_link TF + transform/odometry
+odom_sources + map_sources (SLAM)           --> [Global EKF] --> map->odom TF + map_odometry, map_valid
 UTM transform                               --> [broadcast]  --> utm->map static TF
 ```
 
@@ -197,7 +197,7 @@ The HolonomicEKF plugin reads process noise under `<ekf.name>.process_noise`:
 
 ### Odom sources (both EKFs)
 
-Sources are listed by name in `odom_sources`, then each name gets its own parameter block. These are fed to the local EKF, and their frame-independent parts (twist, IMU rates and acceleration) to the global EKF. All noise lists are standard deviations; a wrong length, or a non-positive value on an axis the source fuses, fails `configure`.
+`odom_sources` lists the sources by name, and each name has its own parameter block. The local EKF fuses them, and the global EKF fuses their frame-independent parts (twist, IMU rates and acceleration). All noise lists are standard deviations; a wrong length, or a non-positive value on an axis the source fuses, fails `configure`.
 
 #### Odom-type source
 
@@ -266,7 +266,7 @@ imu_raw:
 
 ### Map sources (global EKF only)
 
-Sources listed in `map_sources` are fed to the global EKF only. They use the same parameter format as odom sources (both odom-type and imu-type are supported). Map sources support rewind-replay for delayed measurements.
+Only the global EKF fuses the sources in `map_sources`, with rewind-replay for late measurements. They take the same parameters as odom sources, of either type.
 
 List **one map-frame pose source**. A front end's pose (`liso/odometry`, `scan2d_factor/odometry`) and the optimised pose (`slam/odometry`) disagree after every graph correction until the front end re-anchors, so fusing both makes `map -> odom` jump back and forth. The shipped SLAM configs use the front end's.
 
@@ -285,7 +285,7 @@ liso_map:
 
 ## TF tree
 
-The node broadcasts the following transforms:
+The node broadcasts these transforms:
 
 | Parent | Child | Type | Condition |
 |---|---|---|---|
@@ -322,14 +322,14 @@ When a SLAM session starts without a GPS anchor, `gps_factor` sends a message wi
 **Type:** `eidos_msgs/srv/PredictRelativeTransform`
 
 **Request:**
-- `float64 timestamp_from` -- start time (seconds)
-- `float64 timestamp_to` -- end time (seconds)
+- `float64 timestamp_from`: start time (seconds)
+- `float64 timestamp_to`: end time (seconds)
 
 **Response:**
-- `geometry_msgs/Pose relative_pose` -- predicted relative motion
-- `bool success` -- false if the motion cannot be given (see below)
-- `float64[36] covariance` -- uncertainty of `relative_pose`, row-major `[x, y, z, rot_x, rot_y, rot_z]` about the axes of the frame at `timestamp_from`; zeros if the EKF plugin reports no pose covariance
-- `string message` -- why `success` is false (empty on success)
+- `geometry_msgs/Pose relative_pose`: predicted relative motion
+- `bool success`: false if the motion cannot be given (see below)
+- `float64[36] covariance`: uncertainty of `relative_pose`, row-major `[x, y, z, rot_x, rot_y, rot_z]` about the axes of the frame at `timestamp_from`; zeros if the EKF plugin reports no pose covariance
+- `string message`: why `success` is false (empty on success)
 
 The service returns the motion the local EKF estimated between two times, `T(timestamp_from)^-1 * T(timestamp_to)`, interpolated from its pose history. If the local EKF also fuses the SLAM front end's odometry, the answer is not independent of that front end.
 

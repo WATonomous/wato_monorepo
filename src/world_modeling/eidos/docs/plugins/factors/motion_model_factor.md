@@ -4,27 +4,24 @@
 **Base class:** `eidos::FactorPlugin`
 **Header:** `include/eidos/plugins/factors/motion_model_factor.hpp`
 
-## Purpose
-
 Adds a `BetweenFactor<Pose3>` between every pair of consecutive SLAM states, whichever
 plugin created them.
 
-It does not subscribe to any sensor data. Instead, it calls `eidos_transform`'s
-`PredictRelativeTransform` service, which answers with the motion its local EKF estimated
-between the two timestamps.
+It subscribes to no sensor data. It calls `eidos_transform`'s `PredictRelativeTransform`
+service, which answers with the motion its local EKF estimated between the two timestamps.
 
 **The EKF must not use the state creator's odometry.** If it fuses LISO (`liso_odom` in
 `odom_sources`), the same motion enters the graph twice and a LISO slide is reinforced instead
 of corrected. The plugin cannot check this. Feed the EKF from other sources, e.g. wheel
 odometry and gyro.
 
-No shipped configuration loads the plugin. On our small indoor car the wheels helped more in
-LISO's guess (`liso_factor.guess.odom_topic`) than here. Do not use them for both.
+No shipped configuration loads the plugin. On the F1TENTH car the wheel odometry helped more in
+LISO's guess (`liso_factor.guess.odom_topic`) than here. Do not use it for both.
 
-## How It Works
+## How it works
 
-MotionModelFactor implements `latchFactor()` (not `produceFactor()`) -- it never creates
-new states, only attaches constraints to states created by other plugins.
+MotionModelFactor implements `latchFactor()`, not `produceFactor()`. It never creates states. It
+only attaches factors to states that other plugins created.
 
 On each call to `latchFactor(key, timestamp)`:
 
@@ -36,8 +33,8 @@ On each call to `latchFactor(key, timestamp)`:
 5. Otherwise add the `BetweenFactor<Pose3>`. Its sigmas grow with the distance driven `d`:
    `sigma + sigma_per_m * d`. Compare them with the state creator's (LISO: 0.1 m per keyframe).
 
-A robust kernel cannot tell which of two disagreeing factors is wrong; it only weakens its own.
-Turn it on where this motion source is the one that fails (wheel slip). GTSAM compares
+A robust kernel cannot tell which of two disagreeing factors is wrong. It only weakens its own.
+Turn it on where this motion source is the one that fails, such as wheels that slip. GTSAM compares
 `robust_k` with the norm of the 6-D whitened error, which is about 2.3 for a correct factor, so
 values below 3 weaken correct factors too.
 
@@ -60,7 +57,7 @@ values below 3 weaken correct factors too.
 
 Malformed sigmas fail configure.
 
-## Configuration Example
+## Configuration example
 
 ```yaml
 # eidos_node
@@ -90,22 +87,10 @@ wheel_odom:
 
 ## Relationship to eidos_transform
 
-This plugin depends on `eidos_transform` being running. If the predict service is not
-available, or does not answer within `predict_timeout`, the plugin logs a warning and skips
-the factor for that state pair. No crash occurs -- the graph simply lacks a between-factor.
+The plugin needs a running `eidos_transform`. If the predict service is not available, or does
+not answer within `predict_timeout`, the plugin logs a warning and adds no factor for that pair
+of states.
 
 The service answers from a history of the EKF's poses (`predict_history`, 120 s by default).
 It refuses when a timestamp lies outside that history, or when the history has a gap or stale
 sources inside the interval. Long intervals that it covers (parked, stop-and-go) get a factor.
-
-## Differences from the Old Motion Model
-
-The old `MotionModelPlugin` (now removed from eidos) was a separate plugin type that:
-- Ran inside eidos at 500 Hz for smooth TF prediction
-- Was called directly by TransformManager for EKF fusion
-- Provided `predict()` and `getBetweenFactor()` methods
-
-The new `MotionModelFactor` is a standard `FactorPlugin` that:
-- Runs at the SLAM tick rate (not 500 Hz)
-- Delegates prediction to `eidos_transform` via a ROS service call
-- Only produces `BetweenFactor<Pose3>` for the graph -- no TF involvement

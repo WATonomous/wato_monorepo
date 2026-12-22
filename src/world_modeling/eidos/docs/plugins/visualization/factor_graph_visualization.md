@@ -14,7 +14,7 @@ Nothing is published while nobody subscribes.
 
 ## Only changes are sent
 
-States and edges are list markers, one per range of 64 state indices; an edge belongs to the range of its newer state. Each publish carries only the markers that changed since the last one, so a growing graph mostly re-sends the newest range. Moves of at most a tenth of `state_scale` per axis do not count as a change.
+States and edges are list markers, one per range of 64 state indices; an edge belongs to the range of its newer state. Each publish carries only the markers that changed since the last one, so a growing graph mostly sends the newest range again. Moves of at most a tenth of `state_scale` per axis do not count as a change.
 
 The whole graph is sent on the first publish after activation, when a subscriber joins, and every `full_refresh_period` seconds (for viewers that joined behind an existing subscription, such as a Foxglove bridge, or missed a message). A full message takes about 0.13 kB per state without labels.
 
@@ -31,6 +31,6 @@ The whole graph is sent on the first publish after activation, when a subscriber
 | `window_radius` | double | `50.0` | Radius (m) of the window. Must be > 0, otherwise `"full"` is used. |
 | `show_labels` | bool | `false` | Draw a text label per state and per GPS state. Each label is a marker of its own, which slows RViz down on long runs: use it with `"windowed"`. |
 
-## Mapping vs Localization
+## Mapping vs localization
 
-Only loaded in mapping mode. In localization mode, no new factors are added to the graph, so factor graph visualization is not useful and is omitted from the plugin list.
+Loaded in mapping only. Localization adds no factors to the graph, so the localization configs leave this plugin out.

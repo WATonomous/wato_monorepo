@@ -4,7 +4,7 @@
 **Type:** Factor (sources recorded in `latchFactor`, closures delivered from `produceFactor`)
 **XML:** `factor_plugins.xml`
 
-Detects loop closures: it searches for keyframes that are close in space but far apart in time and travel, and verifies them with GICP. 3D clouds are registered against a submap, flat 2D-scan clouds scan against scan.
+Detects loop closures. It searches for keyframes that are close in space but far apart in time and travel, and verifies them with GICP. A 3D cloud is registered against a submap, a flat 2D-scan cloud against single scans.
 
 ## How it runs
 
@@ -25,7 +25,7 @@ One registration cannot reject a place that looks like the true one (repeated co
 
 ## Scan-pair verification (flat 2D scans)
 
-Against a submap of many keyframes a 2D scan finds neighbours anywhere along a corridor, so GICP confirms a guess that is metres off. One scan overlaps one other scan tightly only when both were taken from nearly the same pose. So for flat clouds:
+Against a submap of many keyframes, a 2D scan finds neighbours anywhere along a corridor, so GICP confirms a guess that is metres off. One scan overlaps one other scan tightly only when both were taken from nearly the same pose. So for flat clouds:
 
 1. The source is registered against every target keyframe alone, from the odometry guess and from "the source is at this keyframe" (`scan_pair_start_offset`, `scan_pair_start_yaw`: 10 starts). A result counts if it puts the source within `scan_pair_max_distance` of that keyframe.
 2. The keyframe with the highest `scan_overlap` is chosen. It must pass the gates above (except the two information gates), then `min_scan_overlap`, and must have no rival (`rival_overlap_ratio`).
@@ -38,7 +38,7 @@ Limits: only revisits in the same direction close, because a scanner with a limi
 
 ## Closures along a revisit
 
-Every keyframe of a revisit that has a candidate is registered, and every accepted closure is added. Neighbouring closures share target keyframes, so their errors are correlated, while the graph treats them as independent. Two options reduce this at the cost of accuracy:
+Every keyframe of a revisit that has a candidate is registered, and every accepted closure is added. Neighbouring closures share target keyframes, so their errors are correlated, while the graph treats them as independent. Two options reduce this, at the cost of accuracy:
 
 - `min_closure_spacing` skips sources that are within that much travel of the last accepted closure. Use it where the odometry drifts metres onto look-alike places, so that a wrong match does not arrive as a cluster (F1TENTH config: `-1`).
 - `correlated_noise_inflation` multiplies `loop_closure_cov` by `(1 + rho) / (1 - rho)`, at most x19. `rho` is the number of target keyframes shared with the previous accepted closure, divided by the geometric mean of the two target sizes. It is 0 when the two sources are more than `search_path_diff` of travel apart. Use it when the closure covariances themselves matter, for example for fusion with GPS.
@@ -97,10 +97,6 @@ The GICP Hessian is not used as a covariance. It comes from small_gicp's regular
 | `pointcloud_from` | string | `""` | MapManager data key for PCL point clouds (fallback source). |
 | `gicp_pointcloud_from` | string | `""` | MapManager data key for small_gicp point clouds (preferred source). |
 
-## Notes
+## Mapping vs localization
 
-- Only runs while in TRACKING state.
-
-## Mapping vs Localization
-
-This plugin is **only loaded in mapping mode**. It is not listed in the localization config's `factor_plugins` list. In localization mode, no new factors are added to the graph, so loop closure detection is not needed.
+The plugin runs only in TRACKING, and only the mapping configs load it. Localization adds no factors to the graph, so it needs no loop closures.

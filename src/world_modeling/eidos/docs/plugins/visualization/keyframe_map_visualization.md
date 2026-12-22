@@ -3,7 +3,7 @@
 **Class:** `eidos::KeyframeMapVisualization`
 **XML:** `visualization_plugins.xml`
 
-Publishes a composite point cloud map by transforming stored keyframe body-frame clouds into world frame using current optimized poses. Supports two modes: `"accumulate"` builds up the map over time (with a configurable skip factor to reduce density), and `"windowed"` only publishes clouds within a spatial radius of the latest keyframe.
+Publishes a point cloud map: each stored keyframe cloud, transformed from the body frame to the map frame with the keyframe's optimized pose. `"accumulate"` mode draws the whole map, with every Nth keyframe (`accumulate.skip_factor`). `"windowed"` mode draws only the keyframes within `windowed.radius` of the latest keyframe.
 
 ## Parameters
 
@@ -25,6 +25,6 @@ Publishes a composite point cloud map by transforming stored keyframe body-frame
 - Windowed mode needs the newest keyframe in the optimized graph, so it shows nothing in localization.
 - When the store is cleared or replaced (map load, new session), the cache is dropped and, if nothing is left to show, an empty cloud is published.
 
-## Mapping vs Localization
+## Mapping vs localization
 
-Loaded in both modes. In **mapping** mode, it visualizes the growing map using optimized keyframe poses from ISAM2. In **localization** mode, factor plugins typically have `add_factors: false`, so no new keyframes are added to the graph and no ISAM2 optimization runs. The visualization uses the prior map's stored keyframe poses to render the loaded map. If the prior map has keyframes with stored point clouds, the full map is visible from activation.
+Loaded in both modes. In **mapping** it draws the growing map with the optimized keyframe poses from ISAM2. In **localization** the factor plugins have `add_factors: false`, so the graph gets no new keyframes and ISAM2 does not run. The plugin then draws the prior map with its stored keyframe poses, from activation on.

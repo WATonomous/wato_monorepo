@@ -1,4 +1,4 @@
-# Eidos: Academic Foundations and Implementation-Paper Scaffold
+# Eidos: academic foundations and implementation-paper outline
 
 **Status:** working document for a systems/implementation paper on Eidos, the plugin-based
 LiDAR-inertial SLAM and localization system in the WATonomous monorepo
@@ -27,7 +27,7 @@ The single sentence that positions the paper:
 > graph* an external, interchangeable input.
 
 Everything below is cross-checked against the Eidos source and against the deployed
-configuration files, so the comparison numbers are the ones the system actually runs with, not
+configuration files, so the comparison numbers are the ones the system runs with, not
 the header defaults.
 
 ---
@@ -90,7 +90,7 @@ Concretely, the work sets out to:
    unary global-position constraints from GNSS, inertial constraints from preintegrated IMU, and
    loop-closure constraints. Then demonstrate it expresses one LIO-SAM does not have, a
    dead-reckoned motion-model constraint sourced from a separate ROS node over a service call,
-   as evidence that the interface is genuinely open rather than a refactor of a known list.
+   as evidence that the interface is open and not a refactor of a known list.
 
 3. **Unify mapping and localization.** Following RTAB-Map's mapping-then-localization mode
    switch, show that the two are parameterizations of one plugin set rather than two code paths,
@@ -177,15 +177,15 @@ The two ISAM2 knobs Eidos exposes map onto the theory:
 | `relinearize_threshold` | 0.01 | Tangent-space delta above which a variable's linearization point is recomputed. |
 | `relinearize_skip` | 1 | Updates that may elapse before relinearization is considered. |
 
-Eidos additionally varies the *number* of update iterations by event class: a nominal count per
+Eidos also varies the *number* of update iterations by event class: a nominal count per
 cycle, more when a GNSS correction enters, more again when a loop closure enters. This responds
 to a real property of incremental optimization. A loop closure displaces the linearization point
 far enough that one Gauss-Newton step on the old linearization is a poor approximation. Neither
 source paper describes such a policy explicitly, so presenting it as a deliberate,
-event-conditioned convergence schedule is a small but genuine reportable.
+event-conditioned convergence schedule is a small result worth reporting.
 
-Also note that marginal covariances come from the Bayes tree rather than from inverting an
-information matrix, and that Eidos treats failure to recover them as non-fatal.
+Marginal covariances come from the Bayes tree, not from inverting an information matrix, and
+Eidos treats a failure to recover them as non-fatal.
 
 ### 3.4 The factor vocabulary, stated formally
 
@@ -219,7 +219,7 @@ $(\Delta \tilde{R}_{ij}, \Delta \tilde{v}_{ij}, \Delta \tilde{p}_{ij})$ independ
 linearization point, so relinearization does not force reintegration. LIO-SAM reproduces these as
 its Eqs. 7 to 9.
 
-**This is where Eidos and LIO-SAM genuinely diverge, and the paper must say so plainly.**
+**This is where Eidos and LIO-SAM diverge, and the paper must say so plainly.**
 LIO-SAM's state vector is
 
 $$\mathbf{x} = [\,\mathbf{R}^{\mathsf{T}},\; \mathbf{p}^{\mathsf{T}},\; \mathbf{v}^{\mathsf{T}},\; \mathbf{b}^{\mathsf{T}}\,]^{\mathsf{T}}$$
@@ -261,7 +261,7 @@ while its odometry sources were stale). The noise grows with the distance driven
 odometry factor's (`rot_sigma` + `rot_sigma_per_m`$\,|t|$, `trans_sigma` + `trans_sigma_per_m`$\,|t|$),
 or, opt-in (`use_service_covariance`), is the covariance the EKF's motion model accumulated over
 the interval. This has no counterpart in either source paper, and it is the best single piece of evidence that the plugin
-interface is genuinely open: the constraint originates in a *different ROS node*, arrives over a
+interface is open: the constraint originates in a *different ROS node*, arrives over a
 service call, and enters the graph through exactly the same interface as a LiDAR constraint.
 Lead with this example when defending the contribution.
 
@@ -285,7 +285,7 @@ plane-to-plane formulation is what makes GICP robust to the sparse, anisotropic 
 spinning LiDAR. Cite Segal et al. for GICP, Besl and McKay for the ICP ancestor, and Koide's
 `small_gicp` for the parallel implementation Eidos links, with VGICP for the voxelization lineage.
 
-Note that LIO-SAM explicitly acknowledges ICP and GICP as usable alternatives and says it chose
+LIO-SAM names ICP and GICP as usable alternatives and says it chose
 LOAM features "due to its computational efficiency and robustness in various challenging
 environments." Eidos makes the opposite trade, buying dense-cloud robustness with parallel GICP
 rather than feature sparsity. Say so directly; it is a defensible engineering choice given a
@@ -309,7 +309,7 @@ Three further registration design points in Eidos:
 3. **Gravity-aligned initialization.** Tracking does not begin until the IMU has been observed
    stationary for a configured number of samples, at which point averaged orientation quaternions,
    hemisphere-corrected before averaging, yield a roll and pitch initial attitude. Yaw is left at
-   zero because a consumer-grade IMU does not observe it reliably. Note that LIO-SAM reports LIOM
+   zero because a consumer-grade IMU does not observe it reliably. LIO-SAM reports LIOM
    failing entirely on its Rotation dataset because it inherits visual-inertial initialization
    sensitivity. Initialization robustness is a real differentiator and worth measuring.
 
@@ -332,7 +332,7 @@ Deployed parameters side by side:
 | Neighbors forming the candidate submap | m = 12 either side | up to 15, collected by graph BFS within 25 m |
 | Verification | scan matching, world frame | GICP, candidate body frame, inlier ratio at least 0.3 |
 
-Two Eidos implementation choices here are genuinely interesting and belong in the paper.
+Two Eidos implementation choices here belong in the paper.
 
 - **The source cloud is deliberately not a submap.** The candidate side is an assembled submap;
   the source side is the raw body-frame scan. The reason, recorded in the code, is that if both
@@ -350,7 +350,7 @@ Two Eidos implementation choices here are genuinely interesting and belong in th
   point about ORB-SLAM2 performing graph optimization in a separate thread to protect tracking
   frame rate.
 
-**State the risk honestly, and note that one source paper already solved it.** Eidos adds
+**State the risk, and say that one source paper already solved it.** Eidos adds
 loop-closure constraints with a diagonal Gaussian noise model inside a Huber M-estimator by default
 (`robust_kernel`, `robust_k` 1.345 sigmas), which bounds how far a single false positive pulls but
 does not remove it. RTAB-Map goes further with a mechanism Eidos could adopt almost verbatim: after optimization, if a link's transformation has changed by
@@ -391,7 +391,7 @@ deliberate policy, not LIO-SAM's covariance gate.
 **Elevation handling is a direct response to a problem LIO-SAM documents.** LIO-SAM reports GPS
 altitude errors "approaching 100 m in our tests" and notes that loop closure is especially valuable
 for correcting altitude drift when GPS is the only absolute sensor. Eidos can disable elevation
-entirely by inflating $\sigma_z$ to a very large value rather than by defining a separate
+entirely by inflating $\sigma_z$ to a large value rather than by defining a separate
 two-dimensional factor type, keeping one factor type where a naive implementation needs two. Cite
 LIO-SAM's altitude finding as the motivation; it turns an implementation trick into a
 literature-grounded design decision.
@@ -400,14 +400,14 @@ literature-grounded design decision.
 
 Eidos does not broadcast transforms or fuse odometry. A separate node runs two EKF instances of
 the same pluginlib-loaded model: a local filter in the odom frame fusing only smooth sources, and
-a global filter additionally fusing map-frame corrections. The correction is computed directly as
+a global filter that also fuses map-frame corrections. The correction is computed directly as
 
 $$T_{\text{map}}^{\text{odom}} = T_{\text{map}}^{\text{base}} \big(T_{\text{odom}}^{\text{base}}\big)^{-1}$$
 
 from both filter states in the same tick, sidestepping timestamp matching between a transform
 lookup and a filter output.
 
-Cite Moore and Stouch for the dual-filter pattern. Note that RTAB-Map publishes the same
+Cite Moore and Stouch for the dual-filter pattern. RTAB-Map publishes the same
 `map` to `odom` correction and cites the same `robot_localization` package for multi-source
 odometry fusion, so this is the established ROS convention rather than an Eidos invention. What
 Eidos adds is **rewind-and-replay** for delayed map-frame measurements: snapshots of the global
@@ -571,21 +571,21 @@ the paper.
 
 ```mermaid
 flowchart TB
-    subgraph CFG["Configuration surface — data, not code"]
+    subgraph CFG["Configuration: data, not code"]
         YAML["<b>eidos.yaml</b><br/>factor_plugins[] · relocalization_plugins[] · visualization_plugins[]<br/>one parameter block per named instance"]
         XML["<b>pluginlib manifests</b><br/>plugin type → shared object"]
     end
 
     YAML -- "instance name → plugin type" --> PR
     XML --> PR
-    PR["<b>PluginRegistry</b> — one ClassLoader per interface<br/>createSharedInstance · initialize(node, tf, callback group, MapManager, …)"]
+    PR["<b>PluginRegistry</b>: one ClassLoader per interface<br/>createSharedInstance · initialize(node, tf, callback group, MapManager, …)"]
 
     PR ==> FP
     PR ==> RP
     PR ==> VP
 
-    FP["<b>FactorPlugin</b> — produce / latch constraints<br/>LisoFactor <i>(state creator)</i> · GpsFactor · ImuFactor<br/>EuclideanDistanceLoopClosureFactor · MotionModelFactor<br/><i>… any future factor</i>"]
-    RP["<b>RelocalizationPlugin</b> — first to succeed wins<br/>GpsIcpRelocalization · BnbVoxelRelocalization <i>(GNSS-free)</i><br/><i>… any future relocalizer</i>"]
+    FP["<b>FactorPlugin</b>: produce / latch constraints<br/>LisoFactor <i>(state creator)</i> · GpsFactor · ImuFactor<br/>EuclideanDistanceLoopClosureFactor · MotionModelFactor<br/><i>… any future factor</i>"]
+    RP["<b>RelocalizationPlugin</b>: first to succeed wins<br/>GpsIcpRelocalization · BnbVoxelRelocalization <i>(GNSS-free)</i><br/><i>… any future relocalizer</i>"]
 
     ROS(["ROS 2 sensor topics"]) -. "every instance owns its own subscriptions" .-> FP
     ROS -.-> RP
@@ -594,7 +594,7 @@ flowchart TB
     FP -- "produceFactor · latchFactor" --> TICK
     RP -- "tryRelocalize(t)" --> SEQ
 
-    subgraph CORE["Sensor-agnostic core — identical in every configuration"]
+    subgraph CORE["Sensor-agnostic core: identical in every configuration"]
         SEQ["<b>InitSequencer</b><br/>WARMING_UP → RELOCALIZING → TRACKING"] --> TICK["<b>EidosNode</b><br/>SLAM tick"]
         TICK --> OPT["<b>GraphOptimizer</b><br/>iSAM2 over the Bayes tree"]
         OPT --> MM["<b>MapManager</b><br/>keyframe poses · typed payloads · owner provenance"]
@@ -602,8 +602,8 @@ flowchart TB
 
     OPT -. "onTrackingBegin · onOptimizationComplete" .-> FP
     MM -. "typed access · registerKeyframeFormat" .-> FP
-    MM --> VP["<b>VisualizationPlugin</b> — read-only, own timer<br/>KeyframeMapVisualization · FactorGraphVisualization<br/><i>… any future renderer</i>"]
-    MM --> FILE[("<b>.map</b> — SQLite<br/>self-describing format table")]
+    MM --> VP["<b>VisualizationPlugin</b>: read-only, own timer<br/>KeyframeMapVisualization · FactorGraphVisualization<br/><i>… any future renderer</i>"]
+    MM --> FILE[("<b>.map</b>: SQLite<br/>self-describing format table")]
 
     classDef core fill:#e8eef7,stroke:#3c5a86
     class SEQ,TICK,OPT,MM core
@@ -630,15 +630,15 @@ message sequence than as prose.
 ```mermaid
 sequenceDiagram
     autonumber
-    participant N as EidosNode — SLAM tick
-    participant P as Factor plugins — whatever the YAML named
-    participant G as GraphOptimizer — iSAM2
+    participant N as EidosNode, SLAM tick
+    participant P as Factor plugins, whatever the YAML named
+    participant G as GraphOptimizer, iSAM2
     participant M as MapManager
 
     N->>P: produceFactor(key, t)
     P-->>N: new state at a sensor timestamp, or empty
     Note over N,P: one state creator (configuration fails with two);<br/>a state nothing connects gets a weak bridge factor
-    N->>P: latchFactor(key, t) — every plugin is offered every new state
+    N->>P: latchFactor(key, t), every plugin is offered every new state
     P-->>N: constraints on that state, plus a loop-closure flag
     Note over P: a GNSS plugin constrains a state<br/>without knowing what created it
     N->>G: factors + initial values
@@ -666,22 +666,22 @@ flowchart LR
     BIN --> M
     BIN --> L
 
-    subgraph M["<b>Mapping</b> — example_slam.yaml"]
+    subgraph M["<b>Mapping</b>: example_slam.yaml"]
         direction TB
-        M1["liso_factor — add_factors: <b>true</b><br/>submap_source: recent_keyframes"]
-        M2["gps_factor — add_factors: <b>true</b>"]
+        M1["liso_factor: add_factors: <b>true</b><br/>submap_source: recent_keyframes"]
+        M2["gps_factor: add_factors: <b>true</b>"]
         M3["euclidean_distance_loop_closure_factor"]
         M4["reloc: <i>none</i>"]
         M5["map.load_path: <i>empty</i> → build from scratch"]
         M6["<b>Graph optimized every cycle</b>"]
     end
 
-    subgraph L["<b>Localization</b> — example_localization.yaml"]
+    subgraph L["<b>Localization</b>: example_localization.yaml"]
         direction TB
-        L1["liso_factor — add_factors: <b>false</b><br/>submap_source: prior_map"]
-        L2["gps_factor — add_factors: <b>false</b> → UTM anchor only"]
-        L3["imu_factor — add_factors: <b>false</b> → odometry only"]
-        L4["reloc: bnb_voxel — <b>GNSS-free</b>"]
+        L1["liso_factor: add_factors: <b>false</b><br/>submap_source: prior_map"]
+        L2["gps_factor: add_factors: <b>false</b> → UTM anchor only"]
+        L3["imu_factor: add_factors: <b>false</b> → odometry only"]
+        L4["reloc: bnb_voxel, <b>GNSS-free</b>"]
         L5["map.load_path: prior .map"]
         L6["<b>No states created, graph bypassed</b><br/>pose = registration + dual EKF"]
     end
@@ -696,7 +696,7 @@ are created and the optimizer is bypassed entirely; the published pose comes fro
 against the prior map, and the dual EKF supplies fusion and smoothing. Localization is the
 configuration in which the estimator collapses to registration plus filtering. That is a stronger
 and more honest claim than asserting that both modes exercise the same graph, and it is the claim
-the figure actually supports.
+the figure supports.
 
 Note also that the relocalization row changes without touching anything else. The GNSS-free
 branch-and-bound relocalizer replaces the GPS-seeded one by editing one list entry, which is the
@@ -750,7 +750,7 @@ is the model to copy for presentation.
 Both source papers supply a protocol, and they differ usefully.
 
 **Metrics.** RTAB-Map uses absolute trajectory error root-mean-square from the TUM benchmark, and
-additionally argues for reporting ATE *maximum*, on the grounds that for autonomous navigation
+also argues for reporting ATE *maximum*, on the grounds that for autonomous navigation
 what matters is how far the estimate can wander before localization recovers. That argument
 applies directly to a road vehicle and the metric is cheap to add. LIO-SAM reports end-to-end
 translation error, appropriate for closed-loop sequences. Report ATE RMSE, ATE max, and relative
@@ -759,7 +759,7 @@ unit distance if you want comparability with the wider literature. Use `evo` and
 
 **Ground truth.** RTK GNSS is the practical option for a vehicle. State antenna lever-arm handling
 and the fix-quality distribution per sequence, because ATE against a degraded RTK solution is not
-ground truth. Note that RTAB-Map had to align ground truth between two sessions by registering
+ground truth. RTAB-Map had to align ground truth between two sessions by registering
 assembled clouds and applying the resulting transform; if you run multi-session comparisons you
 will face the same problem and should describe your solution.
 

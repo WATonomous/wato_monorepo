@@ -4,7 +4,7 @@
 **Type:** Factor (matched in `latchFactor`, delivered by `produceFactor`)
 **XML:** `factor_plugins.xml`
 
-Adds GPS position factors to states that other plugins (e.g. LISO) created.
+Adds GPS position factors to states that another plugin, such as LISO, created.
 
 1. `latchFactor()` matches the fix nearest to the new state (within 0.2 s) and checks it.
 2. The first usable fix makes the **anchor**, the transform from GPS coordinates to the map frame: its yaw is the IMU's true heading minus the state's map heading, and its offset puts the fix on the state's antenna position.
@@ -44,7 +44,7 @@ The anchor and the GPS positions are saved with the map. In localization the anc
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `anchor_frame` | string | `"utm"` | Local frame of new anchors, `utm` or `enu` (see [Anchor formats](#anchor-formats)). Any other value throws at configure. A loaded map keeps its own. |
-| `anchor_refine_distance` | double | `0.0` | If > 0, the anchor from the first fix is provisional. Once the recorded states reach this far (m) from the first one, it is replaced by the rigid motion that best maps the GPS track onto the driven track. This removes heading errors of the IMU and the LiDAR extrinsics and the error of the first fix. No factors are added before that, so a drive shorter than this gets none. A loose link (a state placed at a guess) restarts the recording. A loaded anchor is never refined. |
+| `anchor_refine_distance` | double | `0.0` | If > 0, the anchor from the first fix is provisional. Once the recorded states reach this far (m) from the first one, it is replaced by the rigid motion that best maps the GPS track onto the driven track. This removes the heading errors of the IMU and of the LiDAR extrinsics, and the error of the first fix. No factors are added before that, so a drive shorter than this gets none. A loose link (a state placed at a guess) restarts the recording. A loaded anchor is never refined. |
 
 ### Innovation gate
 
@@ -66,7 +66,7 @@ The anchor and the GPS positions are saved with the map. In localization the anc
 
 The gate compares a fix with the state's predicted antenna position. The variance per axis is `max(sensor variance, gps_cov) + (innovation_drift_ratio * d)^2`, where `d` is the path driven since the last accepted fix, so the gate widens while there is no GPS. The first fix on a prior map is gated too.
 
-- **Long jumps.** While fixes are rejected, `d` stays at its value at the first rejected fix. A GPS jump therefore cannot pass just because it lasts long.
+- **Long jumps.** While fixes are rejected, `d` stays at its value at the first rejected fix, so a GPS jump does not pass the gate by lasting long.
 - **Outages.** More than `max(50 m, innovation_reacquire_distance / 4)` of driving without a fix ends a streak of rejections: the old rejected fixes are dropped and `d` grows by the length of the gap.
 - **Re-acquisition.** If the rejected fixes (at least 3) span `innovation_reacquire_distance` and match the odometry up to one rigid 2D motion, the graph is off, not GPS. They are then added, spaced by `min_radius`. At most 256 are kept, so with states closer than 1.2 m they cannot span 300 m.
 - **Loose links.** When LISO restarts at a guessed pose, the gate is widened by the variance of that link (at most 36 m^2 in sum). A fix is used through the widened gate only if 5 in a row pass it and agree on one offset; it is then used at once, whatever `min_radius` says. A link does not widen the gate if GPS was already being rejected before it.
@@ -113,12 +113,12 @@ Here `<name>` is the plugin's name in the configuration, usually `gps_factor`.
 
 ## Notes
 
-- GPS never creates its own states in the graph; it only latches onto states created by other plugins (e.g. LISO).
+- GPS never creates states. It only latches onto states that other plugins, such as LISO, created.
 - Without a prior map, activation and every tracking start forget the anchor: the map frame it belonged to no longer exists.
 - Queued fixes are kept for 10 s. A warning reports states that are older than that, and one with the reasons appears if 20 states in a row got no usable fix.
 - With the node's `tick_mode: on_data`, `readyForLatch()` waits for a fix at or after the state's time, unless none has arrived for 2 s.
 
-## Mapping vs Localization
+## Mapping vs localization
 
 | Parameter | Mapping | Localization |
 |---|---|---|
@@ -126,6 +126,6 @@ Here `<name>` is the plugin's name in the configuration, usually `gps_factor`.
 | `min_radius` | `5.0` | `200.0` |
 | `consistency.pose_topic` | - | `liso/odometry` |
 
-In **mapping**, GPS adds unary position constraints to the graph at regular intervals (every `min_radius` meters of travel). These constraints prevent drift over long distances and anchor the map to a global coordinate frame.
+In **mapping**, GPS adds a unary position factor every `min_radius` metres of travel. These factors bound the drift and tie the map to the GPS anchor.
 
 In **localization**, GPS does not add factors. The plugin loads the prior map's anchor, publishes the `utm -> map` transform that the world model needs for lanelet maps, and runs the consistency check.

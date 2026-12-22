@@ -4,7 +4,7 @@
 **Type:** Factor (latching via `latchFactor`)
 **XML:** `factor_plugins.xml`
 
-Constrains consecutive states with the motion of any external odometry source that publishes `nav_msgs/Odometry`, such as visual or wheel odometry. For every pair of states created by another plugin (usually LISO) it adds a `BetweenFactor<Pose3>` with the source's motion between the two timestamps.
+Constrains consecutive states with the motion of an external odometry source that publishes `nav_msgs/Odometry`, such as visual or wheel odometry. For every pair of states that another plugin (usually LISO) created, it adds a `BetweenFactor<Pose3>` with the source's motion between the two timestamps.
 
 ## How it works
 
@@ -14,7 +14,7 @@ Constrains consecutive states with the motion of any external odometry source th
    - a gap longer than `max_gap`: the source lost tracking, or
    - a jump: the source reset its frame. A step between two samples is a jump when it is faster than `max_speed` / `max_angular_speed`, or differs from both neighbouring steps by more than `max_jump` / `max_jump_angle`. The second test works at any speed.
 4. **Gate.** The motion is compared with the graph's. The difference is published on `<name>/residual`, and the pair is rejected above `gate_trans` / `gate_rot`.
-5. **Factor.** The sigmas grow with the distance between the states: `sigma + sigma_per_m * d`. A robust kernel limits outliers.
+5. **Factor.** The sigmas grow with the distance between the states: `sigma + sigma_per_m * d`. The robust kernel limits the pull of outliers.
 
 A log line every 10 s counts the pairs by outcome.
 

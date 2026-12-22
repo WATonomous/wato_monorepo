@@ -1,8 +1,8 @@
-# eidos_transform -- Developer Guide
+# eidos_transform developer guide
 
 ## EKFModelPlugin base class
 
-All EKF models inherit from `eidos_transform::EKFModelPlugin` (defined in `include/eidos_transform/ekf_model_plugin.hpp`) and are loaded at runtime via `pluginlib`.
+Every EKF model inherits `eidos_transform::EKFModelPlugin` (`include/eidos_transform/ekf_model_plugin.hpp`) and is loaded at runtime with `pluginlib`.
 
 ### Interface
 
@@ -74,11 +74,11 @@ protected:
 };
 ```
 
-`name_` and `node_` are set before `onInitialize()` is called. Use `node_` to declare and read plugin-specific parameters, access the logger, etc.
+`name_` and `node_` are set before `onInitialize()` is called. Use `node_` for the plugin's parameters and the logger.
 
 ### StateSnapshot
 
-Used by the rewind-replay system. Captures the full EKF state at a point in time:
+The full EKF state at one time, for rewind-replay:
 
 ```cpp
 struct StateSnapshot {
@@ -98,11 +98,11 @@ All 6-element vectors and masks follow the convention:
 [rx, ry, rz, tx, ty, tz]
 ```
 
-Rotation first (Lie algebra), then translation. This matches gtsam's convention.
+Rotation first (Lie algebra), then translation, as in GTSAM.
 
 ## HolonomicEKF
 
-Located in `plugins/holonomic_ekf.hpp` / `src/holonomic_ekf.cpp`.
+In `plugins/holonomic_ekf.hpp` and `src/holonomic_ekf.cpp`.
 
 ### 15-state model
 
@@ -116,7 +116,7 @@ State layout (`kStateDim = 15`):
 
 ### Full 15x15 covariance
 
-The covariance matrix `P_` is a full 15x15 dense matrix (`Eigen::Matrix<double, 15, 15>`). Cross-covariance terms between pose, velocity, and accel bias are maintained and updated by the Kalman gain. This means:
+The covariance `P_` is a dense 15x15 matrix (`Eigen::Matrix<double, 15, 15>`). The Kalman gain updates the cross-covariances between pose, velocity and accel bias, so:
 
 - A pose correction propagates to velocity and bias via cross-covariance.
 - A twist correction propagates to pose and bias via cross-covariance.
@@ -173,7 +173,7 @@ P -= K * P.row(i)
 P = (P + P^T) / 2                                // enforce symmetry
 ```
 
-After each DOF update, the innovation is **recomputed** from the corrected pose (`re-innovation`). This handles nonlinear coupling between rotation and translation -- correcting one DOF changes the innovation for subsequent DOFs.
+After each DOF update, the innovation is **recomputed** from the corrected pose (`re-innovation`), because correcting one DOF changes the innovation of the next ones when rotation and translation are coupled.
 
 The `UpdateOptions` change this as follows (the first also applies to `updateTwist`):
 
@@ -224,7 +224,7 @@ The transport term keeps the centripetal acceleration of a turn out of the later
 
 ### Process noise
 
-Read from `<ekf_name>.process_noise` as a 15-element vector. Stored as the diagonal of `Q_` (15x15 diagonal matrix):
+Read from `<ekf_name>.process_noise` as a 15-element vector and stored as the diagonal of `Q_`:
 
 ```
 [1e-4, 1e-4, 1e-4, 1e-4, 1e-4, 1e-4,   # pose (indices 0..5)
@@ -252,7 +252,7 @@ Sets pose to the given value, velocity to zero, accel bias to zero, and covarian
 
 ## MeasurementSource
 
-Defined in `eidos_transform_node.hpp`. The unified struct supports both odom and IMU sources:
+Defined in `eidos_transform_node.hpp`, for odom and IMU sources:
 
 ```cpp
 struct MeasurementSource {
@@ -299,7 +299,7 @@ struct MeasurementSource {
 
 The header documents the remaining fields, which track outliers, new segments and unset twists.
 
-Sources are configured from the `odom_sources` and `map_sources` parameter lists. The `parseSources` function reads parameters, creates subscriptions, and populates the source vector. Subscriber callbacks store the latest message and set `has_new_data = true` under the sources mutex. The odometry callback also drops messages faster than `kMaxLinearSpeed` and notes new segments, because a message may be replaced before a tick reads it.
+`parseSources` reads the `odom_sources` and `map_sources` lists and their parameters, creates the subscriptions, and fills the source vector. Subscriber callbacks store the latest message and set `has_new_data = true` under the sources mutex. The odometry callback also drops messages faster than `kMaxLinearSpeed` and notes new segments, because a message may be replaced before a tick reads it.
 
 ## MeasurementRecord and measurement history
 
@@ -369,7 +369,7 @@ motion_cov += Ad(pose) * psdPart(P_after - P_before) * Ad(pose)^T
 
 ## Threading model
 
-- **Tick timer:** Runs in its own `MutuallyExclusive` callback group (`tick_callback_group_`). This guarantees the tick loop never runs concurrently with itself.
+- **Tick timer:** Runs in its own `MutuallyExclusive` callback group (`tick_callback_group_`), so two ticks never run at once.
 - **Subscriber callbacks** (odom, IMU, UTM): Run in the default callback group. They acquire `sources_mutex_` to write `latest_odom`/`latest_imu` and set `has_new_data`.
 - **Tick loop:** Acquires `sources_mutex_` while predicting/updating the local EKF and iterating over sources; global EKF work runs outside the lock. All EKF predict/update, TF broadcasting, and odometry publishing happen inside the tick callback, so they are serialized.
 - **PredictRelativeTransform service:** Runs in its own `MutuallyExclusive` callback group (`predict_callback_group_`), so its answer does not queue behind the subscriber callbacks. Acquires `sources_mutex_` to read the local pose history, so it may run concurrently with the tick and the subscribers.
@@ -388,7 +388,7 @@ Key synchronization:
 
 ## Writing a new EKF model plugin
 
-Example: creating an `AckermannEKF`.
+The example creates an `AckermannEKF`.
 
 ### Step 1: Create the header
 
@@ -446,8 +446,8 @@ private:
 namespace eidos_transform {
 
 void AckermannEKF::onInitialize() {
-  // Use node_->declare_parameter / get_parameter for plugin-specific config.
-  // Parameters are namespaced under name_ (e.g., "ackermann_ekf.wheelbase").
+  // Declare parameters with declareParameterOnce() (eidos_transform/parameters.hpp), under name_,
+  // e.g. "ackermann_ekf.wheelbase".
 }
 
 // ... implement all methods ...
@@ -473,21 +473,21 @@ Add the `.cpp` file to the `eidos_transform_plugins` library target.
 
 ### Step 5: Configure
 
-Set `ekf.plugin` and `ekf.name` in the config YAML. Both the local and global EKF will use the same plugin class but with separate instances and parameter namespaces (`<name>` and `<name>_global`).
+Set `ekf.plugin` and `ekf.name` in the config YAML. The local and the global EKF are separate instances of the class, with the parameter namespaces `<name>` and `<name>_global`.
 
-### Important notes for plugin authors
+### Rules for plugin authors
 
 - The node calls `initialize(name, node)` once during `on_configure`, then `activate()`/`deactivate()` on lifecycle transitions.
 - The tick loop calls `predict(dt)` once per tick, then `updatePose`/`updateTwist`/`updateAcceleration` for each source with new data. A replay calls `predict()` additionally, so it must accept any `dt` from 0 to 1 s and must not count ticks.
-- `snapshot()` and `restore()` must capture and restore the complete internal state (pose, velocity, bias, covariance, any other state). The rewind-replay system depends on this for correctness.
-- `updateAcceleration` has a default no-op implementation. Override it only if your model supports acceleration/bias estimation.
-- `accelBias()` has a default that returns zero. Override if your model tracks bias.
+- `snapshot()` and `restore()` must capture and restore the complete internal state: pose, velocity, bias, covariance and anything else. Rewind-replay is wrong otherwise.
+- `updateAcceleration` does nothing by default. Override it only if your model estimates acceleration and bias.
+- `accelBias()` returns zero by default. Override it if your model tracks the bias.
 - No update or `predict` may leave a non-finite state behind. As a backstop the node resets such an EKF.
 - `resetVelocity(mask)` is called every tick while the masked velocity DOFs are stale: the filter must stop extrapolating them.
 
-## Process noise tuning guide
+## Process noise tuning
 
-The 15-element process noise vector controls how fast uncertainty grows during prediction:
+The 15 process noise values set how fast the uncertainty grows in the prediction:
 
 | Indices | States | Effect of increasing | Effect of decreasing |
 |---|---|---|---|
@@ -495,10 +495,10 @@ The 15-element process noise vector controls how fast uncertainty grows during p
 | 6--11 | Velocity (angular, linear) | Velocity estimates change faster in response to measurements | Velocity is more damped, slower to track changes |
 | 12--14 | Accel bias (ax, ay, az) | Bias estimate adapts faster (good for changing bias, risky for noise) | Bias estimate is more stable (good for constant bias) |
 
-General guidelines:
+Starting values:
 
-- **Pose noise** should be small (1e-4 to 1e-3) since the constant-velocity model is reasonable over short time steps.
-- **Velocity noise** should be larger (1e-2 to 1e-1) to allow the EKF to track velocity changes from measurements.
-- **Bias noise** should be very small (1e-6 to 1e-5) since accelerometer bias changes slowly.
-- The local and global EKFs can have different process noise. The global EKF may need higher pose noise to accommodate map-frame corrections arriving at lower rates.
+- **Pose noise** small (1e-4 to 1e-3), because the constant-velocity model holds over short time steps.
+- **Velocity noise** larger (1e-2 to 1e-1), so that the EKF follows velocity changes in the measurements.
+- **Bias noise** very small (1e-6 to 1e-5), because the accelerometer bias changes slowly.
+- The local and global EKFs can have different process noise. The global EKF may need higher pose noise for map-frame corrections that arrive at lower rates.
 - Process noise is scaled by `dt` in the propagation (`P = F*P*F^T + Q*dt`), so the values are per-second rates.
