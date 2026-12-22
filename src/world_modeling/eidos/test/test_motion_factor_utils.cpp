@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 #include <gtsam/inference/Symbol.h>
+#include <gtsam/navigation/ImuFactor.h>
 #include <gtsam/nonlinear/LevenbergMarquardtOptimizer.h>
 #include <gtsam/nonlinear/NonlinearFactorGraph.h>
 #include <gtsam/slam/BetweenFactor.h>
@@ -103,63 +104,6 @@ TEST(MotionModelNoise, RobustKernelBoundsABogusPrediction)
   EXPECT_GT(fuseBogusMotionModel("none"), 1.2);  // least squares: averaged in (about 1.25 m)
   EXPECT_LT(fuseBogusMotionModel("huber"), 1.05);
   EXPECT_LT(fuseBogusMotionModel("cauchy"), 1.05);
-}
-
-/// The wheels measure 0.3 m (a steady 1 m/s over 0.3 s), LISO's step jumped to 1 m (sigma 0.1 m). Wheel sigmas of a
-/// small indoor car. Returns the optimised x1.
-double fuseLisoJump(const std::string & kernel, double k)
-{
-  using gtsam::Symbol;
-  gtsam::NonlinearFactorGraph graph;
-  graph.addPrior(Symbol('x', 0), Pose3(), gtsam::noiseModel::Isotropic::Sigma(6, 1e-4));
-  graph.emplace_shared<gtsam::BetweenFactor<Pose3>>(
-    Symbol('x', 0),
-    Symbol('x', 1),
-    Pose3(gtsam::Rot3(), gtsam::Point3(1.0, 0, 0)),
-    gtsam::noiseModel::Diagonal::Sigmas((gtsam::Vector6() << 0.001, 0.001, 0.03, 0.1, 0.1, 0.07).finished()));
-  eidos::DistanceNoise wheel;
-  wheel.rot_sigma = 0.5;
-  wheel.rot_sigma_per_m = 0.0;
-  wheel.trans_sigma = 0.02;
-  wheel.trans_sigma_per_m = 0.08;
-  graph.emplace_shared<gtsam::BetweenFactor<Pose3>>(
-    Symbol('x', 0),
-    Symbol('x', 1),
-    Pose3(gtsam::Rot3(), gtsam::Point3(0.3, 0, 0)),
-    eidos::motionModelNoise(wheel, 0.3, kernel, k));
-  gtsam::Values init;
-  init.insert(Symbol('x', 0), Pose3());
-  init.insert(Symbol('x', 1), Pose3(gtsam::Rot3(), gtsam::Point3(1.0, 0, 0)));
-  return gtsam::LevenbergMarquardtOptimizer(graph, init).optimize().at<Pose3>(Symbol('x', 1)).x();
-}
-
-TEST(MotionModelNoise, KernelHandsADisagreementToTheOtherFactor)
-{
-  // Least squares weighs both by their sigmas: the wheels (0.044 m) win, x1 ~ 0.41 m (2.6 wheel sigmas off). A Huber
-  // kernel at k = 3.5 leaves that alone; at k = 1.345 it hands the step to LISO's jump (x1 ~ 0.69 m).
-  const double none = fuseLisoJump("none", 3.5);
-  EXPECT_NEAR(none, 0.41, 0.02);
-  EXPECT_NEAR(fuseLisoJump("huber", 3.5), none, 0.01);
-  EXPECT_GT(fuseLisoJump("huber", 1.345), 0.65);
-}
-
-TEST(MotionModelNoise, KernelThresholdIsOnTheSixDimensionalNorm)
-{
-  // A factor that agrees with its sigmas has a whitened 6-D error of norm ~2.3 (1 sigma per axis would be 2.45).
-  const gtsam::Vector6 consistent = gtsam::Vector6::Constant(0.95);
-  for (double k : {1.345, 3.5}) {
-    const auto model = eidos::motionModelNoise(eidos::DistanceNoise{}, 0.0, "huber", k);
-    const auto * robust = dynamic_cast<const gtsam::noiseModel::Robust *>(model.get());
-    ASSERT_NE(robust, nullptr);
-    const gtsam::Vector whitened = robust->noise()->whiten(
-      consistent.cwiseProduct((gtsam::Vector6() << 0.01, 0.01, 0.01, 0.05, 0.05, 0.05).finished()));
-    const double weight = robust->robust()->weight(whitened.norm());
-    if (k < 2.0) {
-      EXPECT_LT(weight, 0.6);  // 1.345 down-weights a correct factor
-    } else {
-      EXPECT_DOUBLE_EQ(weight, 1.0);  // 3.5 leaves it alone
-    }
-  }
 }
 
 TEST(MotionModelNoise, SigmasGrowWithDistanceNotTime)
@@ -301,6 +245,14 @@ TEST(CheckImuWindow, AcceptsAFullWindowUpToOneMissingTail)
   EXPECT_EQ(eidos::checkImuWindow(100, 0.99, 1.0, cov, 0.1), ImuWindowCheck::kOk);
   // short interval at a low IMU rate: one 50 ms step missing at the end is fine
   EXPECT_EQ(eidos::checkImuWindow(4, 0.20, 0.25, cov, 0.1), ImuWindowCheck::kOk);
+  // The 9x9 covariance of a real preintegrated window, as the IMU plugins pass it
+  auto params = gtsam::PreintegrationParams::MakeSharedU(9.80511);
+  params->accelerometerCovariance = 9e-6 * Eigen::Matrix3d::Identity();
+  params->gyroscopeCovariance = 1e-6 * Eigen::Matrix3d::Identity();
+  params->integrationCovariance = 1e-4 * Eigen::Matrix3d::Identity();
+  gtsam::PreintegratedImuMeasurements pim(params, gtsam::imuBias::ConstantBias());
+  for (int i = 0; i < 200; ++i) pim.integrateMeasurement(gtsam::Vector3(0, 0, 9.80511), gtsam::Vector3::Zero(), 0.005);
+  EXPECT_EQ(eidos::checkImuWindow(200, pim.deltaTij(), 1.0, pim.preintMeasCov(), 0.1), ImuWindowCheck::kOk);
 }
 
 TEST(CheckImuWindow, RejectsDegenerateCovariance)

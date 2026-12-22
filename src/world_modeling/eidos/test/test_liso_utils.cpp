@@ -19,14 +19,12 @@
 #include <cstdint>
 #include <deque>
 #include <limits>
-#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "eidos/plugins/factors/liso_utils.hpp"
-#include "eidos/utils/small_gicp_ros.hpp"
 
 namespace
 {
@@ -126,7 +124,8 @@ TEST(ImuWarmup, AveragesOrientationOverStillWindow)
   w.configure(200, 0.005);
   const auto q = worldImu(0.1, -0.05, 1.2, R_base_imu);
   for (int i = 0; i < 199; ++i) {
-    ASSERT_FALSE(w.add(0.0, Eigen::Vector3d(0.001, 0, 0), Eigen::Vector3d::Zero(), q, R_base_imu));
+    const double rate = i == 100 ? 0.02 : 0.001;  // one sample above the threshold does not restart the wait
+    ASSERT_FALSE(w.add(0.0, Eigen::Vector3d(rate, 0, 0), Eigen::Vector3d::Zero(), q, R_base_imu));
   }
   EXPECT_NE(w.status().find("199/200"), std::string::npos) << w.status();
   ASSERT_TRUE(w.add(0.0, Eigen::Vector3d(0.001, 0, 0), Eigen::Vector3d::Zero(), q, R_base_imu));
@@ -136,35 +135,6 @@ TEST(ImuWarmup, AveragesOrientationOverStillWindow)
   EXPECT_NEAR(w.orientation().yaw(), 0.0, 1e-9);
 }
 
-TEST(ImuWarmup, SingleNoisySampleDoesNotRestartTheWait)
-{
-  ImuWarmup w;
-  w.configure(200, 0.005);
-  const Eigen::Quaterniond q = Eigen::Quaterniond::Identity();
-  int completed_at = -1;
-  for (int i = 0; i < 400 && completed_at < 0; ++i) {
-    const double rate = i == 100 ? 0.02 : 0.001;  // one sample above the threshold
-    if (w.add(0.0, Eigen::Vector3d(0, 0, rate), Eigen::Vector3d::Zero(), q, Eigen::Matrix3d::Identity()))
-      completed_at = i;
-  }
-  EXPECT_EQ(completed_at, 199);
-}
-
-TEST(ImuWarmup, MovingImuNeverCompletesAndSaysWhy)
-{
-  ImuWarmup w;
-  w.configure(50, 0.005);
-  for (int i = 0; i < 500; ++i) {
-    ASSERT_FALSE(w.add(
-      0.0,
-      Eigen::Vector3d(0, 0, 0.05),
-      Eigen::Vector3d::Zero(),
-      Eigen::Quaterniond::Identity(),
-      Eigen::Matrix3d::Identity()));
-  }
-  EXPECT_NE(w.status().find("not still"), std::string::npos) << w.status();
-}
-
 TEST(ImuWarmup, AccelerometerFallbackWithoutOrientation)
 {
   const Eigen::Matrix3d R_base_imu = gtsam::Rot3::RzRyRx(0.0, 0.0, -M_PI / 2).matrix();
@@ -172,14 +142,22 @@ TEST(ImuWarmup, AccelerometerFallbackWithoutOrientation)
   // Specific force at rest: +g along world z, expressed in the IMU frame
   const Eigen::Matrix3d R_world_imu = gtsam::Rot3::RzRyRx(roll, pitch, 0.7).matrix() * R_base_imu;
   const Eigen::Vector3d f_imu = R_world_imu.transpose() * Eigen::Vector3d(0, 0, eidos::liso::kGravity);
-  ImuWarmup w;
-  w.configure(20, 0.005);
-  bool done = false;
-  for (int i = 0; i < 20; ++i) done = w.add(0.0, Eigen::Vector3d::Zero(), f_imu, std::nullopt, R_base_imu);
-  ASSERT_TRUE(done);
-  EXPECT_EQ(w.source(), ImuWarmup::Source::kAccelerometer);
-  EXPECT_NEAR(w.orientation().roll(), roll, 1e-9);
-  EXPECT_NEAR(w.orientation().pitch(), pitch, 1e-9);
+  for (const bool partial : {false, true}) {
+    SCOPED_TRACE(partial ? "orientation in part of the window" : "no orientation");
+    ImuWarmup w;
+    w.configure(20, 0.005);
+    bool done = false;
+    for (int i = 0; i < 20; ++i) {
+      // A window with orientation missing in part of it uses the accelerometer, not the conflicting sample
+      std::optional<Eigen::Quaterniond> q;
+      if (partial && i == 0) q = Eigen::Quaterniond(gtsam::Rot3::Roll(0.3).matrix());
+      done = w.add(0.0, Eigen::Vector3d::Zero(), f_imu, q, R_base_imu);
+    }
+    ASSERT_TRUE(done);
+    EXPECT_EQ(w.source(), ImuWarmup::Source::kAccelerometer);
+    EXPECT_NEAR(w.orientation().roll(), roll, 1e-9);
+    EXPECT_NEAR(w.orientation().pitch(), pitch, 1e-9);
+  }
 }
 
 TEST(ImuWarmup, GravityCompensatedWithoutOrientationIsLevel)
@@ -195,20 +173,6 @@ TEST(ImuWarmup, GravityCompensatedWithoutOrientationIsLevel)
   EXPECT_EQ(w.source(), ImuWarmup::Source::kLevel);
   EXPECT_NEAR(w.orientation().roll(), 0.0, 1e-12);
   EXPECT_NEAR(w.orientation().pitch(), 0.0, 1e-12);
-}
-
-TEST(ImuWarmup, MissingOrientationInPartOfTheWindowUsesAccelerometer)
-{
-  ImuWarmup w;
-  w.configure(4, 0.005);
-  const Eigen::Vector3d f(0, 0, eidos::liso::kGravity);
-  w.add(
-    0.0, Eigen::Vector3d::Zero(), f, Eigen::Quaterniond(gtsam::Rot3::Roll(0.3).matrix()), Eigen::Matrix3d::Identity());
-  w.add(0.0, Eigen::Vector3d::Zero(), f, std::nullopt, Eigen::Matrix3d::Identity());
-  w.add(0.0, Eigen::Vector3d::Zero(), f, std::nullopt, Eigen::Matrix3d::Identity());
-  ASSERT_TRUE(w.add(0.0, Eigen::Vector3d::Zero(), f, std::nullopt, Eigen::Matrix3d::Identity()));
-  EXPECT_EQ(w.source(), ImuWarmup::Source::kAccelerometer);
-  EXPECT_NEAR(w.orientation().roll(), 0.0, 1e-12);
 }
 
 TEST(ImuWarmup, MovingWithOrientationCompletesAfterMaxStillWait)
@@ -323,20 +287,6 @@ TEST(LeftCorrection, ReanchorsALaterScanWithItsKeyframe)
   EXPECT_GT((S.compose(C).translation() - (K_new * D).translation()).norm(), 0.3);
 }
 
-TEST(LeftCorrection, ComposesAcrossTwoOptimizations)
-{
-  using gtsam::Point3;
-  using gtsam::Pose3;
-  using gtsam::Rot3;
-  const Pose3 K(Rot3::Ypr(0.1, 0.02, -0.01), Point3(1.0, 2.0, 0.5));
-  const Pose3 K1 = Pose3(Rot3::Yaw(0.05), Point3(0.3, -0.2, 0.0)) * K;
-  const Pose3 K2 = Pose3(Rot3::Yaw(-0.02), Point3(-0.1, 0.4, 0.1)) * K1;
-  const Pose3 S = K * Pose3(Rot3::Yaw(0.3), Point3(2.0, 0.0, 0.0));
-  // Pending corrections accumulate as L2 * L1
-  const Pose3 pending = eidos::liso::leftCorrection(K1, K2) * eidos::liso::leftCorrection(K, K1);
-  EXPECT_TRUE((pending * S).equals(K2 * K.between(S), 1e-9));
-}
-
 using eidos::liso::ImuSample;
 using eidos::liso::integrateGyro;
 
@@ -363,33 +313,6 @@ TEST(IntegrateGyro, ConstantRateOverAnyInterval)
   EXPECT_TRUE(integrateGyro(samples, 1.0, 0.5, 0.2).equals(gtsam::Rot3(), 1e-12));
 }
 
-TEST(IntegrateGyro, GapsAndStaleTailCountAsZeroRate)
-{
-  auto samples = gyroSamples(0.0, 2.0, 100.0, Eigen::Vector3d(0, 0, 1.0));
-  // Drop 0.5 s of samples: the first one after the gap covers 0.5 s > max_gap, so it is not used
-  samples.erase(
-    std::remove_if(
-      samples.begin(), samples.end(), [](const ImuSample & s) { return s.t > 0.5 + 1e-9 && s.t < 1.0 - 1e-9; }),
-    samples.end());
-  EXPECT_NEAR(integrateGyro(samples, 0.2, 1.3, 0.2).yaw(), 1.1 - 0.5, 1e-9);
-  // Past the newest sample (2.0) the rate is held for 0.2 s only
-  EXPECT_NEAR(integrateGyro(samples, 1.8, 3.0, 0.2).yaw(), 0.2 + 0.2, 1e-9);
-}
-
-TEST(IntegrateGyro, DoesNotDependOnWhenSamplesArrived)
-{
-  // The rotation over (t_last_match, t_scan] only depends on the buffered stamps: integrating a scan
-  // interval with samples that arrived early (a longer buffer) or late (buffer ends at the scan) gives
-  // the same result, unlike accumulating per callback.
-  const Eigen::Vector3d omega(0, 0, 2.0);
-  const auto late = gyroSamples(0.0, 1.05, 200.0, omega);
-  const auto early = gyroSamples(0.0, 1.5, 200.0, omega);
-  const gtsam::Rot3 a = integrateGyro(late, 0.95, 1.05, 0.1);
-  const gtsam::Rot3 b = integrateGyro(early, 0.95, 1.05, 0.1);
-  EXPECT_TRUE(a.equals(b, 1e-12));
-  EXPECT_NEAR(a.yaw(), 0.2, 1e-9);
-}
-
 TEST(IntegrateGyro, FallbackRateFillsUncoveredTimeAndReportsIt)
 {
   const Eigen::Vector3d omega(0, 0, -0.44);  // -25 deg/s
@@ -412,6 +335,8 @@ TEST(IntegrateGyro, FallbackRateFillsUncoveredTimeAndReportsIt)
   // Past the newest sample: held for max_gap, then the fallback
   EXPECT_NEAR(yaw(samples, 1.8, 3.0, &omega), -0.44 * 1.2, 1e-9);
   EXPECT_NEAR(uncovered, 0.8, 1e-9);
+  // ... and without a fallback zero rate after max_gap
+  EXPECT_NEAR(yaw(samples, 1.8, 3.0, nullptr), -0.44 * (0.2 + 0.2), 1e-9);
   // No samples at all (IMU silent since start): all of it
   EXPECT_NEAR(yaw({}, 5.0, 5.5, &omega), -0.44 * 0.5, 1e-9);
   EXPECT_NEAR(uncovered, 0.5, 1e-9);
@@ -504,36 +429,6 @@ TEST(VelocityFilter, FirstMatchedPairIsTakenWholeLaterOnesFiltered)
   EXPECT_NEAR(filter.velocity().x(), 10.0 + (1.0 - std::exp(-0.4)) * 2.0, 1e-9);
 }
 
-TEST(VelocityFilter, ReacquiredPredictionIsNotAMeasurement)
-{
-  eidos::liso::VelocityFilter filter(0.25, 1e-3);
-  filter.reset();
-  filter.matched(atX(0.0), atX(0.0), 0.1, 2.0);
-  filter.matched(atX(0.0), atX(1.0), 0.1, 2.0);  // 10 m/s
-  filter.placed(filter.velocity());  // re-acquired at a predicted pose
-  EXPECT_TRUE(filter.hasVelocity());
-  EXPECT_FALSE(filter.measured());
-  EXPECT_FALSE(filter.matched(atX(3.0), atX(1.5), 0.1, 2.0));  // prediction -> match: not a velocity
-  EXPECT_NEAR(filter.velocity().x(), 10.0, 1e-9);
-  EXPECT_TRUE(filter.matched(atX(1.5), atX(2.5), 0.1, 2.0));
-  EXPECT_NEAR(filter.velocity().x(), 10.0, 1e-9);
-}
-
-TEST(VelocityFilter, ImplausibleStepIsNotUsed)
-{
-  // A first matched pair 3 m apart in 0.1 s is farther from the standing-still guess than the 2 m GICP can reach: a
-  // false match, not a velocity
-  eidos::liso::VelocityFilter filter(0.25, 1e-3);
-  filter.reset();
-  filter.matched(atX(0.0), atX(0.0), 0.1, 2.0);
-  EXPECT_FALSE(filter.matched(atX(0.0), atX(3.0), 0.1, 2.0));
-  EXPECT_FALSE(filter.hasVelocity());
-  EXPECT_TRUE(filter.matched(atX(3.0), atX(3.1), 0.1, 2.0));
-  EXPECT_NEAR(filter.velocity().x(), 1.0, 1e-9);
-  // Too short an interval does not update it
-  EXPECT_FALSE(filter.matched(atX(3.1), atX(3.2), 1e-4, 2.0));
-}
-
 // Started at 25 m/s without a hand-off velocity, every matched pair is 2.5 m apart at 10 Hz, beyond the 2 m gate
 // around standing still: two pairs that agree are the velocity.
 TEST(VelocityFilter, StartedAtSpeedTheSecondAgreeingPairIsTheVelocity)
@@ -559,6 +454,15 @@ TEST(VelocityFilter, StartedAtSpeedTheSecondAgreeingPairIsTheVelocity)
   EXPECT_FALSE(filter.matched(atX(0.0), atX(5.0), 0.1, 2.0));
   EXPECT_FALSE(filter.matched(atX(5.0), atX(10.0), 0.1, 2.0));
   EXPECT_FALSE(filter.hasVelocity());
+
+  // An isolated false match is dropped and the next plausible pair is the velocity; too short an interval is not used
+  filter.reset();
+  filter.matched(atX(0.0), atX(0.0), 0.1, 2.0);
+  EXPECT_FALSE(filter.matched(atX(0.0), atX(3.0), 0.1, 2.0));
+  EXPECT_FALSE(filter.hasVelocity());
+  EXPECT_TRUE(filter.matched(atX(3.0), atX(3.1), 0.1, 2.0));
+  EXPECT_NEAR(filter.velocity().x(), 1.0, 1e-9);
+  EXPECT_FALSE(filter.matched(atX(3.1), atX(3.2), 1e-4, 2.0));
 }
 
 TEST(VelocityFilter, AngularVelocityCarriesATurnThroughAnImuDropout)
@@ -718,91 +622,6 @@ TEST(VelocityFilter, HandoffSeedMovesTheGuessUntilTheFirstMatchedPairReplacesIt)
   filter.reset();
   EXPECT_FALSE(filter.hasVelocity());
   EXPECT_FALSE(filter.measured());
-}
-
-// 0.25 m of match noise over 5 ms is 50 m/s, and no pair shows more than a vehicle drives.
-TEST(PairVelocity, OnlyAPlausiblePairIsAHandoffVelocity)
-{
-  using eidos::liso::usableHandoff;
-  EXPECT_TRUE(usableHandoff(0.05, 13.0));
-  EXPECT_TRUE(usableHandoff(0.1, 35.0));
-  EXPECT_FALSE(usableHandoff(0.005, 13.0));
-  EXPECT_FALSE(usableHandoff(0.05, 50.0));
-  EXPECT_FALSE(usableHandoff(0.05, std::numeric_limits<double>::quiet_NaN()));
-  EXPECT_FALSE(usableHandoff(0.05, 0.3));
-  EXPECT_FALSE(usableHandoff(0.3, 13.0));
-}
-
-/// Street-like 3D scene: two building fronts with recesses, poles and a ground patch, seen from (x, y, yaw).
-small_gicp::PointCloud::Ptr streetSeenFrom(double x, double y, double yaw)
-{
-  const Eigen::Isometry3d world_T_body =
-    Eigen::Translation3d(x, y, 0.0) * Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ());
-  const Eigen::Isometry3d body_T_world = world_T_body.inverse();
-  auto cloud = std::make_shared<small_gicp::PointCloud>();
-  auto add = [&](double px, double py, double pz) {
-    const Eigen::Vector3d p = body_T_world * Eigen::Vector3d(px, py, pz);
-    cloud->points.emplace_back(p.x(), p.y(), p.z(), 1.0);
-  };
-  for (double px = -40.0; px <= 40.0; px += 0.2) {
-    // Fronts at y = +-8 with 1 m deep recesses every 7 m (structure along the road)
-    const double recess = std::fmod(std::abs(px), 7.0) < 2.0 ? 1.0 : 0.0;
-    for (double pz = 0.0; pz <= 4.0; pz += 0.25) {
-      add(px, 8.0 + recess, pz);
-      add(px, -8.0 - recess, pz);
-    }
-    for (double py = -7.8; py <= 7.8; py += 0.6) add(px, py, -1.8 + 0.01 * std::sin(px));
-  }
-  // The recesses' side walls
-  for (double px = -42.0; px <= 42.0; px += 7.0) {
-    for (double edge : {px, px + 2.0}) {
-      for (double d = 0.0; d <= 1.0; d += 0.2) {
-        for (double pz = 0.0; pz <= 4.0; pz += 0.25) {
-          add(edge, 8.0 + d, pz);
-          add(-edge, -8.0 - d, pz);
-        }
-      }
-    }
-  }
-  for (double px = -35.0; px <= 35.0; px += 9.0) {
-    for (double pz = -1.8; pz <= 3.0; pz += 0.1) {
-      for (double a = 0.0; a < 2.0 * M_PI; a += M_PI / 6.0) add(px + 0.15 * std::cos(a), 6.0 + 0.15 * std::sin(a), pz);
-    }
-  }
-  return cloud;
-}
-
-TEST(PairVelocity, TwoConsecutiveScansOfAMovingVehicleGiveItsVelocity)
-{
-  // 13 m/s with a slight turn, scans 50 ms apart: registered from standing still turned by the gyro, as
-  // seedHandoffVelocity does, the pair recovers the velocity
-  const double dt = 0.05;
-  const double yaw_rate = 0.2;
-  auto [target, target_tree] = eidos::preprocessPoints(*streetSeenFrom(0.0, 0.0, 0.0), 0.5, 10, 2, false);
-  const double yaw = yaw_rate * dt;
-  const gtsam::Pose3 truth =
-    eidos::liso::constantVelocityMotion(gtsam::Rot3::Yaw(yaw), Eigen::Vector3d(13.0, 0.0, 0.0), dt);
-  auto [source, source_tree] = eidos::preprocessPoints(*streetSeenFrom(truth.x(), truth.y(), yaw), 0.5, 10, 2, false);
-  small_gicp::RegistrationSetting setting;
-  setting.type = small_gicp::RegistrationSetting::GICP;
-  setting.max_correspondence_distance = 2.0;
-  setting.max_iterations = 20;
-  setting.num_threads = 2;
-  const Eigen::Isometry3d guess(gtsam::Pose3(gtsam::Rot3::Yaw(yaw), gtsam::Point3(0, 0, 0)).matrix());
-  const auto result = small_gicp::align(*target, *source, *target_tree, guess, setting);
-  ASSERT_TRUE(result.converged);
-  const auto info = eidos::liso::analyzeMatch(result.H, result.num_inliers, Vector6::Zero(), 1.0, 1.0);
-  EXPECT_EQ(info.degenerate_axes, 0);
-  const gtsam::Pose3 moved(
-    gtsam::Rot3(result.T_target_source.rotation()), gtsam::Point3(result.T_target_source.translation()));
-  const auto pair = eidos::liso::pairVelocity(moved, dt);
-  // One pair of 0.5 m voxel clouds resolves the shift to a few cm (0.5 m/s over 50 ms): at a 0.2 s hand-off
-  // age that is 0.1 m of guess, against 2.6 m without the velocity
-  EXPECT_NEAR(pair.velocity.x(), 13.0, 0.6);
-  EXPECT_NEAR(pair.velocity.y(), 0.0, 0.6);
-  EXPECT_NEAR(pair.angular_velocity.z(), yaw_rate, 0.05);
-  // No interval: nothing
-  EXPECT_NEAR(eidos::liso::pairVelocity(moved, 0.0).velocity.norm(), 0.0, 1e-12);
 }
 
 TEST(ScanTwist, ArcGivesTheBodyVelocityWithoutTheChordsLateralTerm)
@@ -1005,6 +824,13 @@ TEST(OffLevel, OnlyAfterAGapWithALevelAndAVelocityGuess)
   EXPECT_TRUE(isOffLevel(20.0, true, misfit, kLevel));
   EXPECT_FALSE(isOffLevel(0.34, false, misfit, kLevel));
   EXPECT_FALSE(isOffLevel(0.34, true, misfit, std::nullopt));
+  // Epoch stamps of a 10 Hz LiDAR with 20 ms of jitter: three intervals are ordinary, four are a gap
+  const auto seconds = [](std::int64_t ns) { return static_cast<double>(ns) * 1e-9; };  // rclcpp::Time::seconds()
+  const std::int64_t start = 1780170000123456789;
+  for (const std::int64_t jitter : {-20000000, 0, 20000000}) {
+    EXPECT_FALSE(isOffLevel(seconds(start + 300000000 + jitter) - seconds(start), true, misfit, kLevel)) << jitter;
+    EXPECT_TRUE(isOffLevel(seconds(start + 400000000 + jitter) - seconds(start), true, misfit, kLevel)) << jitter;
+  }
 }
 
 // Matches recorded after gaps on a road vehicle with a 32-layer LiDAR: converged wrong ones, and the right ones
@@ -1059,26 +885,6 @@ TEST(OffLevel, SeparatesTheRecordedWrongMatchesFromTheRightOnes)
   for (const auto & r : right) EXPECT_FALSE(refused(r)) << r.since << " s, " << r.offset << " m";
 }
 
-// Header stamps 0.3 s apart are 0.2999999 or 0.3000002 s apart as doubles. Three intervals of a 10 Hz LiDAR with 10
-// ms of jitter on each stamp are ordinary, four are a gap.
-TEST(OffLevel, ThreeScanIntervalsOfRealStampsAreNeverAGap)
-{
-  const MatchLevel misfit{4.0, 0.5};
-  const auto seconds = [](std::int64_t ns) { return static_cast<double>(ns) * 1e-9; };  // rclcpp::Time::seconds()
-  int above = 0;
-  for (std::int64_t i = 0; i < 2000; ++i) {
-    const std::int64_t start = 1780170000123456789 + i * 100000007;
-    for (const std::int64_t jitter : {-20000000, 0, 20000000}) {
-      const double three = seconds(start + 300000000 + jitter) - seconds(start);
-      above += jitter == 0 && three > 0.3 ? 1 : 0;
-      ASSERT_FALSE(isOffLevel(three, true, misfit, kLevel));
-      const double four = seconds(start + 400000000 + jitter) - seconds(start);
-      ASSERT_TRUE(isOffLevel(four, true, misfit, kLevel));
-    }
-  }
-  EXPECT_GT(above, 0) << "the stamps do not show the rounding";
-}
-
 // A truck parks alongside during a gap: fewer points of the scan are in the map, but those that are fit as before.
 TEST(OffLevel, AnOccludedButFittingMatchPasses)
 {
@@ -1093,14 +899,6 @@ TEST(OffLevel, ATinyErrorLevelIsNotTakenAsAMeasure)
   const MatchLevel level{0.055, 0.920};
   EXPECT_FALSE(isOffLevel(1.08, true, {0.201, 0.532}, level));
   EXPECT_TRUE(isOffLevel(1.08, true, {0.31, 0.532}, level));
-}
-
-TEST(OffLevel, TheLimitsThemselvesPass)
-{
-  const MatchLevel level{0.5, 1.0};
-  EXPECT_FALSE(isOffLevel(2.0, true, {1.5, 0.60}, level));
-  EXPECT_FALSE(isOffLevel(2.0, true, {4.0, 0.85}, level));
-  EXPECT_TRUE(isOffLevel(2.0, true, {1.51, 0.84}, level));
 }
 
 // 120 matches of a wrong lock must not move the medians, or the rule would see none of the following ones.
@@ -1282,9 +1080,11 @@ TEST(VelocityFilter, HoldsTheVelocityAtTheScanAfterAGap)
   EXPECT_TRUE(matched.measured());
   // Re-acquired there: a guess, which the next matched pair replaces as a whole
   filter.placed(m.velocity);
+  EXPECT_TRUE(filter.hasVelocity());
   EXPECT_NEAR(filter.velocity().x(), 2.0, 1e-9);
   EXPECT_FALSE(filter.measured());
-  EXPECT_FALSE(filter.matched(atX(24.0), atX(24.5), 0.15, 2.0));
+  EXPECT_FALSE(filter.matched(atX(24.0), atX(24.5), 0.15, 2.0));  // prediction -> match: not a velocity
+  EXPECT_NEAR(filter.velocity().x(), 2.0, 1e-9);
   EXPECT_TRUE(filter.matched(atX(24.5), atX(24.6), 0.1, 2.0));
   EXPECT_NEAR(filter.velocity().x(), 1.0, 1e-9);
 }

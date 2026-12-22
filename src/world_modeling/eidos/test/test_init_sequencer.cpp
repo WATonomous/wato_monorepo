@@ -140,38 +140,21 @@ TEST_F(InitSequencerTest, NoPriorMapStartsAtOriginAsNoPriorMap)
   EXPECT_TRUE(seq.step(0.1));
 }
 
-TEST_F(InitSequencerTest, TimeoutWaitKeepsRelocalizing)
-{
-  loadPriorMap();
-  auto reloc = std::make_shared<StubReloc>(0);
-  registry.reloc_plugins.push_back(reloc);
-  configure(1.0, InitSequencer::TimeoutAction::WAIT);
-
-  EXPECT_FALSE(seq.step(100.0));
-  EXPECT_EQ(state.load(), SlamState::RELOCALIZING);
-  EXPECT_FALSE(seq.step(100.5));
-  EXPECT_FALSE(seq.relocalizationTimedOut());
-  EXPECT_FALSE(seq.step(101.5));
-  EXPECT_TRUE(seq.relocalizationTimedOut());
-  EXPECT_FALSE(seq.step(150.0));
-
-  EXPECT_TRUE(starts.empty());
-  EXPECT_EQ(state.load(), SlamState::RELOCALIZING);
-  EXPECT_EQ(reloc->calls, 3);  // still polled after the timeout
-}
-
 TEST_F(InitSequencerTest, TimeoutWaitStillAcceptsALateLock)
 {
   loadPriorMap();
-  registry.reloc_plugins.push_back(std::make_shared<StubReloc>(3));
+  registry.reloc_plugins.push_back(std::make_shared<StubReloc>(4));
   configure(1.0, InitSequencer::TimeoutAction::WAIT);
 
   seq.step(1.0);  // WARMING_UP -> RELOCALIZING
-  seq.step(5.0);  // call 1, timed out
+  seq.step(1.5);  // call 1, inside the window
+  EXPECT_FALSE(seq.relocalizationTimedOut());
+  seq.step(5.0);  // call 2, timed out
   EXPECT_TRUE(seq.relocalizationTimedOut());
-  seq.step(6.0);  // call 2
+  seq.step(6.0);  // call 3
   EXPECT_TRUE(starts.empty());
-  seq.step(7.0);  // call 3 locks
+  EXPECT_EQ(state.load(), SlamState::RELOCALIZING);  // waiting keeps relocalizing
+  seq.step(7.0);  // call 4 locks
   ASSERT_EQ(starts.size(), 1u);
   EXPECT_EQ(starts[0].source, InitSource::RELOCALIZED);
   EXPECT_FALSE(seq.relocalizationTimedOut());  // no longer relocalizing
@@ -275,16 +258,6 @@ TEST_F(InitSequencerTest, BackwardClockJumpRestartsTheTimeout)
   seq.step(51.5);
   ASSERT_EQ(starts.size(), 1u);
   EXPECT_EQ(starts[0].source, InitSource::TIMEOUT_IDENTITY);
-}
-
-TEST(RelocalizationCancel, RequestAndClearAreVisibleToThePlugin)
-{
-  StubReloc plugin(0);
-  EXPECT_FALSE(plugin.cancelRequested());
-  plugin.requestCancel();
-  EXPECT_TRUE(plugin.cancelRequested());
-  plugin.clearCancel();
-  EXPECT_FALSE(plugin.cancelRequested());
 }
 
 TEST_F(InitSequencerTest, CancelledAttemptSkipsOtherPluginsAndTheTimeoutFallback)

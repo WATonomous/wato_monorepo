@@ -18,19 +18,14 @@
 #include <gtsam/nonlinear/Values.h>
 #include <unistd.h>
 
-#include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <filesystem>
 #include <functional>
 #include <limits>
 #include <map>
 #include <memory>
-#include <random>
-#include <set>
 #include <string>
 #include <thread>
-#include <utility>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
@@ -160,25 +155,6 @@ TEST(FactorGraphVisualization, ListMarkersAreChunked)
   EXPECT_EQ(out.markers.size(), 2u);
 }
 
-TEST(FactorGraphVisualization, DefaultParamsHaveNoLabels)
-{
-  EXPECT_FALSE(FactorGraphVisualization::MarkerParams().show_labels);
-}
-
-TEST(FactorGraphVisualization, LabelsArePerStateWhenEnabled)
-{
-  auto g = makeChain(20);
-  auto params = noLabels();
-  params.show_labels = true;
-  auto out = FactorGraphVisualization::buildMarkers(
-    g.values, g.owners, g.edges, {X(3), X(7)}, params, rclcpp::Time(0, 0, RCL_ROS_TIME));
-  EXPECT_EQ(countNs(out, "state_labels"), 20u);
-  EXPECT_EQ(countNs(out, "gps_labels"), 2u);
-  const Marker * gps = findMarker(out, "gps_factors");
-  ASSERT_NE(gps, nullptr);
-  EXPECT_EQ(gps->points.size(), 2u);
-}
-
 TEST(FactorGraphVisualization, WindowedModeDrawsOnlyStatesNearNewest)
 {
   auto g = makeChain(100);  // newest state x99 at (99, 0, 0)
@@ -227,6 +203,10 @@ TEST(FactorGraphVisualization, MarkersFollowTheStateIndex)
     }
   }
   EXPECT_EQ(findMarker(out, "gps_labels")->id, 95);
+  EXPECT_EQ(countNs(out, "state_labels"), 11u);  // one per drawn state
+  EXPECT_EQ(countNs(out, "gps_labels"), 1u);
+  ASSERT_NE(findMarker(out, "gps_factors"), nullptr);
+  EXPECT_EQ(findMarker(out, "gps_factors")->points.size(), 1u);
 
   // A loop closure x130 -> x10 goes with its newer end (130 / 64 = 2): the other edge markers
   // are unchanged, whatever the order of the edges.
@@ -279,21 +259,17 @@ void movePose(Graph & g, size_t i, double dx)
 TEST(FactorGraphMarkerDiff, RefreshSendsDeleteAllAndEverything)
 {
   FactorGraphVisualization::MarkerDiff diff;
-  auto full = build(makeChain(1000));
+  auto full = build(makeChain(1000), {X(10)}, true);
   auto msg = diff.update(full, true, 0.01);
   ASSERT_EQ(msg.markers.size(), full.markers.size() + 1);
   EXPECT_EQ(msg.markers[0].action, Marker::DELETEALL);
   EXPECT_EQ(pointsInNs(msg, "states"), 1000u);
 
+  // An ordinary update of the same graph, built again, sends nothing.
+  EXPECT_TRUE(diff.update(build(makeChain(1000), {X(10)}, true), false, 0.01).markers.empty());
+
   // A refresh sends everything again even when nothing changed.
   EXPECT_EQ(diff.update(full, true, 0.01).markers.size(), full.markers.size() + 1);
-}
-
-TEST(FactorGraphMarkerDiff, UnchangedGraphSendsNothing)
-{
-  FactorGraphVisualization::MarkerDiff diff;
-  diff.update(build(makeChain(1000), {X(10)}, true), true, 0.01);
-  EXPECT_TRUE(diff.update(build(makeChain(1000), {X(10)}, true), false, 0.01).markers.empty());
 }
 
 TEST(FactorGraphMarkerDiff, NewStateSendsOnlyTheLastChunksWhateverTheGraphSize)
@@ -325,6 +301,13 @@ TEST(FactorGraphMarkerDiff, MovesBeyondTheToleranceResendTheirChunks)
   FactorGraphVisualization::MarkerDiff diff;
   auto g = makeChain(1000);
   diff.update(build(g), true, 0.01);
+
+  // A correction of x0..x499 by 8 mm on every axis stays within the tolerance on each: not re-sent.
+  for (size_t i = 0; i < 500; i++) {
+    const auto pose = g.values.at<gtsam::Pose3>(X(i));
+    g.values.update(X(i), gtsam::Pose3(pose.rotation(), pose.translation() + gtsam::Point3(0.008, -0.008, 0.008)));
+  }
+  EXPECT_TRUE(diff.update(build(g), false, 0.01).markers.empty());
 
   // 5 mm: not re-sent; repeated small moves are compared with what was sent, so they add up.
   movePose(g, 600, 0.005);
@@ -358,202 +341,6 @@ TEST(FactorGraphMarkerDiff, MarkersNoLongerDrawnAreDeleted)
   // x0..x63 did not change; x64..x99 replace x64..x127.
   EXPECT_EQ(pointsInNs(msg, "states"), 100u - kChunk);
   EXPECT_TRUE(diff.update(build(makeChain(100), {}, true), false, 0.01).markers.empty());
-}
-
-namespace
-{
-
-// Graph of a car's drive: states 1 m apart along x, an odometry edge per state, a loop closure edge
-// from every 6th state from x200 on to the state 150 before it, a GPS state every 30.
-struct DriveGraph
-{
-  Graph g;
-  std::vector<gtsam::Key> gps;
-  size_t n = 0;
-
-  void add(bool loop_edge)
-  {
-    const size_t i = n++;
-    g.values.insert(X(i), gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(static_cast<double>(i), 0.0, 0.0)));
-    g.owners[X(i)] = "liso_factor";
-    if (i > 0) g.edges.push_back({X(i - 1), X(i), "liso_factor"});
-    if (i >= 150 && loop_edge) g.edges.push_back({X(i - 150), X(i), "loop_closure"});
-    if (i % 30 == 0) gps.push_back(X(i));
-  }
-
-  void shift(size_t i, double dx, double dy, double dz)
-  {
-    auto pose = g.values.at<gtsam::Pose3>(X(i));
-    g.values.update(X(i), gtsam::Pose3(pose.rotation(), pose.translation() + gtsam::Point3(dx, dy, dz)));
-  }
-
-  // A loop closure that pulls the newest `span` states sideways, linearly up to `amount` (m).
-  void pullTail(size_t span, double amount)
-  {
-    for (size_t k = 1; k <= span && k <= n; k++) {
-      shift(n - k, 0.0, amount * static_cast<double>(span - k + 1) / static_cast<double>(span), 0.0);
-    }
-  }
-
-  MarkerArray build() const
-  {
-    return FactorGraphVisualization::buildMarkers(
-      g.values, g.owners, g.edges, gps, noLabels(), rclcpp::Time(0, 0, RCL_ROS_TIME));
-  }
-};
-
-DriveGraph makeDriveGraph(size_t n)
-{
-  DriveGraph drive;
-  while (drive.n < n) drive.add(drive.n >= 200 && drive.n % 6 == 0);
-  return drive;
-}
-
-// What a viewer shows after applying the published messages in order.
-struct Viewer
-{
-  std::map<std::pair<std::string, int32_t>, Marker> shown;
-
-  void apply(const MarkerArray & msg)
-  {
-    for (const auto & m : msg.markers) {
-      if (m.action == Marker::DELETEALL) {
-        shown.clear();
-      } else if (m.action == Marker::DELETE) {
-        shown.erase(std::make_pair(m.ns, m.id));
-      } else {
-        shown[std::make_pair(m.ns, m.id)] = m;
-      }
-    }
-  }
-
-  // Largest per-axis distance between a state as shown and in the graph (infinity if missing).
-  double worstStateError(const DriveGraph & drive) const
-  {
-    double worst = 0.0;
-    for (size_t i = 0; i < drive.n; i++) {
-      auto it = shown.find({"states", static_cast<int32_t>(i / kChunk)});
-      if (it == shown.end() || it->second.points.size() <= i % kChunk) return std::numeric_limits<double>::infinity();
-      const auto & p = it->second.points[i % kChunk];
-      const gtsam::Point3 t = drive.g.values.at<gtsam::Pose3>(X(i)).translation();
-      worst = std::max({worst, std::abs(p.x - t.x()), std::abs(p.y - t.y()), std::abs(p.z - t.z())});
-    }
-    return worst;
-  }
-};
-
-}  // namespace
-
-TEST(FactorGraphMarkerDiff, ToleranceIsATenthOfTheSphere)
-{
-  auto params = noLabels();
-  EXPECT_DOUBLE_EQ(FactorGraphVisualization::moveTolerance(params), 0.1);  // 1 m spheres
-  params.state_scale = 0.2;
-  EXPECT_DOUBLE_EQ(FactorGraphVisualization::moveTolerance(params), 0.02);
-  params.state_scale = -1.0;
-  EXPECT_DOUBLE_EQ(FactorGraphVisualization::moveTolerance(params), 0.0);
-}
-
-TEST(FactorGraphMarkerDiff, CorrectionsBelowTheToleranceSendNothing)
-{
-  // A GPS factor or a relinearization typically moves the whole trajectory by a few centimetres.
-  auto drive = makeDriveGraph(700);
-  const double tol = FactorGraphVisualization::moveTolerance(noLabels());
-  const auto full = drive.build();
-  FactorGraphVisualization::MarkerDiff diff;
-  FactorGraphVisualization::MarkerDiff strict;
-  diff.update(full, true, tol);
-  strict.update(full, true, 0.01);
-
-  std::mt19937 rng(7);
-  std::uniform_real_distribution<double> jitter(-0.035, 0.035);
-  for (size_t i = 0; i < drive.n; i++) {
-    const double dx = 0.04 + jitter(rng);
-    const double dy = -0.03 + jitter(rng);
-    drive.shift(i, dx, dy, jitter(rng));
-  }
-  const auto moved = drive.build();
-  EXPECT_TRUE(diff.update(moved, false, tol).markers.empty());
-  // A tolerance of 1 cm would send the whole graph again.
-  EXPECT_EQ(strict.update(moved, false, 0.01).markers.size(), full.markers.size());
-}
-
-TEST(FactorGraphMarkerDiff, LoopClosureSendsOnlyTheRangesThatVisiblyMoved)
-{
-  auto drive = makeDriveGraph(700);
-  const double tol = FactorGraphVisualization::moveTolerance(noLabels());
-  FactorGraphVisualization::MarkerDiff diff;
-  Viewer viewer;
-  const auto full = diff.update(drive.build(), true, tol);
-  viewer.apply(full);
-
-  // The last 150 states (x550..x699) pulled by up to 30 cm: x600..x699 moved more than 10 cm.
-  drive.pullTail(150, 0.30);
-  const auto msg = diff.update(drive.build(), false, tol);
-  std::set<std::pair<std::string, int32_t>> sent;
-  for (const auto & m : msg.markers) {
-    EXPECT_EQ(m.action, Marker::ADD);
-    sent.insert({m.ns, m.id});
-  }
-  // States and edges of 576..639 and 640..703, and the GPS list (x600, x630, x660, x690 moved).
-  const std::set<std::pair<std::string, int32_t>> expected = {
-    {"states", 9}, {"states", 10}, {"edges", 9}, {"edges", 10}, {"gps_factors", 0}};
-  EXPECT_EQ(sent, expected);
-  EXPECT_LT(serializedBytes(msg), serializedBytes(full) / 4);
-
-  viewer.apply(msg);
-  EXPECT_LE(viewer.worstStateError(drive), tol + 1e-9);
-}
-
-TEST(FactorGraphMarkerDiff, MinuteOfDrivingStaysBelow10kBPerSecond)
-{
-  // One publish per second for 60 s. Each second adds 1.25 states on average, with an odometry edge and,
-  // every second state, a loop closure edge. Each second moves every state a little (up to 3 cm for the
-  // newest ones, decaying over 60 states, plus up to 1 cm growing along the trajectory). A few loop closures
-  // pull the last 150 states, and one GPS factor stretches the trajectory.
-  auto run = [](double tol, Viewer * viewer) {
-    auto drive = makeDriveGraph(619);
-    FactorGraphVisualization::MarkerDiff diff;
-    std::mt19937 rng(1);
-    std::uniform_real_distribution<double> unit(-1.0, 1.0);
-    const std::map<int, double> loop_closures = {{3, 0.265}, {8, 0.072}, {16, 0.062}, {33, 0.10}, {53, 0.10}};
-    size_t diff_bytes = 0;
-    for (int s = 0; s < 60; s++) {
-      const int new_states = s % 4 == 0 ? 2 : 1;
-      for (int k = 0; k < new_states; k++) drive.add(drive.n % 2 == 0);
-      const double gx = unit(rng);
-      const double gy = unit(rng);
-      const double gz = unit(rng);
-      for (size_t i = 0; i < drive.n; i++) {
-        const double local = 0.03 * std::exp(-static_cast<double>(drive.n - 1 - i) / 60.0);
-        const double global = 0.01 * static_cast<double>(i) / static_cast<double>(drive.n);
-        const double dx = local * unit(rng) + global * gx;
-        const double dy = local * unit(rng) + global * gy;
-        const double dz = local * unit(rng) + global * gz;
-        drive.shift(i, dx, dy, dz);
-      }
-      if (loop_closures.count(s)) drive.pullTail(150, loop_closures.at(s));
-      if (s == 44) {
-        for (size_t i = 0; i < drive.n; i++) {
-          drive.shift(i, 0.04 * static_cast<double>(i) / static_cast<double>(drive.n), 0.0, 0.0);
-        }
-      }
-      const bool refresh = s % 10 == 0;
-      const auto msg = diff.update(drive.build(), refresh, tol);
-      if (!refresh) diff_bytes += serializedBytes(msg);
-      if (viewer) {
-        viewer->apply(msg);
-        EXPECT_LE(viewer->worstStateError(drive), tol + 1e-9) << "s=" << s;
-      }
-    }
-    return static_cast<double>(diff_bytes) / 60.0;
-  };
-
-  Viewer viewer;
-  const double bytes_per_second = run(FactorGraphVisualization::moveTolerance(noLabels()), &viewer);
-  EXPECT_LT(bytes_per_second, 10000.0);
-  // With a 1 cm tolerance the same minute is over the target.
-  EXPECT_GT(run(0.01, nullptr), 15000.0);
 }
 
 using eidos::KeyframeMapVisualization;

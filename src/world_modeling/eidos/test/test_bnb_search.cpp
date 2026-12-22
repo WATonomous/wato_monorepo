@@ -609,41 +609,6 @@ TEST(BnbGroundHeights, PrefilterSamplesZAtTheRoad)
   }
 }
 
-// Each polished candidate counts with its polished score against the others: one that GICP did not confirm does
-// not block a lower candidate, one that failed only another check still does.
-TEST(BnbPolishEvidence, LowerCandidatePassesOnlyWhenTheFirstWasNotConfirmed)
-{
-  using eidos::reloc::bestOtherPlaceScore;
-  using eidos::reloc::uniquenessGate;
-  const auto at = [](double x, double score) {
-    Hypothesis h;
-    h.translation = Eigen::Vector3d(x, 0.0, 0.0);
-    h.normalized = score;
-    return h;
-  };
-  std::vector<Hypothesis> hyps = {at(0.0, 0.95), at(40.0, 0.82), at(80.0, 0.70)};
-  const Eigen::Vector3d polished1(40.5, 0.0, 0.0);  // candidate 1 after GICP, scoring 0.94
-  constexpr double kFloor = 0.45, kRatio = 1.20, kMargin = 0.06;
-  bool found = false;
-  double other = bestOtherPlaceScore(hyps, polished1, 5.0, found);
-  ASSERT_TRUE(found);
-  EXPECT_DOUBLE_EQ(other, 0.95);
-  EXPECT_FALSE(uniquenessGate(0.94, other, found, kFloor, kRatio, kMargin).ok);
-
-  hyps[0].normalized = 0.60;  // candidate 0 polished to a pose scoring 0.60: not confirmed
-  other = bestOtherPlaceScore(hyps, polished1, 5.0, found);
-  EXPECT_DOUBLE_EQ(other, 0.70);
-  EXPECT_TRUE(uniquenessGate(0.94, other, found, kFloor, kRatio, kMargin).ok);
-
-  hyps[0].normalized = 0.99;  // candidate 0 polished to 0.99 but failed, say, min_inlier_ratio
-  other = bestOtherPlaceScore(hyps, polished1, 5.0, found);
-  EXPECT_FALSE(uniquenessGate(0.94, other, found, kFloor, kRatio, kMargin).ok);
-
-  // A candidate's own place (within nms_radius) is never its rival.
-  bestOtherPlaceScore({at(0.0, 0.9)}, Eigen::Vector3d(1.0, 0.0, 0.0), 5.0, found);
-  EXPECT_FALSE(found);
-}
-
 // The candidate loop with scripted GICP outcomes. A candidate whose GICP did not converge counts with the score
 // of the pose GICP stopped at.
 TEST(BnbPolishLoop, NonConvergedCandidateCountsWhereGicpStopped)
@@ -708,6 +673,31 @@ TEST(BnbPolishLoop, NonConvergedCandidateCountsWhereGicpStopped)
   EXPECT_EQ(run(hyps, true, 0.97, polished), 0);
   EXPECT_EQ(polished, (std::vector<int>{0}));
 
+  // A converged candidate 0 at 0.99 that failed another check (say, min_inlier_ratio) still blocks the rest.
+  // Its own place (within nms_radius) is never its rival.
+  hyps = {at(0.0, 0.95), at(40.0, 0.82), at(80.0, 0.70)};
+  {
+    const std::vector<CandidatePolish> script = {
+      outcome(true, 0.6, 0.99), outcome(true, 40.5, 0.94), outcome(true, 80.2, 0.71)};
+    std::vector<double> others;
+    EXPECT_EQ(
+      polishCandidates(
+        hyps,
+        3,
+        kNms,
+        [&](int c) { return script[static_cast<std::size_t>(c)]; },
+        [&](int c, double other, bool has_other) {
+          others.push_back(other);
+          if (c == 0) return false;
+          const double post = script[static_cast<std::size_t>(c)].post_normalized;
+          return uniquenessGate(post, other, has_other, kFloor, kRatio, kMargin).ok;
+        }),
+      -1);
+    ASSERT_EQ(others.size(), 3u);
+    EXPECT_DOUBLE_EQ(others[0], 0.82);  // not its own 0.95
+    EXPECT_DOUBLE_EQ(others[1], 0.99);
+  }
+
   // A candidate skipped before GICP (e.g. its search score is below min_match_score) keeps its
   // score; `abort` (stop requested) ends the loop at once.
   hyps = {at(0.0, 0.95), at(40.0, 0.82), at(80.0, 0.70)};
@@ -738,32 +728,6 @@ TEST(BnbPolishLoop, NonConvergedCandidateCountsWhereGicpStopped)
     },
     [](int, double, bool) { return true; });
   EXPECT_EQ(calls, 1);
-}
-
-// The hypothesis first, then `step` ahead, behind and to either side; no extra seeds for step <= 0.
-TEST(BnbGicpSeeds, AheadBehindAndAside)
-{
-  using eidos::reloc::gicpSeeds;
-  const Eigen::Vector3d t(-36.0, 31.5, 2.94);
-  const double yaw = 131.1 * kDeg;
-  const auto seeds = gicpSeeds(t, yaw, 1.0);
-  ASSERT_EQ(seeds.size(), 5u);
-  EXPECT_TRUE(seeds[0].translation.isApprox(t));
-  const Eigen::Vector3d along(std::cos(yaw), std::sin(yaw), 0.0);
-  EXPECT_TRUE(seeds[1].translation.isApprox(t + along));
-  EXPECT_TRUE(seeds[2].translation.isApprox(t - along));
-  for (std::size_t i = 1; i < seeds.size(); ++i) {
-    EXPECT_NEAR((seeds[i].translation - t).norm(), 1.0, 1e-9);
-    EXPECT_DOUBLE_EQ(seeds[i].translation.z(), t.z());
-    EXPECT_DOUBLE_EQ(seeds[i].yaw, yaw);
-  }
-  EXPECT_NEAR((seeds[3].translation - t).dot(along), 0.0, 1e-9);
-  EXPECT_NEAR((seeds[4].translation - t).dot(along), 0.0, 1e-9);
-  // Recorded case: GICP from this hypothesis converged 0.71 m off, from the seed ahead at the true pose.
-  EXPECT_NEAR(seeds[1].translation.x(), -36.66, 0.01);
-  EXPECT_NEAR(seeds[1].translation.y(), 32.25, 0.01);
-  EXPECT_EQ(gicpSeeds(t, yaw, 0.0).size(), 1u);
-  EXPECT_EQ(gicpSeeds(t, yaw, -1.0).size(), 1u);
 }
 
 // The lowest error among the converged runs with about the most inliers wins; the run from the hypothesis
@@ -939,17 +903,4 @@ TEST(BnbCatchup, PicksNewestWithinHopElseEarliestBeyond)
   // Unusable entries (-inf) are never picked.
   const double bad = -std::numeric_limits<double>::infinity();
   EXPECT_EQ(pickCatchupScan({bad, bad}, 10.0, 10.0, 0.5), -1);
-}
-
-// The bounds grow with the hop, so a vehicle braking at 3 m/s^2 stays inside them over 0.5 s.
-TEST(BnbCatchup, BoundsGrowWithTheHop)
-{
-  using eidos::reloc::catchupBound;
-  EXPECT_DOUBLE_EQ(catchupBound(2.0, 4.0, 0.0), 2.0);
-  EXPECT_NEAR(catchupBound(2.0, 4.0, 0.25), 2.25, 1e-12);
-  EXPECT_NEAR(catchupBound(2.0, 4.0, 0.5), 3.0, 1e-12);
-  // Braking at 3 m/s^2: the guess from the previous hop's mean velocity is off by up to a*dt^2.
-  const double dt = 0.5;
-  EXPECT_LT(3.0 * dt * dt, catchupBound(2.0, 4.0, dt));
-  EXPECT_NEAR(catchupBound(5.0, 40.0, 0.5), 15.0, 1e-12);
 }

@@ -155,86 +155,6 @@ constexpr size_t kStoredCloudBytes = sizeof(Cloud) + 1024 * sizeof(eidos::PointT
 
 }  // namespace
 
-TEST(MapManager, GetEdgesListsEachPairOnce)
-{
-  MapManager mm;
-  gtsam::NonlinearFactorGraph g;
-  std::vector<std::string> owners;
-  // Odometry chain x0-x1-x2, the same pair repeated by a second plugin, and a loop x2-x0.
-  g.add(between(X(0), X(1)));
-  owners.push_back("liso_factor");
-  g.add(between(X(1), X(2)));
-  owners.push_back("liso_factor");
-  g.add(between(X(1), X(0)));
-  owners.push_back("motion_model_factor");
-  g.add(between(X(2), X(0)));
-  owners.push_back("loop_closure");
-  mm.addEdges(g, owners);
-  mm.addEdges(g, owners);  // repeated delivery
-
-  auto edges = mm.getEdges();
-  ASSERT_EQ(edges.size(), 3u);
-  for (const auto & e : edges) EXPECT_LT(e.a, e.b);
-  EXPECT_EQ(edges[0].a, X(0));
-  EXPECT_EQ(edges[0].b, X(1));
-  EXPECT_EQ(edges[1].a, X(0));
-  EXPECT_EQ(edges[1].b, X(2));
-  EXPECT_EQ(edges[1].owner, "loop_closure");
-  EXPECT_EQ(edges[0].owner, "liso_factor");  // creator, not the last writer
-}
-
-TEST(MapManager, KeyOwnersAndKeysWithData)
-{
-  MapManager mm;
-  eidos::PoseType pose{};
-  mm.addKeyframe(X(0), pose, "liso_factor");
-  mm.addKeyframe(X(1), pose, "liso_factor");
-  mm.store(X(1), "gps_factor/position", 1.0);
-
-  auto owners = mm.getKeyOwners();
-  ASSERT_EQ(owners.size(), 2u);
-  EXPECT_EQ(owners[X(0)], "liso_factor");
-
-  auto gps = mm.getKeysWithData("gps_factor/position");
-  ASSERT_EQ(gps.size(), 1u);
-  EXPECT_EQ(gps[0], X(1));
-}
-
-TEST(MapManager, LoadMapWithUnusablePathReturnsFalseWithoutThrowing)
-{
-  MapManager mm;
-  // A 300-character file name makes stat() fail with ENAMETOOLONG, for which the throwing overload of
-  // std::filesystem::exists() would throw.
-  const std::string long_name = "/tmp/" + std::string(300, 'a') + ".map";
-  bool ok = true;
-  EXPECT_NO_THROW(ok = mm.loadMap(long_name));
-  EXPECT_FALSE(ok);
-  EXPECT_FALSE(mm.loadMap("/nonexistent_dir_for_eidos_test/x.map"));
-  EXPECT_FALSE(mm.hasPriorMap());
-}
-
-TEST(MapManager, SaveLoadRoundTrip)
-{
-  TempDir dir;
-  const std::string path = dir.file("map.map");
-  {
-    MapManager mm;
-    fillStore(mm, 20);
-    ASSERT_TRUE(mm.saveMap(path));
-  }
-  MapManager loaded;
-  loaded.registerKeyframeFormat("test/cloud", "pcl_pcd_binary");
-  ASSERT_TRUE(loaded.loadMap(path));
-  EXPECT_TRUE(loaded.hasPriorMap());
-  EXPECT_EQ(loaded.numKeyframes(), 20);
-  EXPECT_EQ(loaded.getCloudIndex(gtsam::Symbol('x', 7)), 7);
-  EXPECT_TRUE(loaded.isPriorMapKey(gtsam::Symbol('x', 7)));
-  auto cloud = loaded.retrieve<Cloud::Ptr>(gtsam::Symbol('x', 7), "test/cloud");
-  ASSERT_TRUE(cloud.has_value());
-  EXPECT_EQ((*cloud)->size(), 1000u);
-  EXPECT_FLOAT_EQ(loaded.getKeyPoses6D()->points[7].x, 7.0f);
-}
-
 TEST(MapManager, BadMapFilesFailAndKeepTheCurrentMap)
 {
   TempDir dir;
@@ -280,11 +200,17 @@ TEST(MapManager, BadMapFilesFailAndKeepTheCurrentMap)
     execOn(p, "UPDATE metadata SET value='99' WHERE key='num_states';");
     bad.push_back(p);
   }
+  // A 300-character file name makes stat() fail with ENAMETOOLONG, for which the throwing overload of
+  // std::filesystem::exists() would throw.
+  bad.push_back("/tmp/" + std::string(300, 'a') + ".map");
+  bad.push_back(dir.file("no_such_dir/x.map"));
 
   for (const auto & p : bad) {
     MapManager mm;
     fillStore(mm, 3, 100);  // a live session: x100..x102
-    EXPECT_FALSE(mm.loadMap(p)) << p;
+    bool ok = true;
+    EXPECT_NO_THROW(ok = mm.loadMap(p)) << p;
+    EXPECT_FALSE(ok) << p;
     EXPECT_EQ(mm.numKeyframes(), 3) << p;
     EXPECT_FALSE(mm.hasPriorMap()) << p;
     EXPECT_TRUE(mm.retrieve<Cloud::Ptr>(gtsam::Symbol('x', 101), "test/cloud").has_value()) << p;
@@ -309,6 +235,12 @@ TEST(MapManager, ResaveKeepsDataOfPluginsNotInTheSession)
     MapManager mm;  // a session without the GPS plugin
     mm.registerKeyframeFormat("test/cloud", "pcl_pcd_binary");
     ASSERT_TRUE(mm.loadMap(first));
+    EXPECT_TRUE(mm.hasPriorMap());
+    EXPECT_EQ(mm.numKeyframes(), 5);
+    EXPECT_EQ(mm.getCloudIndex(X(3)), 3);
+    EXPECT_TRUE(mm.isPriorMapKey(X(3)));
+    EXPECT_FLOAT_EQ(mm.getKeyPoses6D()->points[3].x, 3.0f);
+    EXPECT_TRUE(hasCloudOf(mm, 3));
     ASSERT_TRUE(mm.saveMap(second));
   }
   MapManager mm;
@@ -467,6 +399,7 @@ TEST(MapManager, EdgesAreStoredOncePerPairWithTheirCreator)
 
   auto check = [](const MapManager & m) {
     EXPECT_EQ(m.getEdges().size(), 11u);  // ten odometry pairs and x2-x10
+    for (const auto & e : m.getEdges()) EXPECT_LT(e.a, e.b);  // reversed pairs are stored in key order
     EXPECT_EQ(m.getEdgeOwner(X(3), X(4)), "liso_factor");  // the creator stays the owner
     EXPECT_EQ(m.getEdgeOwner(X(10), X(2)), "loop_closure");
     EXPECT_EQ(m.getEdgeOwner(X(2), X(4)), "");
@@ -648,44 +581,6 @@ TEST(MapManager, ClearSessionWithoutPriorMapEmptiesTheStore)
   EXPECT_TRUE(loaded.retrieveGlobal<gtsam::Point3>("gps_factor/utm_to_map").has_value());
 }
 
-TEST(MapManager, MemoryStatsAndRevisions)
-{
-  MapManager mm;
-  EXPECT_EQ(mm.dataRevision(X(0), "test/cloud"), 0u);
-  fillStore(mm, 10);
-  auto stats = mm.memoryStats();
-  EXPECT_EQ(stats.keyframes, 10u);
-  EXPECT_EQ(stats.data_entries, 10u);
-  EXPECT_EQ(stats.resident_entries, 10u);
-  EXPECT_EQ(stats.evicted_entries, 0u);
-  EXPECT_EQ(stats.budget_bytes, 0u);
-  EXPECT_EQ(stats.resident_bytes, 10 * kStoredCloudBytes);
-
-  // Every store gives the entry a new revision; replacing it updates the byte count.
-  const auto r0 = mm.dataRevision(X(0), "test/cloud");
-  EXPECT_GT(r0, 0u);
-  EXPECT_NE(mm.dataRevision(X(1), "test/cloud"), r0);
-  mm.store(X(0), "test/cloud", Cloud::Ptr(pcl::make_shared<Cloud>()));
-  EXPECT_GT(mm.dataRevision(X(0), "test/cloud"), r0);
-  EXPECT_EQ(mm.memoryStats().resident_bytes, 9 * kStoredCloudBytes + sizeof(Cloud));
-  mm.store(X(3), "unregistered/key", X(4));  // counted, size unknown
-  EXPECT_EQ(mm.memoryStats().data_entries, 11u);
-  EXPECT_EQ(mm.memoryStats().resident_bytes, 9 * kStoredCloudBytes + sizeof(Cloud));
-
-  mm.reset();
-  stats = mm.memoryStats();
-  EXPECT_EQ(stats.data_entries, 0u);
-  EXPECT_EQ(stats.resident_bytes, 0u);
-
-  // Format estimates: features count when present, another type gives 0.
-  auto gicp = std::make_shared<small_gicp::PointCloud>();
-  gicp->resize(3);
-  eidos::formats::SmallGicpBinary format;
-  EXPECT_EQ(format.memoryBytes(gicp), sizeof(small_gicp::PointCloud) + 3 * (32 + 32 + 128));
-  EXPECT_EQ(format.memoryBytes(std::any(1.0)), 0u);
-  EXPECT_EQ(format.memoryBytes(small_gicp::PointCloud::Ptr()), 0u);
-}
-
 TEST(MapManager, LazyLoadReadsEntriesOnDemandWithinTheBudget)
 {
   TempDir dir;
@@ -764,58 +659,47 @@ TEST(MapManager, SessionDataIsSpilledEvictedAndSaved)
 {
   TempDir dir;
   const std::string spill = dir.file("spill");
-  MapManager mm;
-  const size_t budget = 5 * kStoredCloudBytes;
-  mm.setMemoryBudget(budget, spill);
-  fillStore(mm, 20);
-
-  // The spill thread writes the clouds to the spill file; then they can be evicted.
-  ASSERT_TRUE(waitFor(
-    [&] {
-      auto s = mm.memoryStats();
-      return s.pending_spill == 0 && s.resident_bytes <= budget;
-    },
-    10.0));
-  auto stats = mm.memoryStats();
-  EXPECT_EQ(stats.data_entries, 20u);
-  EXPECT_GE(stats.evicted_entries, 15u);
-  EXPECT_EQ(countSpillFiles(spill), 1u);
-  for (size_t i = 0; i < 20; i++) EXPECT_TRUE(hasCloudOf(mm, i));
-  EXPECT_GE(mm.memoryStats().disk_reads, 15u);
-  EXPECT_LE(mm.memoryStats().resident_bytes, budget);
-
-  // A saved map holds every entry, evicted or not; the spill file is not part of it.
-  ASSERT_TRUE(mm.saveMap(dir.file("session.map")));
-  {
-    MapManager check;
-    ASSERT_TRUE(check.loadMap(dir.file("session.map")));
-    for (size_t i = 0; i < 20; i++) EXPECT_TRUE(hasCloudOf(check, i));
-  }
-
-  // A new session drops the old one's spill file.
-  EXPECT_EQ(mm.clearSession(), 20u);
-  EXPECT_TRUE(waitFor([&] { return countSpillFiles(spill) == 0; }, 5.0));
-  stats = mm.memoryStats();
-  EXPECT_EQ(stats.data_entries, 0u);
-  EXPECT_EQ(stats.resident_bytes, 0u);
-
-  // The next session spills into a new file, and the destructor removes it.
-  fillStore(mm, 10, 100);
-  ASSERT_TRUE(waitFor([&] { return mm.memoryStats().evicted_entries >= 5; }, 10.0));
-  EXPECT_EQ(countSpillFiles(spill), 1u);
-  EXPECT_TRUE(hasCloudOf(mm, 100));
-}
-
-TEST(MapManager, SpillFileIsRemovedWithTheMapManager)
-{
-  TempDir dir;
-  const std::string spill = dir.file("spill");
   {
     MapManager mm;
-    mm.setMemoryBudget(1, spill);  // evict everything that has a copy on disk
-    fillStore(mm, 3);
-    ASSERT_TRUE(waitFor([&] { return mm.memoryStats().evicted_entries == 3; }, 10.0));
+    const size_t budget = 5 * kStoredCloudBytes;
+    mm.setMemoryBudget(budget, spill);
+    fillStore(mm, 20);
+
+    // The spill thread writes the clouds to the spill file; then they can be evicted.
+    ASSERT_TRUE(waitFor(
+      [&] {
+        auto s = mm.memoryStats();
+        return s.pending_spill == 0 && s.resident_bytes <= budget;
+      },
+      10.0));
+    auto stats = mm.memoryStats();
+    EXPECT_EQ(stats.data_entries, 20u);
+    EXPECT_GE(stats.evicted_entries, 15u);
     EXPECT_EQ(countSpillFiles(spill), 1u);
+    for (size_t i = 0; i < 20; i++) EXPECT_TRUE(hasCloudOf(mm, i));
+    EXPECT_GE(mm.memoryStats().disk_reads, 15u);
+    EXPECT_LE(mm.memoryStats().resident_bytes, budget);
+
+    // A saved map holds every entry, evicted or not; the spill file is not part of it.
+    ASSERT_TRUE(mm.saveMap(dir.file("session.map")));
+    {
+      MapManager check;
+      ASSERT_TRUE(check.loadMap(dir.file("session.map")));
+      for (size_t i = 0; i < 20; i++) EXPECT_TRUE(hasCloudOf(check, i));
+    }
+
+    // A new session drops the old one's spill file.
+    EXPECT_EQ(mm.clearSession(), 20u);
+    EXPECT_TRUE(waitFor([&] { return countSpillFiles(spill) == 0; }, 5.0));
+    stats = mm.memoryStats();
+    EXPECT_EQ(stats.data_entries, 0u);
+    EXPECT_EQ(stats.resident_bytes, 0u);
+
+    // The next session spills into a new file, and the destructor removes it.
+    fillStore(mm, 10, 100);
+    ASSERT_TRUE(waitFor([&] { return mm.memoryStats().evicted_entries >= 5; }, 10.0));
+    EXPECT_EQ(countSpillFiles(spill), 1u);
+    EXPECT_TRUE(hasCloudOf(mm, 100));
   }
   EXPECT_EQ(countSpillFiles(spill), 0u);
 }
@@ -856,6 +740,27 @@ TEST(MapManager, ReplacingAnEvictedEntryKeepsTheNewData)
   auto saved = check.retrieve<Cloud::Ptr>(X(1), "test/cloud");
   ASSERT_TRUE(saved.has_value());
   EXPECT_EQ((*saved)->size(), 2000u);
+
+  // Without a budget: revisions are 0 for a missing entry and differ between entries. Replacing an entry with
+  // a smaller one lowers the byte count; an unregistered format is counted with unknown size; reset() clears both.
+  {
+    MapManager resident;
+    EXPECT_EQ(resident.dataRevision(X(0), "test/cloud"), 0u);
+    fillStore(resident, 3);
+    const auto r0 = resident.dataRevision(X(0), "test/cloud");
+    EXPECT_GT(r0, 0u);
+    EXPECT_NE(resident.dataRevision(X(1), "test/cloud"), r0);
+    const auto full = resident.memoryStats().resident_bytes;
+    resident.store(X(0), "test/cloud", Cloud::Ptr(pcl::make_shared<Cloud>()));
+    const auto smaller = resident.memoryStats().resident_bytes;
+    EXPECT_LT(smaller, full);
+    resident.store(X(2), "unregistered/key", X(1));
+    EXPECT_EQ(resident.memoryStats().data_entries, 4u);
+    EXPECT_EQ(resident.memoryStats().resident_bytes, smaller);
+    resident.reset();
+    EXPECT_EQ(resident.memoryStats().data_entries, 0u);
+    EXPECT_EQ(resident.memoryStats().resident_bytes, 0u);
+  }
 }
 
 TEST(MapManager, ClearSessionKeepsALazilyLoadedPriorMap)

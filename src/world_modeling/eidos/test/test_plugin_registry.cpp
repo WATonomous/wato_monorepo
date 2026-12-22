@@ -17,6 +17,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -74,68 +75,15 @@ protected:
   eidos::AtomicSlot<gtsam::Values> values;
 };
 
-/// Factor plugin that declares (or not) that it creates states.
-class CreatorFlagPlugin : public eidos::FactorPlugin
-{
-public:
-  CreatorFlagPlugin(const std::string & name, bool creates)
-  : creates_(creates)
-  {
-    name_ = name;
-  }
-
-  void onInitialize() override
-  {}
-
-  void activate() override
-  {}
-
-  void deactivate() override
-  {}
-
-  bool createsStates() const override
-  {
-    return creates_;
-  }
-
-private:
-  bool creates_;
-};
-
-TEST_F(PluginRegistryTest, StateCreatorsListsThePluginsThatDeclareIt)
-{
-  EXPECT_TRUE(registry.stateCreators().empty());
-  registry.factor_plugins.push_back(std::make_shared<CreatorFlagPlugin>("liso_factor", true));
-  registry.factor_plugins.push_back(std::make_shared<CreatorFlagPlugin>("gps_factor", false));
-  registry.factor_plugins.push_back(std::make_shared<CreatorFlagPlugin>("scan2d_factor", true));
-  EXPECT_EQ(registry.stateCreators(), (Names{"liso_factor", "scan2d_factor"}));
-}
-
-TEST_F(PluginRegistryTest, EmptyListsLoad)
-{
-  EXPECT_TRUE(load(makeNode({}, {}, {})));
-  EXPECT_TRUE(registry.factor_plugins.empty());
-}
-
 TEST_F(PluginRegistryTest, MissingPluginTypeFailsForEveryKind)
 {
   EXPECT_FALSE(load(makeNode({"liso_factor"}, {}, {})));
   EXPECT_FALSE(load(makeNode({}, {"gps_icp_relocalisation"}, {})));
   EXPECT_FALSE(load(makeNode({}, {}, {"map_vis"})));
+  EXPECT_FALSE(load(makeNode({"f"}, {}, {}, {rclcpp::Parameter("f.plugin", "eidos::NoSuchFactor")})));  // unknown class
   EXPECT_TRUE(registry.factor_plugins.empty());
   EXPECT_TRUE(registry.reloc_plugins.empty());
   EXPECT_TRUE(registry.vis_plugins.empty());
-}
-
-TEST_F(PluginRegistryTest, UnknownClassFails)
-{
-  EXPECT_FALSE(load(makeNode({"f"}, {}, {}, {rclcpp::Parameter("f.plugin", "eidos::NoSuchFactor")})));
-}
-
-TEST_F(PluginRegistryTest, DuplicateNameAcrossListsFails)
-{
-  EXPECT_FALSE(load(makeNode({"x"}, {}, {"x"}, {rclcpp::Parameter("x.plugin", "eidos::NoSuchFactor")})));
-  EXPECT_FALSE(load(makeNode({"y", "y"}, {}, {})));
 }
 
 TEST_F(PluginRegistryTest, RetryOnTheSameNodeDoesNotThrow)
@@ -201,8 +149,8 @@ TEST_F(PluginRegistryTest, DeclareNoiseParameterValidates)
 class CleanupProbe : public eidos::FactorPlugin
 {
 public:
-  CleanupProbe(std::atomic<bool> & callback_running, std::atomic<int> & cleanups, std::atomic<bool> & freed_early)
-  : callback_running_(callback_running)
+  CleanupProbe(std::function<bool()> callback_running, std::atomic<int> & cleanups, std::atomic<bool> & freed_early)
+  : callback_running_(std::move(callback_running))
   , cleanups_(cleanups)
   , freed_early_(freed_early)
   {
@@ -211,7 +159,7 @@ public:
 
   ~CleanupProbe() override
   {
-    if (callback_running_) freed_early_ = true;
+    if (callback_running_()) freed_early_ = true;
   }
 
   void onInitialize() override
@@ -229,49 +177,10 @@ public:
   }
 
 private:
-  std::atomic<bool> & callback_running_;
+  std::function<bool()> callback_running_;
   std::atomic<int> & cleanups_;
   std::atomic<bool> & freed_early_;
 };
-
-TEST_F(PluginRegistryTest, ClearRunsCleanupHooksAndWaitsForRunningCallbacks)
-{
-  auto node = makeNode({}, {}, {});
-  ASSERT_TRUE(load(node));
-  std::atomic<bool> running{false};
-  std::atomic<bool> started{false};
-  std::atomic<int> cleanups{0};
-  std::atomic<bool> freed_early{false};
-  registry.factor_plugins.push_back(std::make_shared<CleanupProbe>(running, cleanups, freed_early));
-
-  // A plugin-style callback in its own MutuallyExclusive group, still running when clear() starts.
-  auto group = node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
-  auto timer = node->create_wall_timer(
-    std::chrono::milliseconds(1),
-    [&]() {
-      if (started.exchange(true)) return;
-      running = true;
-      std::this_thread::sleep_for(std::chrono::milliseconds(300));
-      running = false;
-    },
-    group);
-  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
-  executor.add_node(node->get_node_base_interface());
-  std::thread spinner([&]() { executor.spin(); });
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (!running && std::chrono::steady_clock::now() < deadline) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
-  ASSERT_TRUE(running.load());
-
-  registry.clear();
-  EXPECT_EQ(cleanups.load(), 1);
-  EXPECT_FALSE(freed_early.load());
-  EXPECT_TRUE(registry.factor_plugins.empty());
-
-  executor.cancel();
-  spinner.join();
-}
 
 /// Factor plugin with a callback that runs once, passes the active check and then blocks until the cleanup
 /// hook starts or `hold` has passed. Cleanup hooks that the registry runs without waiting for it therefore
@@ -393,11 +302,19 @@ TEST_F(PluginLifecycleRaceTest, CleanupHooksNeverRunUnderACallbackThatPassedItsA
   ASSERT_NO_FATAL_FAILURE(startProbe(std::chrono::milliseconds(1000)));
   probe_->deactivate();  // inactive, but the callback that passed the check still runs
   ASSERT_TRUE(probe_->inFlight());
+  // A second plugin, owned only by the registry: its hook must run and it must not be freed under the callback.
+  std::atomic<int> cleanups{0};
+  std::atomic<bool> freed_early{false};
+  registry.factor_plugins.push_back(
+    std::make_shared<CleanupProbe>([this]() { return probe_->inFlight(); }, cleanups, freed_early));
 
   registry.clear();
   EXPECT_EQ(probe_->cleanup_overlaps.load(), 0);
   EXPECT_EQ(probe_->used_after_release.load(), 0);
   EXPECT_FALSE(probe_->inFlight());
+  EXPECT_EQ(cleanups.load(), 1);
+  EXPECT_FALSE(freed_early.load());
+  EXPECT_TRUE(registry.factor_plugins.empty());
 }
 
 // Once deactivateAll() returns, no plugin callback is running.

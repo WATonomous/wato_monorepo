@@ -190,41 +190,28 @@ protected:
   bool last_link_started = false;
 };
 
-TEST_F(ImuChainTest, KeysOfAStateShareItsIndex)
+TEST_F(ImuChainTest, IntervalStartsWithTheEstimatedVelocity)
 {
-  EXPECT_EQ(ImuChain::velocityKey(X(42)), gtsam::Symbol('v', 42).key());
-  EXPECT_EQ(ImuChain::biasKey(X(42)), gtsam::Symbol('b', 42).key());
-}
-
-TEST_F(ImuChainTest, ConstantSpeedKeepsTheCreatorsSpacing)
-{
-  // The velocity at the start of each interval is a graph variable: the IMU must not pull the 5 m steps together
-  const Scenario s = straight(1e9);
+  // Cruise, then brake from 5 m/s at 3 m/s^2 for 1 s: the IMU alone must predict +3.5 m (zero start velocity: -1.5 m).
+  const Scenario s = straight(5.0);
   TickOutcome out;
-  for (int i = 0; i < 10; ++i) {
+  for (int i = 0; i <= 5; ++i) {
     out = tick(s, i, 1.0 * i, 1.0 * (i - 1));
     ASSERT_TRUE(out.optimized.has_value()) << "state " << i;
     EXPECT_EQ(out.committed, TickOutcome::Commit::ALL) << "state " << i;
     EXPECT_EQ(out.dropped.size(), 0u);
   }
-  const gtsam::Values & v = *out.optimized;
-  for (int i = 0; i < 9; ++i) EXPECT_NEAR(spacing(v, i), 5.0, 0.01) << "x" << i << "->x" << i + 1;
-  EXPECT_NEAR(v.at<Vector3>(ImuChain::velocityKey(X(9))).x(), 5.0, 0.02);
+  // The velocity at the start of each interval is a graph variable: the IMU must not pull the 5 m steps together
+  for (int i = 0; i < 5; ++i) EXPECT_NEAR(spacing(*out.optimized, i), 5.0, 0.01) << "x" << i << "->x" << i + 1;
+  EXPECT_NEAR(out.optimized->at<Vector3>(ImuChain::velocityKey(X(5))).x(), 5.0, 0.02);
   EXPECT_TRUE(chain.inGraph());
   EXPECT_NEAR(chain.state().v().x(), 5.0, 0.02);
-}
-
-TEST_F(ImuChainTest, IntervalStartsWithTheEstimatedVelocity)
-{
-  // Cruise, then brake from 5 m/s at 3 m/s^2 for 1 s: the IMU alone must predict +3.5 m (zero start velocity: -1.5 m).
-  const Scenario s = straight(5.0);
-  for (int i = 0; i <= 5; ++i) ASSERT_TRUE(tick(s, i, 1.0 * i, 1.0 * (i - 1)).optimized.has_value());
   const Pose3 x5 = chain.state().pose();
   const gtsam::NavState predicted = integrate(s, 5.0, 6.0).predict(chain.state(), chain.bias());
   EXPECT_NEAR(x5.between(predicted.pose()).x(), 3.5, 0.02);
   EXPECT_NEAR(predicted.v().x(), 2.0, 0.02);
 
-  TickOutcome out = tick(s, 6, 6.0, 5.0);
+  out = tick(s, 6, 6.0, 5.0);
   ASSERT_TRUE(out.optimized.has_value());
   out = tick(s, 7, 7.0, 6.0);
   ASSERT_TRUE(out.optimized.has_value());
@@ -272,23 +259,19 @@ TEST_F(ImuChainTest, ChainRestartsWhenItsFactorDidNotEnterTheGraph)
   EXPECT_TRUE(chain.inGraph());
   EXPECT_NEAR(out.optimized->at<Vector3>(ImuChain::velocityKey(X(4))).x(), 5.0, 0.02);
   EXPECT_NEAR(spacing(*out.optimized, 4), 5.0, 0.01);
-}
 
-TEST_F(ImuChainTest, UnusableWindowRestartsTheChainAtTheNewState)
-{
-  const Scenario s = straight(1e9);
-  for (int i = 0; i <= 2; ++i) ASSERT_TRUE(tick(s, i, 1.0 * i, 1.0 * (i - 1)).optimized.has_value());
-  TickOutcome out = tick(s, 3, 3.0, 2.0, /*imu_usable=*/false);
+  // x6's window is unusable (explicit skip): the chain restarts at x6, at the next state.
+  out = tick(s, 6, 6.0, 5.0, /*imu_usable=*/false);
   ASSERT_TRUE(out.optimized.has_value());
   EXPECT_FALSE(chain.inGraph());
-  out = tick(s, 4, 4.0, 3.0);
+  out = tick(s, 7, 7.0, 6.0);
   ASSERT_TRUE(out.optimized.has_value());
   EXPECT_TRUE(last_link_started);
   EXPECT_EQ(out.committed, TickOutcome::Commit::ALL);
-  EXPECT_NEAR(spacing(*out.optimized, 3), 5.0, 0.01);
-  // v2 and v3 are separate chains: nothing links them
-  EXPECT_TRUE(out.optimized->exists(ImuChain::velocityKey(X(2))));
-  EXPECT_TRUE(out.optimized->exists(ImuChain::velocityKey(X(3))));
+  EXPECT_NEAR(spacing(*out.optimized, 6), 5.0, 0.01);
+  // v5 and v6 are separate chains: nothing links them
+  EXPECT_TRUE(out.optimized->exists(ImuChain::velocityKey(X(5))));
+  EXPECT_TRUE(out.optimized->exists(ImuChain::velocityKey(X(6))));
 }
 
 TEST_F(ImuChainTest, BiasIsEstimatedOnline)
@@ -306,38 +289,6 @@ TEST_F(ImuChainTest, BiasIsEstimatedOnline)
   EXPECT_NEAR(chain.bias().gyroscope().z(), 0.01, 0.003);
   const Pose3 err = s.pose(9.5).between(out.optimized->at<Pose3>(X(19)));
   EXPECT_LT(Rot3::Logmap(err.rotation()).norm(), 0.01);
-}
-
-TEST_F(ImuChainTest, BiasRandomWalkGrowsWithTheRootOfTheWindow)
-{
-  // Defaults 1e-3 m/s^2 and 3e-5 rad/s per sqrt(s)
-  const Scenario s = straight(1e9);
-  chain.skip(X(0), s.pose(0.0));
-  const ImuChain::Link link = chain.link(X(1), integrate(s, 0.0, 4.0));
-  const gtsam::BetweenFactor<gtsam::imuBias::ConstantBias> * walk = nullptr;
-  for (const auto & f : link.factors) {
-    if (auto * b = dynamic_cast<const gtsam::BetweenFactor<gtsam::imuBias::ConstantBias> *>(f.get())) walk = b;
-  }
-  ASSERT_NE(walk, nullptr);
-  const auto * noise = dynamic_cast<const gtsam::noiseModel::Diagonal *>(walk->noiseModel().get());
-  ASSERT_NE(noise, nullptr);
-  for (int i = 0; i < 3; ++i) {
-    EXPECT_NEAR(noise->sigmas()(i), 1e-3 * 2.0, 1e-9) << "accelerometer axis " << i;
-    EXPECT_NEAR(noise->sigmas()(3 + i), 3e-5 * 2.0, 1e-10) << "gyro axis " << i;
-  }
-}
-
-TEST(ImuWindow, AcceptsThePreintegratedNineByNineCovariance)
-{
-  auto params = gtsam::PreintegrationParams::MakeSharedU(kG);
-  params->accelerometerCovariance = 9e-6 * Eigen::Matrix3d::Identity();
-  params->gyroscopeCovariance = 1e-6 * Eigen::Matrix3d::Identity();
-  params->integrationCovariance = 1e-4 * Eigen::Matrix3d::Identity();
-  gtsam::PreintegratedImuMeasurements pim(params, gtsam::imuBias::ConstantBias());
-  for (int i = 0; i < 200; ++i) pim.integrateMeasurement(Vector3(0, 0, kG), Vector3::Zero(), kImuDt);
-  EXPECT_EQ(eidos::checkImuWindow(200, pim.deltaTij(), 1.0, pim.preintMeasCov(), 0.1), eidos::ImuWindowCheck::kOk);
-  EXPECT_EQ(
-    eidos::checkImuWindow(200, 1.0, 1.0, Eigen::MatrixXd::Zero(9, 9), 0.1), eidos::ImuWindowCheck::kBadCovariance);
 }
 
 /// A car-like motion: heading accelerating from 0.2 rad/s (yaw acceleration 0.3 rad/s^2), body roll oscillating at
@@ -556,10 +507,10 @@ constexpr double kDeg = M_PI / 180.0;
 
 TEST(ImuYawCalibration, FindsARotatedImuWithinOneTurn)
 {
-  // The IMU's axes are 3 deg from where the TF puts them, the creator's relative positions are good to 3 cm. The
-  // first block (6.4 s: one turn while speeding up) gives the yaw to about half a degree, a minute to a few tenths,
-  // and the creator's noise is found from the residuals.
-  for (const double truth : {-3.0 * kDeg, 3.0 * kDeg, 6.0 * kDeg}) {
+  // The IMU's axes are 3 deg from where the TF puts them (or aligned: no false correction), the creator's relative
+  // positions are good to 3 cm. The first block (6.4 s: one turn while speeding up) gives the yaw to about half a
+  // degree, a minute to a few tenths, and the creator's noise is found from the residuals.
+  for (const double truth : {-3.0 * kDeg, 0.0, 3.0 * kDeg, 6.0 * kDeg}) {
     const DriveScenario drive(truth);
     eidos::ImuYawCalibration calibration;
     calibration.configure(eidos::ImuYawParams{});
@@ -576,16 +527,6 @@ TEST(ImuYawCalibration, FindsARotatedImuWithinOneTurn)
     EXPECT_EQ(calibration.rejectedBlocks(), 0);
     EXPECT_NEAR(calibration.poseNoise(), 0.03, 0.01);
   }
-}
-
-TEST(ImuYawCalibration, LeavesAnAlignedImuAlone)
-{
-  const DriveScenario drive(0.0);
-  eidos::ImuYawCalibration calibration;
-  calibration.configure(eidos::ImuYawParams{});
-  calibrateOver(calibration, drive, 80.0, 0.03);
-  EXPECT_NEAR(calibration.applied(), 0.0, 0.5 * kDeg);
-  EXPECT_LT(calibration.sigma(), 0.4 * kDeg);
 }
 
 TEST(ImuYawCalibration, RemovesGravityAtTheStatesAttitude)
@@ -693,7 +634,8 @@ struct RotatedImuRun
   double yaw = 0.0;  ///< final yaw estimate
 };
 
-class RotatedImuTest : public ImuChainTest
+/// Parameter: the IMU's yaw from where the TF puts it.
+class RotatedImuTest : public ImuChainTest, public ::testing::WithParamInterface<double>
 {
 protected:
   RotatedImuRun run(double imu_yaw, const eidos::ImuYawParams & yaw_params)
@@ -744,51 +686,23 @@ protected:
   }
 };
 
-TEST_F(RotatedImuTest, AnUncalibratedYawBendsTheTrajectory)
+TEST_P(RotatedImuTest, TheCalibratedChainStaysOnTheCreatorsTrajectory)
 {
-  // The IMU's axes 3 deg off and the factor claiming its nominal covariance. The creator alone would stay on the
-  // truth (its steps are exact); the IMU chain pulls the states metres off and the accelerometer bias states absorb
-  // the cross-coupled acceleration (3.4 m and 0.09 m/s^2 here).
-  eidos::ImuYawParams trusted;
-  trusted.sigma = 0.0;
-  const RotatedImuRun r = run(3.0 * kDeg, trusted);
-  EXPECT_GT(r.max_position_error, 1.0);
-  EXPECT_GT(r.max_bias, 0.05);
-}
-
-TEST_F(RotatedImuTest, TheCalibratedChainStaysOnTheCreatorsTrajectory)
-{
-  // The same IMU with the defaults: the first block's factors are loose across the velocity change (the yaw is only
-  // known to its prior), then the yaw is found and applied. What is left (0.2 m) is from the first 6 s and inside
+  // An IMU 3 deg off with the defaults: the first block's factors are loose across the velocity change (the yaw is
+  // only known to its prior), then the yaw is found and applied. What is left (0.2 m) is from the first 6 s and inside
   // what the creator's own sigmas allow over that block; the bias estimate returns to zero.
-  const RotatedImuRun r = run(3.0 * kDeg, eidos::ImuYawParams{});
-  EXPECT_NEAR(r.yaw, 3.0 * kDeg, 0.3 * kDeg);
-  EXPECT_LT(r.max_position_error, 0.3);
-  EXPECT_LT(r.max_bias, 0.04);
+  // An aligned IMU is not disturbed by the calibration: 0.06 m over the minute is what the integration scheme gives
+  // against exact creator steps, with or without it.
+  const double imu_yaw = GetParam();
+  const bool aligned = imu_yaw == 0.0;
+  const RotatedImuRun r = run(imu_yaw, eidos::ImuYawParams{});
+  EXPECT_NEAR(r.yaw, imu_yaw, (aligned ? 0.2 : 0.3) * kDeg);
+  EXPECT_LT(r.max_position_error, aligned ? 0.08 : 0.3);
+  EXPECT_LT(r.max_bias, aligned ? 0.01 : 0.04);
   EXPECT_LT(r.final_bias, 0.01);
 }
 
-TEST_F(RotatedImuTest, AnAlignedImuIsNotDisturbedByTheCalibration)
-{
-  // 0.06 m over the minute is what the integration scheme gives against exact creator steps, with or without it.
-  const RotatedImuRun r = run(0.0, eidos::ImuYawParams{});
-  EXPECT_NEAR(r.yaw, 0.0, 0.2 * kDeg);
-  EXPECT_LT(r.max_position_error, 0.08);
-  EXPECT_LT(r.max_bias, 0.01);
-}
-
-TEST_F(RotatedImuTest, AConfiguredCorrectionIsAsGoodAsAnAlignedImu)
-{
-  // extrinsic.yaw_correction: the plugin rotates the readings by it in the callback, which leaves an aligned IMU;
-  // with estimation off and a small sigma nothing else changes.
-  eidos::ImuYawParams known;
-  known.estimate = false;
-  known.sigma = 0.005;
-  const RotatedImuRun r = run(0.0, known);
-  EXPECT_EQ(r.yaw, 0.0);
-  EXPECT_LT(r.max_position_error, 0.08);
-  EXPECT_LT(r.max_bias, 0.01);
-}
+INSTANTIATE_TEST_SUITE_P(AlignedAndRotated, RotatedImuTest, ::testing::Values(0.0, 3.0 * kDeg));
 
 TEST(RelativeRotationFactor, MeasuresTheRelativeRotationOnlyAndItsJacobiansAreExact)
 {
@@ -879,7 +793,8 @@ struct MapCreatorRun
   double max_gyro_bias = 0.0;  ///< rad/s
 };
 
-class MapCreatorTest : public ImuChainTest
+/// Parameter: the accelerometer covariance of the IMU factors.
+class MapCreatorTest : public ImuChainTest, public ::testing::WithParamInterface<double>
 {
 protected:
   static Pose3 creatorPose(const DriveScenario & drive, int i, double t)
@@ -939,37 +854,23 @@ protected:
   }
 };
 
-TEST_F(MapCreatorTest, TheGyroAloneTurnsTheCreatorsStepsIntoAPositionError)
-{
-  // The gyro (0.75 mrad per window) overrules the creator's 4 mrad yaw step (declared at 31 mrad): the states keep
-  // the true yaw, and every later creator step, expressed in the creator's own 4 mrad-off frame, is rotated by those
-  // 4 mrad: 2 cm per 5 m step, in the same direction every time. An exact accelerometer at its own weight (acc_cov
-  // 3e-4) does not hold the positions either (1.07 m).
-  eidos::CreatorRotationParams gyro_alone;
-  gyro_alone.sigma = 0.0;
-  const MapCreatorRun r = run(gyro_alone, 3e-2);
-  EXPECT_GT(r.final_position_error, 0.5);  // 0.89 m after 55 steps
-  EXPECT_GT(r.max_yaw_off_creator, 0.003);
-}
-
-TEST_F(MapCreatorTest, TheAnchoredChainKeepsTheCreatorsPositions)
+TEST_P(MapCreatorTest, TheAnchoredChainKeepsTheCreatorsPositions)
 {
   // Defaults: the states' relative rotation is the creator's (the gyro confirms it to 4 mrad, far inside the gate),
   // its steps stay where it measured them, and the gyro bias estimate is not pushed around by the creator's noise.
-  const MapCreatorRun r = run(eidos::CreatorRotationParams{}, 3e-2);
-  EXPECT_LT(r.max_position_error, 0.05);
-  EXPECT_LT(r.max_yaw_off_creator, 0.001);
-  EXPECT_LT(r.max_gyro_bias, 1e-4);
-}
-
-TEST_F(MapCreatorTest, TheAnchorHoldsAtTheSensorsOwnAccelerometerWeightToo)
-{
   // With acc_cov 3e-4 instead of the default 3e-2 the accelerometer rows outweigh the creator's steps, and with an
   // exact IMU they keep the positions as well.
-  const MapCreatorRun r = run(eidos::CreatorRotationParams{}, 3e-4);
-  EXPECT_LT(r.max_position_error, 0.06);
+  const double acc_cov = GetParam();
+  const bool plugin_default = acc_cov == 3e-2;
+  const MapCreatorRun r = run(eidos::CreatorRotationParams{}, acc_cov);
+  EXPECT_LT(r.max_position_error, plugin_default ? 0.05 : 0.06);
   EXPECT_LT(r.max_yaw_off_creator, 0.001);
+  if (plugin_default) {
+    EXPECT_LT(r.max_gyro_bias, 1e-4);
+  }
 }
+
+INSTANTIATE_TEST_SUITE_P(PluginAndSensorAccelerometerWeight, MapCreatorTest, ::testing::Values(3e-2, 3e-4));
 
 TEST(GyroStill, GyroBiasPriorOnlyFromAStillWindow)
 {

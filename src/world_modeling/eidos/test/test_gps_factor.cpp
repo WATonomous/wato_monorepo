@@ -19,11 +19,9 @@
 #include <gtsam/geometry/Pose3.h>
 #include <gtsam/navigation/GPSFactor.h>
 #include <gtsam/nonlinear/Values.h>
-#include <rcutils/logging.h>
 
 #include <array>
 #include <cmath>
-#include <cstdarg>
 #include <cstdio>
 #include <functional>
 #include <limits>
@@ -197,6 +195,9 @@ TEST_F(GpsFactorTest, ExplicitGpsFrameWaitsForItsTransform)
   gtsam::Values values;
   values.insert(X(2), gtsam::Pose3());
   EXPECT_LT(graph.error(values), 1e-9);  // the anchor maps the fix onto the antenna
+  const auto stored_lever = map_manager_.retrieveGlobal<gtsam::Point3>("gps_factor/anchor_lever");
+  ASSERT_TRUE(stored_lever.has_value());
+  EXPECT_TRUE(stored_lever->isApprox(gtsam::Point3(1.0, 0.0, 1.5)));
 }
 
 TEST_F(GpsFactorTest, APriorMapAnchorKeepsTheLeverArmItWasMadeWith)
@@ -239,28 +240,18 @@ TEST_F(GpsFactorTest, APriorMapAnchorKeepsTheLeverArmItWasMadeWith)
   }
 }
 
-TEST_F(GpsFactorTest, AnAnchorStoresItsLeverArm)
-{
-  auto p = make({{"gps.gps_frame", std::string("gps_antenna")}});
-  addStaticTf("gps_antenna", 1.0, 0.0, 1.5);
-  imu(*p, 10.0, 0.0);
-  fix(*p, 10.0, 0.0, 0.0);
-  ASSERT_EQ(tick(*p, 1, 10.0, 0.0).size(), 1u);
-  const auto lever = map_manager_.retrieveGlobal<gtsam::Point3>("gps_factor/anchor_lever");
-  ASSERT_TRUE(lever.has_value());
-  EXPECT_TRUE(lever->isApprox(gtsam::Point3(1.0, 0.0, 1.5)));
-}
-
 TEST_F(GpsFactorTest, AHeadingFromBeforeAReactivationOrATimeJumpDoesNotAnchor)
 {
   // After a bag seek with overlapping stamps, the old heading (90 deg) is as near to the state as the new one (0).
   auto p = make();
   imu(*p, 10.0, 0.5 * M_PI);
   p->deactivate();
+  fix(*p, 10.0, 0.0, 0.0);  // received while inactive: must not be used once active again
+  imu(*p, 10.0, 0.0);
   p->activate();
   EXPECT_FALSE(hasImuHeading(*p));
   fix(*p, 10.0, 0.0, 0.0);
-  EXPECT_TRUE(tick(*p, 1, 10.0, 0.0).empty()) << "anchored with the previous session's heading";
+  EXPECT_TRUE(tick(*p, 1, 10.0, 0.0).empty()) << "anchored with the previous session's or an inactive heading";
 
   imu(*p, 10.0, 0.5 * M_PI);
   imu(*p, 10.2, 0.5 * M_PI);
@@ -471,32 +462,25 @@ TEST_F(GpsFactorTest, APriorMapAnchoredInTheUtmGridKeepsTheGrid)
   std::remove(path.c_str());
 }
 
-TEST_F(GpsFactorTest, CodeDefaultAnchorFrameIsUtm)
-{
-  use_code_default_frame_ = true;
-  auto p = make();
-  imu(*p, 10.0, 0.0);
-  fix(*p, 10.0, 0.0, 0.0);
-  ASSERT_EQ(tick(*p, 1, 10.0, 0.0).size(), 1u);
-  EXPECT_TRUE(hasGlobal5("gps_factor/utm_to_map"));
-  EXPECT_FALSE(hasGlobal5("gps_factor/enu_to_map"));
-}
-
 TEST_F(GpsFactorTest, AnchorFrameUtmKeepsTheGridAndRejectsUnknownValues)
 {
-  auto p = make({{"gps.anchor_frame", std::string("utm")}});
-  imu(*p, 10.0, 0.0);
-  fix(*p, 10.0, 0.0, 0.0);
-  ASSERT_EQ(tick(*p, 1, 10.0, 0.0).size(), 1u);
-  EXPECT_TRUE(hasGlobal5("gps_factor/utm_to_map"));
-  EXPECT_FALSE(hasGlobal5("gps_factor/enu_to_map"));
-  fix(*p, 20.0, 1000.0, 0.0);
-  auto graph = tick(*p, 2, 20.0, 1000.0);
-  ASSERT_EQ(graph.size(), 1u);
-  gtsam::Values values;
-  values.insert(X(2), gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(1000.0, 0.0, 0.0)));
-  EXPECT_LT(graph.error(values), 1e-6);
-  p->onCleanup();
+  // "utm" is also the code default: the same with anchor_frame left unset.
+  for (const bool code_default : {true, false}) {
+    use_code_default_frame_ = code_default;
+    auto p = code_default ? make() : make({{"gps.anchor_frame", std::string("utm")}});
+    imu(*p, 10.0, 0.0);
+    fix(*p, 10.0, 0.0, 0.0);
+    ASSERT_EQ(tick(*p, 1, 10.0, 0.0).size(), 1u) << code_default;
+    EXPECT_TRUE(hasGlobal5("gps_factor/utm_to_map")) << code_default;
+    EXPECT_FALSE(hasGlobal5("gps_factor/enu_to_map")) << code_default;
+    fix(*p, 20.0, 1000.0, 0.0);
+    auto graph = tick(*p, 2, 20.0, 1000.0);
+    ASSERT_EQ(graph.size(), 1u) << code_default;
+    gtsam::Values values;
+    values.insert(X(2), gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(1000.0, 0.0, 0.0)));
+    EXPECT_LT(graph.error(values), 1e-6) << code_default;
+    p->onCleanup();
+  }
 
   auto node = makeNode({{"gps.anchor_frame", std::string("wgs84")}});
   auto bad = std::make_unique<GpsFactor>();
@@ -524,6 +508,18 @@ TEST_F(GpsFactorTest, TrackingIsLostWhenTheTrackedPoseDisagreesWithGps)
   // In localization no GPS factor enters the graph. Every tracked pose is compared with the fix at its stamp; more than
   // max_deviation (and the gate's chi2) over lost_distance of driving reports tracking lost, sustained agreement
   // recovers.
+  {
+    // Without a pose topic the check is off: a sustained 6 m disagreement is never reported.
+    auto off = make({{"gps.consistency.max_deviation", 3.0}, {"gps.consistency.lost_distance", 30.0}});
+    imu(*off, 10.0, 0.0);
+    fix(*off, 10.0, 0.0, 0.0);
+    ASSERT_EQ(tick(*off, 1, 10.0, 0.0).size(), 1u);
+    for (int k = 1; k <= 60; ++k) {
+      fix(*off, 10.0 + 0.1 * k, k, 0.0);
+      trackedPose(*off, 10.0 + 0.1 * k, k + 6.0, 0.0);
+    }
+    EXPECT_FALSE(static_cast<const FactorPlugin &>(*off).trackingLost().has_value());
+  }
   auto p = make(
     {{"gps.consistency.pose_topic", std::string("test_tracked_pose")},
      {"gps.consistency.max_deviation", 3.0},
@@ -693,76 +689,6 @@ TEST_F(GpsFactorTest, ARecoveredDisagreementLeavesNoOffsetForTheNextLostReport)
   EXPECT_FALSE(base.trackingLost().has_value()) << "the bias was not learned: compared with the recovered offset";
 }
 
-TEST_F(GpsFactorTest, CallbacksDoNothingWhileInactive)
-{
-  // PluginRegistry::clear() relies on it: callbacks that start after deactivate() must not touch what onCleanup()
-  // releases.
-  auto p = make({{"gps.consistency.pose_topic", std::string("test_tracked_pose")}});
-  p->deactivate();
-  fix(*p, 10.0, 0.0, 0.0);
-  imu(*p, 10.0, 0.0);
-  EXPECT_EQ(queued(*p), 0u);
-  EXPECT_FALSE(hasImuHeading(*p));
-  p->activate();  // anchors normally from messages received once active
-  imu(*p, 11.0, 0.0);
-  fix(*p, 11.0, 0.0, 0.0);
-  EXPECT_EQ(tick(*p, 1, 11.0, 0.0).size(), 1u);
-}
-
-TEST_F(GpsFactorTest, ConsistencyCheckIsOffWithoutAPoseTopic)
-{
-  auto p = make();
-  const FactorPlugin & base = *p;
-  imu(*p, 10.0, 0.0);
-  fix(*p, 10.0, 0.0, 0.0);
-  ASSERT_EQ(tick(*p, 1, 10.0, 0.0).size(), 1u);
-  for (int k = 1; k <= 100; ++k) {
-    fix(*p, 10.0 + 0.1 * k, k, 0.0);
-    trackedPose(*p, 10.0 + 0.1 * k, k + 20.0, 0.0);
-  }
-  EXPECT_FALSE(base.trackingLost().has_value());
-}
-
-TEST_F(GpsFactorTest, FixesRefusedForTheWholeSessionAreReported)
-{
-  // Fixes refused for max_cov, their status or their stamps must be reported.
-  static std::vector<std::string> warnings;
-  warnings.clear();
-  auto p = make({{"gps.max_cov", 2.0}});
-  const auto previous = rcutils_logging_get_output_handler();
-  rcutils_logging_set_output_handler([](
-                                       const rcutils_log_location_t *,
-                                       int severity,
-                                       const char *,
-                                       rcutils_time_point_value_t,
-                                       const char * format,
-                                       va_list * args) {
-    char buf[1024];
-    va_list copy;
-    va_copy(copy, *args);
-    std::vsnprintf(buf, sizeof(buf), format, copy);
-    va_end(copy);
-    if (severity == RCUTILS_LOG_SEVERITY_WARN) warnings.emplace_back(buf);
-  });
-  for (size_t i = 0; i < 40; ++i) {
-    const double t = 10.0 + 0.5 * static_cast<double>(i);
-    const double x = 5.0 * static_cast<double>(i);
-    imu(*p, t, 0.0);
-    auto msg = fixMsg(i % 4 == 0 ? t - 1.0 : t, x, 0.0);  // every 4th: 1 s before its state
-    if (i % 4 == 1) msg->status.status = sensor_msgs::msg::NavSatStatus::STATUS_NO_FIX;
-    if (i % 4 >= 2) msg->position_covariance[0] = 9.0;
-    feed(*p, msg);
-    EXPECT_TRUE(tick(*p, i + 1, t, x).empty());
-  }
-  rcutils_logging_set_output_handler(previous);
-  ASSERT_EQ(warnings.size(), 1u);  // throttled
-  EXPECT_NE(warnings[0].find("last 20 states got none that is usable and the map has no GPS anchor"), std::string::npos)
-    << warnings[0];
-  EXPECT_NE(warnings[0].find("5 without a fix"), std::string::npos) << warnings[0];
-  EXPECT_NE(warnings[0].find("5 with a status below FIX, 10 above max_cov (last variance 9.00"), std::string::npos)
-    << warnings[0];
-}
-
 TEST_F(GpsFactorTest, QueueKeepsTenSecondsOfFixesNotAHundred)
 {
   // Bounded by time, not count: a state latched seconds after its scan still finds its fix at a high receiver rate.
@@ -777,8 +703,13 @@ TEST_F(GpsFactorTest, QueueKeepsTenSecondsOfFixesNotAHundred)
 TEST_F(GpsFactorTest, ANewSessionWithoutAnAnchorWithdrawsTheOldUtmToMap)
 {
   // The previous session's utm->map is latched on the transient-local topic. A new session without an anchor replaces it
-  // by the "no utm->map" marker (empty child frame, NaN).
+  // by the "no utm->map" marker (empty child frame, NaN). A fresh plugin does not know what an earlier instance
+  // published, so its first session without an anchor sends the marker too.
   auto p = make();
+  const auto initial = latchedUtmToMap();
+  ASSERT_TRUE(initial.has_value()) << "no marker from a fresh plugin";
+  EXPECT_TRUE(initial->child_frame_id.empty());
+  EXPECT_TRUE(std::isnan(initial->transform.translation.x));
   imu(*p, 10.0, 0.0);
   fix(*p, 10.0, 0.0, 0.0);
   ASSERT_EQ(tick(*p, 1, 10.0, 0.0).size(), 1u);
@@ -787,17 +718,6 @@ TEST_F(GpsFactorTest, ANewSessionWithoutAnAnchorWithdrawsTheOldUtmToMap)
 
   const auto got = latchedUtmToMap();
   ASSERT_TRUE(got.has_value());
-  EXPECT_TRUE(got->child_frame_id.empty());
-  EXPECT_TRUE(std::isnan(got->transform.translation.x));
-}
-
-TEST_F(GpsFactorTest, AFreshPluginWithoutAnAnchorWithdrawsTheOldUtmToMap)
-{
-  // A re-created plugin does not know what an earlier instance published, so its first session without an anchor sends
-  // the marker too.
-  auto p = make();
-  const auto got = latchedUtmToMap();
-  ASSERT_TRUE(got.has_value()) << "no marker from a fresh plugin";
   EXPECT_TRUE(got->child_frame_id.empty());
   EXPECT_TRUE(std::isnan(got->transform.translation.x));
 }

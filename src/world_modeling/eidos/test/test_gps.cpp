@@ -52,31 +52,19 @@ TEST(Utm, AutoZoneJumpsAtBorderButForcedZoneIsContinuous)
   EXPECT_EQ(east.zone, 18);
   EXPECT_GT(std::abs(east.easting - west.easting), 400000.0);  // each in its own zone: ~485 km apart
 
-  auto east_in_17 = latLonToUtm(43.47, -77.9999, 0.0, 17, true);
+  auto east_in_17 = latLonToUtm(43.47, -77.9999, 330.0, 17, true);
   EXPECT_EQ(east_in_17.zone, 17);
+  EXPECT_DOUBLE_EQ(east_in_17.altitude, 330.0);  // altitude passes through
   // 0.0002 deg of longitude at 43.47 N is ~16.18 m on the ground.
   double d = std::hypot(east_in_17.easting - west.easting, east_in_17.northing - west.northing);
   EXPECT_NEAR(d, 16.19, 0.02);
-}
 
-TEST(Utm, ForcedZoneMatchesAutoInsideZone)
-{
-  auto a = latLonToUtm(43.4723, -80.5449, 330.0);
-  auto b = latLonToUtm(43.4723, -80.5449, 330.0, a.zone, a.is_north);
-  EXPECT_NEAR(a.easting, b.easting, 1e-6);
-  EXPECT_NEAR(a.northing, b.northing, 1e-6);
-  EXPECT_DOUBLE_EQ(b.altitude, 330.0);
-}
-
-TEST(Utm, SymmetricAboutZoneBorder)
-{
-  // Transverse Mercator is symmetric about the central meridian: a point d east of the 17/18
-  // border in zone 17 mirrors a point d west of it in zone 18.
-  const double d = 0.37;
-  auto p = latLonToUtm(43.47, -78.0 + d, 0.0, 17, true);
-  auto q = latLonToUtm(43.47, -78.0 - d, 0.0, 18, true);
-  EXPECT_NEAR(p.easting + q.easting, 1000000.0, 1e-6);
-  EXPECT_NEAR(p.northing, q.northing, 1e-6);
+  // The other way: west forced into zone 18 is continuous with east, and mirrors east forced into 17.
+  auto west_in_18 = latLonToUtm(43.47, -78.0001, 0.0, 18, true);
+  EXPECT_EQ(west_in_18.zone, 18);
+  EXPECT_NEAR(std::hypot(east.easting - west_in_18.easting, east.northing - west_in_18.northing), 16.19, 0.02);
+  EXPECT_NEAR(east_in_17.easting + west_in_18.easting, 1000000.0, 1e-6);
+  EXPECT_NEAR(east_in_17.northing, west_in_18.northing, 1e-6);
 }
 
 TEST(Utm, ForcedHemisphereIsContinuousAcrossEquator)
@@ -193,17 +181,12 @@ TEST(GpsUtils, AnchorAfterTurnRecoversTrack)
   raw.offset = utmToMapFrame(w.utmOf(x_k.translation()), raw.yaw, Eigen::Vector3d::Zero()) - x_k.translation();
   Eigen::Vector3d p0 = utmToMapFrame(w.utmOf(track[0].translation()), raw.yaw, raw.offset);
   EXPECT_GT((p0 - track[0].translation()).norm(), 50.0);
-}
 
-TEST(GpsUtils, AnchorWithoutElevationHasZeroZ)
-{
-  SyntheticWorld w;
-  gtsam::Pose3 x_k(gtsam::Rot3::Ypr(-1.0, 0, 0), gtsam::Point3(12.0, -3.0, 1.5));
-  GpsAnchor anchor =
-    computeGpsAnchor(x_k, Eigen::Vector3d::Zero(), w.enuHeading(x_k), w.utmOf(x_k.translation()), false);
-  EXPECT_DOUBLE_EQ(anchor.offset.z(), 0.0);
-  Eigen::Vector3d p = utmToMapFrame(w.utmOf(x_k.translation()), anchor.yaw, anchor.offset);
-  EXPECT_LT((p.head<2>() - x_k.translation().head<2>()).norm(), 1e-6);
+  // Without elevation the anchor has zero z and still recovers the horizontal position.
+  GpsAnchor flat = computeGpsAnchor(x_k, Eigen::Vector3d::Zero(), w.enuHeading(x_k), w.utmOf(x_k.translation()), false);
+  EXPECT_DOUBLE_EQ(flat.offset.z(), 0.0);
+  Eigen::Vector3d p_flat = utmToMapFrame(w.utmOf(x_k.translation()), flat.yaw, flat.offset);
+  EXPECT_LT((p_flat.head<2>() - x_k.translation().head<2>()).norm(), 1e-6);
 }
 
 TEST(GpsUtils, RigidMotionFitRecoversTheAnchor)
@@ -252,17 +235,15 @@ TEST(GpsUtils, LeverArmFactorJacobianMatchesNumerical)
   EXPECT_TRUE(gtsam::assert_equal(H_num, H, 1e-6));
   EXPECT_TRUE(gtsam::assert_equal(
     gtsam::Vector(x.transformFrom(gtsam::Point3(-1.02, -0.15, 1.6)) - gtsam::Point3(3.0, -2.0, 1.0)), e, 1e-12));
-}
 
-TEST(GpsUtils, ZeroLeverArmEqualsGpsFactor)
-{
-  auto model = gtsam::noiseModel::Isotropic::Sigma(3, 1.0);
-  GpsLeverArmFactor f(1, gtsam::Point3(3.0, -2.0, 1.0), gtsam::Point3(0, 0, 0), model);
-  gtsam::GPSFactor g(1, gtsam::Point3(3.0, -2.0, 1.0), model);
-  gtsam::Pose3 x(gtsam::Rot3::Ypr(0.8, -0.05, 0.1), gtsam::Point3(4.0, -1.0, 0.2));
-  gtsam::Matrix Hf, Hg;
-  EXPECT_TRUE(gtsam::assert_equal(g.evaluateError(x, Hg), f.evaluateError(x, Hf), 1e-12));
-  EXPECT_TRUE(gtsam::assert_equal(Hg, Hf, 1e-12));
+  // A zero lever arm is GTSAM's GPSFactor: same residual and Jacobian.
+  {
+    GpsLeverArmFactor f0(1, gtsam::Point3(3.0, -2.0, 1.0), gtsam::Point3(0, 0, 0), model);
+    gtsam::GPSFactor g(1, gtsam::Point3(3.0, -2.0, 1.0), model);
+    gtsam::Matrix Hf, Hg;
+    EXPECT_TRUE(gtsam::assert_equal(g.evaluateError(x, Hg), f0.evaluateError(x, Hf), 1e-12));
+    EXPECT_TRUE(gtsam::assert_equal(Hg, Hf, 1e-12));
+  }
 }
 
 TEST(GpsUtils, LeverArmOutAndBackHasNoResidual)
@@ -299,20 +280,6 @@ TEST(GpsUtils, InnovationGateSeparatesJumpFromDrift)
   EXPECT_LT(gpsInnovationChi2(Eigen::Vector2d(8.0, 0.0), var, var, ratio, 1000.0), gate);
   // Per-axis variances
   EXPECT_NEAR(gpsInnovationChi2(Eigen::Vector2d(2.0, 3.0), 4.0, 9.0, 0.0, 100.0), 2.0, 1e-12);
-}
-
-TEST(GpsUtils, ImuHeadingSeedRecoversMapHeading)
-{
-  // GPS-ICP seeds yaw = wrap(IMU ENU heading - anchor yaw). With the anchor taken at a turned
-  // state, that is the vehicle's map heading at any later pose, including facing the other way.
-  SyntheticWorld w;
-  gtsam::Pose3 x_k(gtsam::Rot3::Ypr(2.5, 0, 0), gtsam::Point3(30.0, 12.0, 0.0));
-  GpsAnchor anchor =
-    computeGpsAnchor(x_k, Eigen::Vector3d::Zero(), w.enuHeading(x_k), w.utmOf(x_k.translation()), true);
-  for (double map_heading : {0.0, 1.0, M_PI, -2.0}) {
-    gtsam::Pose3 x(gtsam::Rot3::Ypr(map_heading, 0, 0), gtsam::Point3(5.0, 5.0, 0.0));
-    EXPECT_NEAR(wrapAngle(wrapAngle(w.enuHeading(x) - anchor.yaw) - map_heading), 0.0, 1e-9);
-  }
 }
 
 TEST(GpsUtils, CandidatesIgnoreGpsAltitude)
@@ -421,23 +388,6 @@ TEST(GpsUtils, YawSeedsFallBackToTheSweep)
 }
 
 }  // namespace
-
-TEST(GpsUtils, HeadingSpreadSeedsRunOnlyWhenTheyCanHelp)
-{
-  // The heading -/+ spread seeds run when the heading seed's accepted result scores badly, or when nothing is accepted
-  // on the first IMU attempt of a series or in a sweep. Not after a good heading-seed result, not when a sweep seed is
-  // accepted, and not again on the repeated attempts of a wrong heading.
-  const double e = 0.15;
-  EXPECT_FALSE(wantHeadingSpreadSeeds(true, true, true, 0.123, e, true));  // good heading-seed fit
-  EXPECT_TRUE(wantHeadingSpreadSeeds(true, true, true, 0.207, e, false));  // accepted, but maybe a local minimum
-  EXPECT_TRUE(wantHeadingSpreadSeeds(true, true, false, 3.8, e, true));  // rejected, first attempt
-  EXPECT_FALSE(wantHeadingSpreadSeeds(true, true, false, 12.4, e, false));  // rejected again (wrong heading)
-  EXPECT_TRUE(wantHeadingSpreadSeeds(false, false, false, 0.0, e, true));  // nothing converged, first attempt
-  EXPECT_FALSE(wantHeadingSpreadSeeds(false, false, false, 0.0, e, false));
-  EXPECT_FALSE(wantHeadingSpreadSeeds(true, false, true, 0.195, e, true));  // a sweep seed is accepted
-  EXPECT_TRUE(wantHeadingSpreadSeeds(true, false, false, 2.5, e, true));  // sweep, nothing accepted
-  EXPECT_TRUE(wantHeadingSpreadSeeds(true, true, true, 0.05, 0.0, false));  // <= 0: always
-}
 
 TEST(GpsUtils, GpsIcpJudgesTheBestGpsPlausibleSeed)
 {

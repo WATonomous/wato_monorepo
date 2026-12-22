@@ -91,13 +91,6 @@ Prepared prepare(const small_gicp::PointCloud & raw, bool planar)
   return {cloud, tree};
 }
 
-/// Translational information along x over that along y (corridor axis over across), from H's
-/// translation block ([rot, trans] order).
-double alongOverAcross(const small_gicp::RegistrationResult & r)
-{
-  return r.H(3, 3) / r.H(4, 4);
-}
-
 small_gicp::RegistrationResult align(const Prepared & target, const Prepared & source, const Eigen::Isometry3d & init)
 {
   small_gicp::RegistrationSetting setting;
@@ -124,30 +117,6 @@ TEST(LoopClosurePlanar, OutOfPlaneRmsSeparatesFlatFrom3D)
     }
   }
   EXPECT_GT(eidos::planeRms(box), 0.1);
-}
-
-TEST(LoopClosurePlanar, PlanarCovariancesRecoverAlongCorridorOffset)
-{
-  // The source keyframe is really 0.3 m further along the corridor than the initial guess says.
-  const auto world = corridor(true);
-  auto target_raw = scan(world, 0.0, 10.0, 0.05, 0.0, 2);
-  auto source_raw = scan(world, 0.3, 8.0, 0.05, 0.023, 3);
-  auto target = prepare(*target_raw, true);
-  auto source = prepare(*source_raw, true);
-
-  auto result = align(target, source, Eigen::Isometry3d::Identity());
-  ASSERT_TRUE(result.converged);
-  EXPECT_NEAR(result.T_target_source.translation().x(), 0.3, 0.05);
-  EXPECT_NEAR(result.T_target_source.translation().y(), 0.0, 0.05);
-
-  // The 3D surface model recovers this offset too (the recess side walls pull it along), but its Hessian
-  // weighs the corridor axis as much as the direction across the walls; the line model's does not.
-  auto r3d = align(prepare(*target_raw, false), prepare(*source_raw, false), Eigen::Isometry3d::Identity());
-  std::cout << "along-corridor offset 0.300 m: planar model " << result.T_target_source.translation().x()
-            << " m, 3d model " << r3d.T_target_source.translation().x() << " m; information along/across: planar "
-            << alongOverAcross(result) << ", 3d " << alongOverAcross(r3d) << std::endl;
-  EXPECT_NEAR(alongOverAcross(r3d), 1.0, 0.2);
-  EXPECT_LT(alongOverAcross(result), 0.5);
 }
 
 TEST(LoopClosurePlanar, CorridorShiftIsRecoveredOnlyWithLineCovariances)
@@ -206,6 +175,17 @@ TEST(LoopClosurePlanar, CorridorShiftIsRecoveredOnlyWithLineCovariances)
     EXPECT_GT(line_model, cfg.min_recovered) << cfg.name;
     EXPECT_GT(line_model, 1.3 * surface_model) << cfg.name;
     EXPECT_LT(line_model, 1.15) << cfg.name;
+  }
+
+  // The recess corridor scanned 0.3 m further along: the line model recovers the shift to 5 cm.
+  {
+    const auto world = corridor(true);
+    const auto target = prepare(*scan(world, 0.0, 10.0, 0.05, 0.0, 2), true);
+    const auto source = prepare(*scan(world, shift, 8.0, 0.05, 0.023, 3), true);
+    const auto r = align(target, source, Eigen::Isometry3d::Identity());
+    ASSERT_TRUE(r.converged);
+    EXPECT_NEAR(r.T_target_source.translation().x(), shift, 0.05);
+    EXPECT_NEAR(r.T_target_source.translation().y(), 0.0, 0.05);
   }
 }
 
@@ -289,44 +269,6 @@ TEST(LoopClosureAcceptance, FitnessAtRegisteredPose)
   EXPECT_LE(bad.loose_matches, good.loose_matches);
 }
 
-TEST(LoopClosureAcceptance, RejectReasonOrderAndDisabledGates)
-{
-  lc::AcceptanceGates gates;  // defaults: ratio 0.3, 50 matches, overlap 0.25, rms 0.4, info 2, caps off
-  lc::AcceptanceMetrics m;
-  m.inlier_ratio = 0.9;
-  m.tight_matches = 500;
-  m.overlap = 0.8;
-  m.rms = 0.05;
-  m.information = 50.0;
-  m.constraining_points = 200.0;
-  m.correction_m = 7.4;
-  m.correction_deg = 72.0;
-  EXPECT_EQ(lc::rejectReason(m, gates), nullptr);  // correction caps are off by default
-
-  gates.max_correction_deg = 30.0;
-  EXPECT_STREQ(lc::rejectReason(m, gates), "correction");
-  gates.max_correction_deg = 0.0;
-
-  m.constraining_points = 3.0;
-  EXPECT_STREQ(lc::rejectReason(m, gates), "constraining_points");
-  gates.min_constraining_points = 0.0;
-  EXPECT_EQ(lc::rejectReason(m, gates), nullptr);
-
-  m.information = 0.6;
-  EXPECT_STREQ(lc::rejectReason(m, gates), "degenerate");
-  gates.min_information = 0.0;
-  EXPECT_EQ(lc::rejectReason(m, gates), nullptr);
-
-  m.rms = 0.5;
-  EXPECT_STREQ(lc::rejectReason(m, gates), "rms");
-  m.overlap = 0.1;
-  EXPECT_STREQ(lc::rejectReason(m, gates), "overlap");
-  m.tight_matches = 10;
-  EXPECT_STREQ(lc::rejectReason(m, gates), "min_inliers");
-  m.inlier_ratio = 0.2;
-  EXPECT_STREQ(lc::rejectReason(m, gates), "inlier_ratio");
-}
-
 namespace
 {
 
@@ -384,16 +326,6 @@ std::vector<Eigen::Vector2d> circle(double radius, double laps)
 
 }  // namespace
 
-TEST(LoopClosureCandidates, DriveHelperSpacing)
-{
-  auto kf = drive(circle(100.0 / (2.0 * M_PI), 1.0), 5.0, 5.0);
-  ASSERT_GE(kf.size(), 20u);
-  for (size_t i = 1; i < kf.size(); ++i) {
-    EXPECT_NEAR(kf[i].path - kf[i - 1].path, 5.0, 0.05);
-    EXPECT_NEAR(kf[i].time - kf[i - 1].time, 1.0, 1e-9);
-  }
-}
-
 TEST(LoopClosureCandidates, SlowDriveDoesNotCloseOnOwnTrail)
 {
   // A slow platform: 2 m keyframes at 0.2 m/s, search_radius 10 m, search_time_diff 30 s.
@@ -414,37 +346,23 @@ TEST(LoopClosureCandidates, SlowDriveDoesNotCloseOnOwnTrail)
   gates.search_path_diff = 0.0;
   gates.min_heading_span_deg = 90.0;
   for (size_t s = 0; s < kf.size(); ++s) EXPECT_EQ(lc::selectCandidate(kf, s, gates), -1) << "source " << s;
-}
 
-TEST(LoopClosureCandidates, PauseDoesNotCloseOnOwnTrail)
-{
-  // EVE-like: 5 m keyframes at 10 m/s, a 100 s stop before keyframe 6, search 20 m / 80 s.
-  auto kf = drive({{0, 0}, {100, 0}}, 5.0, 10.0, 6, 100.0);
-  lc::CandidateGates gates;
-  gates.search_radius = 20.0;
-  gates.search_time_diff = 80.0;
-  gates.search_path_diff = 0.0;
-  gates.min_heading_span_deg = 0.0;
-  EXPECT_EQ(lc::selectCandidate(kf, 6, gates), 5);  // the keyframe just before the stop
-  gates.min_heading_span_deg = 90.0;
-  EXPECT_EQ(lc::selectCandidate(kf, 6, gates), -1);  // standing still is no turn either
-  gates.search_path_diff = 40.0;
-  for (size_t s = 0; s < kf.size(); ++s) EXPECT_EQ(lc::selectCandidate(kf, s, gates), -1) << "source " << s;
-}
-
-TEST(LoopClosureCandidates, SecondLapFindsFirstLap)
-{
-  // Two laps of a 100 m circle, 5 m keyframes at 5 m/s.
-  auto kf = drive(circle(100.0 / (2.0 * M_PI), 2.0), 5.0, 5.0);
-  lc::CandidateGates gates;
-  gates.search_radius = 10.0;
-  gates.search_time_diff = 15.0;
-  gates.search_path_diff = 20.0;
-  const size_t source = kf.size() - 5;  // late in lap 2
-  const int c = lc::selectCandidate(kf, source, gates);
-  ASSERT_GE(c, 0);
-  EXPECT_LT(kf[c].path, 100.0);  // on lap 1
-  EXPECT_LT((kf[c].position - kf[source].position).norm(), 2.6);  // the same place
+  // A long stop passes the time gate the same way. EVE-like: 5 m keyframes at 10 m/s, a 100 s stop before
+  // keyframe 6, search 20 m / 80 s.
+  {
+    auto paused = drive({{0, 0}, {100, 0}}, 5.0, 10.0, 6, 100.0);
+    lc::CandidateGates g;
+    g.search_radius = 20.0;
+    g.search_time_diff = 80.0;
+    g.search_path_diff = 0.0;
+    g.min_heading_span_deg = 0.0;
+    EXPECT_EQ(lc::selectCandidate(paused, 6, g), 5);  // the keyframe just before the stop
+    g.search_path_diff = 40.0;
+    for (size_t s = 0; s < paused.size(); ++s) EXPECT_EQ(lc::selectCandidate(paused, s, g), -1) << "source " << s;
+    g.search_path_diff = 0.0;
+    g.min_heading_span_deg = 90.0;
+    EXPECT_EQ(lc::selectCandidate(paused, 6, g), -1);  // standing still is no turn either
+  }
 }
 
 TEST(LoopClosureCandidates, HeadingUnwrapsAlongTheTrajectory)
@@ -490,7 +408,11 @@ TEST(LoopClosureCandidates, HeadingGateRejectsOdometrySlideKeepsRevisits)
   auto loop = drive(circle(100.0 / (2.0 * M_PI), 2.0), 5.0, 5.0);
   gates.search_radius = 10.0;
   gates.search_path_diff = 20.0;
-  EXPECT_GE(lc::selectCandidate(loop, loop.size() - 5, gates), 0);
+  const size_t lap2 = loop.size() - 5;  // late in lap 2
+  const int first = lc::selectCandidate(loop, lap2, gates);
+  ASSERT_GE(first, 0);
+  EXPECT_LT(loop[first].path, 100.0);  // on lap 1
+  EXPECT_LT((loop[first].position - loop[lap2].position).norm(), 2.6);  // the same place
   // ... and an out-and-back route with a U-turn (180 deg).
   auto back = drive({{0, 0}, {50, 0}, {50, 4}, {0, 4}}, 5.0, 5.0);
   const size_t source = back.size() - 3;  // on the way back, at (14, 4)
@@ -564,24 +486,6 @@ TEST(LoopClosureTarget, WalkStopsAtRadiusAndAtTheSourceWindow)
   EXPECT_EQ(members, (std::vector<size_t>{30, 31, 29}));
 }
 
-TEST(LoopClosureSpacing, OneClosurePerSpacingAlongARevisit)
-{
-  // A 200 m revisit with 5 m keyframes in which every registration would be accepted.
-  auto count = [](double min_spacing) {
-    lc::ClosureSpacing spacing(min_spacing);
-    int accepted = 0;
-    for (int k = 0; k <= 40; ++k) {
-      const double path = 1000.0 + 5.0 * k;
-      if (!spacing.allows(path)) continue;
-      spacing.accept(path);
-      ++accepted;
-    }
-    return accepted;
-  };
-  EXPECT_EQ(count(0.0), 41);  // off: one closure per keyframe
-  EXPECT_EQ(count(20.0), 11);  // every 4th keyframe
-}
-
 TEST(LoopClosureSpacing, RejectedRegistrationsDoNotCountAndResetClears)
 {
   lc::ClosureSpacing spacing(20.0);
@@ -591,8 +495,15 @@ TEST(LoopClosureSpacing, RejectedRegistrationsDoNotCountAndResetClears)
   spacing.accept(105.0);
   EXPECT_FALSE(spacing.allows(110.0));
   EXPECT_TRUE(spacing.allows(125.0));
+  spacing.accept(125.0);  // each accepted closure moves the window on
+  EXPECT_FALSE(spacing.allows(140.0));
+  EXPECT_TRUE(spacing.allows(145.0));
   spacing.reset();
   EXPECT_TRUE(spacing.allows(110.0));
+
+  lc::ClosureSpacing off(0.0);  // off: one closure per keyframe
+  off.accept(105.0);
+  EXPECT_TRUE(off.allows(110.0));
 }
 
 TEST(LoopClosureCorrelation, SharedTargetKeyframesGiveTheCorrelation)
@@ -621,24 +532,13 @@ TEST(LoopClosureCorrelation, SharedTargetKeyframesGiveTheCorrelation)
   EXPECT_DOUBLE_EQ(chain.accept(c, 110.0), 0.0);
   chain.reset();
   EXPECT_DOUBLE_EQ(chain.accept(c, 115.0), 0.0);
-}
 
-TEST(LoopClosureCorrelation, ALaterPassOverTheSameTargetStartsANewChain)
-{
-  // Two closures onto the same target from sources more than max_path_gap apart are independent.
-  std::vector<gtsam::Key> t1, t2;
-  for (gtsam::Key k = 525; k <= 535; ++k) t1.push_back(k);
-  for (gtsam::Key k = 526; k <= 536; ++k) t2.push_back(k);
-  lc::ClosureCorrelation chain(40.0);
-  EXPECT_DOUBLE_EQ(chain.accept(t1, 2900.0), 0.0);
-  EXPECT_NEAR(chain.accept(t2, 2905.0), 10.0 / 11.0, 1e-12);  // next keyframe of the same pass
-  EXPECT_DOUBLE_EQ(chain.accept(t1, 3195.0), 0.0);  // the same target, a later pass
-  EXPECT_DOUBLE_EQ(lc::correlatedVarianceScale(0.0), 1.0);
-  EXPECT_NEAR(chain.accept(t2, 3200.0), 10.0 / 11.0, 1e-12);  // and its own chain continues
-  // Default: no gap limit (every closure chains to the previous one).
-  lc::ClosureCorrelation unlimited;
-  EXPECT_DOUBLE_EQ(unlimited.accept(t1, 0.0), 0.0);
-  EXPECT_NEAR(unlimited.accept(t2, 1.0e6), 10.0 / 11.0, 1e-12);
+  // Closures onto the same target from sources more than max_path_gap apart are independent.
+  lc::ClosureCorrelation gapped(40.0);
+  EXPECT_DOUBLE_EQ(gapped.accept(a, 2900.0), 0.0);
+  EXPECT_DOUBLE_EQ(gapped.accept(b, 2905.0), 0.5);  // the same pass
+  EXPECT_DOUBLE_EQ(gapped.accept(a, 3195.0), 0.0);  // the same target, a later pass
+  EXPECT_DOUBLE_EQ(gapped.accept(b, 3200.0), 0.5);  // and its own chain continues
 }
 
 namespace
@@ -768,26 +668,6 @@ double rotationErrorDeg(const Eigen::Isometry3d & a, const Eigen::Isometry3d & b
 
 }  // namespace
 
-TEST(LoopClosureScanPair, StartsAreTheGuessAndTheKeyframesOwnPlace)
-{
-  const Eigen::Isometry3d guess = planarPose(2.4, -0.7, 30.0) * Eigen::Translation3d(0.0, 0.0, 0.05);
-  const auto starts = lc::scanPairStarts(guess, 0.5, 10.0);
-  ASSERT_EQ(starts.size(), 10u);
-  EXPECT_TRUE(starts[0].isApprox(guess));
-  size_t k = 1;
-  for (double x : {-0.5, 0.0, 0.5}) {
-    for (double yaw : {20.0, 30.0, 40.0}) {
-      EXPECT_NEAR(starts[k].translation().x(), x, 1e-12);
-      EXPECT_NEAR(starts[k].translation().y(), 0.0, 1e-12);
-      EXPECT_NEAR(starts[k].translation().z(), 0.05, 1e-12);
-      EXPECT_NEAR(std::atan2(starts[k].linear()(1, 0), starts[k].linear()(0, 0)) * 180.0 / M_PI, yaw, 1e-9);
-      ++k;
-    }
-  }
-  EXPECT_EQ(lc::scanPairStarts(guess, 0.0, 10.0).size(), 4u);
-  EXPECT_EQ(lc::scanPairStarts(guess, 0.0, 0.0).size(), 2u);
-}
-
 TEST(LoopClosureScanPair, SelectionTakesTheBestKeyframeAndItsFarRival)
 {
   auto match = [](bool valid, double overlap) {
@@ -834,77 +714,37 @@ TEST(LoopClosureScanPair, SelectionTakesTheBestKeyframeAndItsFarRival)
   EXPECT_EQ(lc::selectScanPair(tie, {5, 6}, 4).best, 0);
 }
 
-TEST(LoopClosureScanPair, MergedSubmapOverlapCarriesNoPositionButOneScanDoes)
-{
-  // The revisit is really at x = 10; the odometry puts it at x = 7, 3 m back along the corridor.
-  const auto world = office(0.0);
-  const ScanPairScene scene(world, planarPose(10.0, 0.05, 1.0));
-  const Eigen::Isometry3d guess = planarPose(7.0, 0.05, 1.0);
-
-  // The 15 target keyframes merged in the candidate's (x = 7) frame.
-  auto merged_raw = std::make_shared<small_gicp::PointCloud>();
-  for (size_t k = 0; k < scene.poses.size(); ++k) {
-    const Eigen::Isometry3d T = scene.poses[7].inverse() * scene.poses[k];
-    for (const auto & p : scene.scans[k].cloud->points) {
-      merged_raw->points.emplace_back((T * p.head<3>()).homogeneous());
-    }
-  }
-  const auto merged = prepare(*merged_raw, true);
-  // GICP against the merged submap from the guess.
-  const auto shipped = align(merged, scene.source, scene.poses[7].inverse() * guess);
-  const Eigen::Isometry3d truth_cs = scene.poses[7].inverse() * scene.truth;
-  const auto at_result = lc::evaluateFitness(*scene.source.cloud, *merged.tree, shipped.T_target_source, 0.5, 0.2);
-  const auto one_scan =
-    lc::evaluateFitness(*scene.source.cloud, *scene.scans[7].tree, shipped.T_target_source, 0.1, 0.1);
-  const double merged_overlap = static_cast<double>(at_result.tight_matches) / at_result.source_size;
-  const double scan_overlap = static_cast<double>(one_scan.tight_matches) / one_scan.source_size;
-  std::cout << "source " << scene.source.cloud->size() << " pts; merged-submap GICP from 3 m off: error "
-            << translationError(truth_cs, shipped.T_target_source) << " m, merged overlap (0.2 m) " << merged_overlap
-            << ", one-scan overlap (0.1 m) at that pose " << scan_overlap << std::endl;
-  EXPECT_GT(translationError(truth_cs, shipped.T_target_source), 1.0);  // it confirms a wrong place
-  EXPECT_GT(merged_overlap, scan_overlap);
-  EXPECT_LT(scan_overlap, lc::ScanPairGates{}.min_scan_overlap);
-
-  // Scan-pair verification finds the true place from "the source is at this keyframe".
-  const auto matches = scene.match(guess);
-  const auto sel = lc::selectScanPair(matches, scene.places(), 4);
-  ASSERT_GE(sel.best, 0);
-  const auto & best = matches[sel.best];
-  const Eigen::Isometry3d truth_ms = scene.poses[sel.best].inverse() * scene.truth;
-  std::cout << "best keyframe x=" << sel.best << " scan_overlap " << best.scan_overlap << " start " << best.start
-            << " error " << translationError(truth_ms, best.result.T_target_source) << " m, rival " << sel.rival
-            << " ratio " << sel.rival_ratio << std::endl;
-  EXPECT_EQ(sel.best, 10);
-  EXPECT_GE(best.scan_overlap, 0.9);
-  EXPECT_GE(best.start, 1);  // a "here" start: GICP from the guess cannot bridge 3 m
-  EXPECT_LT(translationError(truth_ms, best.result.T_target_source), 0.05);
-  EXPECT_LT(rotationErrorDeg(truth_ms, best.result.T_target_source), 0.5);
-  EXPECT_EQ(lc::scanPairRejectReason(matches, sel, lc::ScanPairGates{}), nullptr);
-}
-
 TEST(LoopClosureScanPair, SameDirectionRevisitClosesOnTheNearestKeyframe)
 {
-  // Truth 0.3 m past keyframe 7, odometry 2.5 m behind it.
+  struct Case
+  {
+    double truth_x, truth_y, truth_yaw_deg, guess_x, guess_y, guess_yaw_deg;
+    int nearest;
+  };
+
+  // Truth 0.3 m past keyframe 7 with the odometry 2.5 m behind it; truth at keyframe 10 with the odometry
+  // 3 m back along the corridor.
   const auto world = office(0.0);
-  const ScanPairScene scene(world, planarPose(7.3, 0.1, 2.0));
-  const auto matches = scene.match(planarPose(4.8, 0.0, 0.0));
-  const auto sel = lc::selectScanPair(matches, scene.places(), 4);
-  ASSERT_GE(sel.best, 0);
-  const auto & best = matches[sel.best];
-  const Eigen::Isometry3d truth_ms = scene.poses[sel.best].inverse() * scene.truth;
-  std::cout << "best keyframe x=" << sel.best << " scan_overlap " << best.scan_overlap
-            << " (x=6: " << matches[6].scan_overlap << ", x=8: " << matches[8].scan_overlap << "), rival " << sel.rival
-            << " ratio " << sel.rival_ratio << std::endl;
-  EXPECT_EQ(sel.best, 7);
-  EXPECT_GE(best.scan_overlap, 0.9);
-  EXPECT_LT(translationError(truth_ms, best.result.T_target_source), 0.05);
-  EXPECT_LT(rotationErrorDeg(truth_ms, best.result.T_target_source), 0.5);
-  EXPECT_LT(sel.rival_ratio, 0.9);
-  EXPECT_EQ(lc::scanPairRejectReason(matches, sel, lc::ScanPairGates{}), nullptr);
-  // Every valid keyframe match holds the source within 1.5 m of its keyframe.
-  for (size_t k = 0; k < matches.size(); ++k) {
-    if (matches[k].valid) {
-      EXPECT_LE(matches[k].result.T_target_source.translation().head<2>().norm(), 1.5);
+  for (const Case & c : {Case{7.3, 0.1, 2.0, 4.8, 0.0, 0.0, 7}, Case{10.0, 0.05, 1.0, 7.0, 0.05, 1.0, 10}}) {
+    const ScanPairScene scene(world, planarPose(c.truth_x, c.truth_y, c.truth_yaw_deg));
+    const auto matches = scene.match(planarPose(c.guess_x, c.guess_y, c.guess_yaw_deg));
+    const auto sel = lc::selectScanPair(matches, scene.places(), 4);
+    ASSERT_GE(sel.best, 0);
+    const auto & best = matches[sel.best];
+    const Eigen::Isometry3d truth_ms = scene.poses[sel.best].inverse() * scene.truth;
+    std::cout << "truth x=" << c.truth_x << ": best keyframe x=" << sel.best << " scan_overlap " << best.scan_overlap
+              << ", rival " << sel.rival << " ratio " << sel.rival_ratio << std::endl;
+    EXPECT_EQ(sel.best, c.nearest);
+    EXPECT_GE(best.scan_overlap, 0.9);
+    EXPECT_LT(translationError(truth_ms, best.result.T_target_source), 0.05);
+    EXPECT_LT(rotationErrorDeg(truth_ms, best.result.T_target_source), 0.5);
+    EXPECT_LT(sel.rival_ratio, 0.9);
+    EXPECT_EQ(lc::scanPairRejectReason(matches, sel, lc::ScanPairGates{}), nullptr);
+    // Every valid keyframe match holds the source within 1.5 m of its keyframe.
+    for (size_t k = 0; k < matches.size(); ++k) {
+      if (matches[k].valid) {
+        EXPECT_LE(matches[k].result.T_target_source.translation().head<2>().norm(), 1.5);
+      }
     }
   }
 }

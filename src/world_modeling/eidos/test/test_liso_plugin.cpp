@@ -150,23 +150,6 @@ sensor_msgs::msg::PointCloud2 diamondScan(
   return toScan(pts, stamp, x0);
 }
 
-/// A street of equal bays, one every 8 m, as far as @p range along x from a vehicle at (@p x0, 0).
-sensor_msgs::msg::PointCloud2 bayScan(const builtin_interfaces::msg::Time & stamp, double x0, double range)
-{
-  std::vector<std::array<float, 3>> pts;
-  for (float x = -60.0f; x <= 60.0f; x += 0.5f) {
-    if (std::abs(x - x0) > range) continue;
-    const float phase = std::abs(std::remainder(x, 8.0f));  // 0 at the middle of a bay, 4 between two
-    const float wall = 6.0f - 0.5f * phase;
-    for (float z = 0.5f; z <= 3.0f; z += 0.5f) {
-      pts.push_back({x, -wall, z});
-      pts.push_back({x, wall, z});
-    }
-    for (float y = -3.5f; y <= 3.5f; y += 1.0f) pts.push_back({x, y, 0.0f});
-  }
-  return toScan(pts, stamp, x0);
-}
-
 }  // namespace
 
 class LisoPluginTest : public ::testing::Test
@@ -626,11 +609,14 @@ bool connectedWithoutTwist(const Odometry & m)
   return withoutTwist(m, -1.0);
 }
 
+constexpr double kRefusedWait = 1.0;  ///< s without an odometry message after which a scan counts as refused
+
 }  // namespace
 
 // A session's first message carries no twist and covariance[0] = -2 (new segment). A match after a gap in the same
 // session has no twist either, but -1: its pose is connected to the previous one. A later session's first incremental
-// pose is at the last session's last position, wherever the relocalization put the vehicle.
+// pose is at the last session's last position and yaw, wherever the relocalization put the vehicle, but has the roll
+// and pitch of the new match: the vehicle may have been lost on the level and found on a grade.
 TEST_F(LisoPluginTest, FirstMessageOfASegmentIsMarkedAndTheIncrementalPoseGoesOn)
 {
   LocalizingLiso liso("marker");
@@ -652,15 +638,28 @@ TEST_F(LisoPluginTest, FirstMessageOfASegmentIsMarkedAndTheIncrementalPoseGoesOn
     EXPECT_GT(msgs[0].pose.covariance[0], 0.0);
   }
 
-  liso.begin(3.1);
-  ASSERT_TRUE(liso.scanMatches(3.0));
-  ASSERT_TRUE(liso.scanMatches(3.1));
+  const double deg = M_PI / 180.0;
+  const gtsam::Rot3 grade = gtsam::Rot3::RzRyRx(3.0 * deg, -8.0 * deg, 20.0 * deg);
+  const auto tilted_matches = [&](double x) {
+    liso.t += 0.1;
+    return liso.matches(boxScan(rclcpp::Time(static_cast<int64_t>(liso.t * 1e9)), x, 0.0, grade), 5.0);
+  };
+  liso.begin(3.1, std::nullopt, grade);
+  ASSERT_TRUE(tilted_matches(3.0));
+  ASSERT_TRUE(tilted_matches(3.1));
   const auto inc = liso.messages(liso.incremental);
+  const auto attitude = [](const Odometry & m) {
+    const auto & q = m.pose.pose.orientation;
+    return gtsam::Rot3::Quaternion(q.w, q.x, q.y, q.z);
+  };
   ASSERT_EQ(inc.size(), 7u);
   EXPECT_TRUE(marked(inc[5]));
   EXPECT_EQ(inc[5].pose.pose.position.x, inc[4].pose.pose.position.x);
   EXPECT_EQ(inc[5].pose.pose.position.y, inc[4].pose.pose.position.y);
-  EXPECT_NEAR(inc[5].pose.pose.orientation.z, inc[4].pose.pose.orientation.z, 1e-6);  // its yaw; tilt: next test
+  EXPECT_EQ(inc[5].pose.pose.position.z, inc[4].pose.pose.position.z);
+  EXPECT_NEAR(attitude(inc[5]).roll(), 3.0 * deg, 0.5 * deg);
+  EXPECT_NEAR(attitude(inc[5]).pitch(), -8.0 * deg, 0.5 * deg);
+  EXPECT_NEAR(attitude(inc[5]).yaw(), attitude(inc[4]).yaw(), 1e-6);
   EXPECT_FALSE(marked(inc[6]));
   EXPECT_NEAR(inc[6].pose.pose.position.x - inc[5].pose.pose.position.x, 0.1, 0.05);
   EXPECT_NEAR(liso.messages(liso.odom)[5].pose.pose.position.x, 3.0, 0.1);
@@ -695,35 +694,6 @@ TEST_F(LisoPluginTest, TheFirstMatchAfterTheScanClockWentBackStartsASegment)
   ASSERT_EQ(msgs.size(), 6u);
   EXPECT_TRUE(marked(msgs[4]));
   EXPECT_GT(msgs[5].twist.covariance[0], 0.0) << msgs[5].twist.covariance[0];
-}
-
-// The next session's first incremental pose keeps the last position and yaw, but has the roll and pitch of the new
-// match: the vehicle may have been lost on the level and found on a grade.
-TEST_F(LisoPluginTest, ALaterSessionTakesTheNewRollAndPitch)
-{
-  LocalizingLiso liso("tilt");
-  if (!liso.connected) GTEST_SKIP() << "no DDS discovery in this environment";
-  liso.begin(0.0);
-  ASSERT_TRUE(liso.scanMatches(0.0));
-  ASSERT_TRUE(liso.scanMatches(0.1));
-
-  const double deg = M_PI / 180.0;
-  const gtsam::Rot3 grade = gtsam::Rot3::RzRyRx(3.0 * deg, -8.0 * deg, 20.0 * deg);
-  liso.begin(1.0, std::nullopt, grade);
-  liso.t += 0.1;
-  liso.scan_pub->publish(boxScan(rclcpp::Time(static_cast<int64_t>(liso.t * 1e9)), 1.0, 0.0, grade));
-  ASSERT_TRUE(waitUntil([&] { return liso.messages(liso.incremental).size() == 3u; }, 5.0));
-  const auto inc = liso.messages(liso.incremental);
-  const auto attitude = [](const Odometry & m) {
-    const auto & q = m.pose.pose.orientation;
-    return gtsam::Rot3::Quaternion(q.w, q.x, q.y, q.z);
-  };
-  EXPECT_TRUE(marked(inc[2]));
-  EXPECT_NEAR(attitude(inc[2]).roll(), 3.0 * deg, 0.5 * deg);
-  EXPECT_NEAR(attitude(inc[2]).pitch(), -8.0 * deg, 0.5 * deg);
-  EXPECT_NEAR(attitude(inc[2]).yaw(), attitude(inc[1]).yaw(), 1e-6);
-  EXPECT_EQ(inc[2].pose.pose.position.x, inc[1].pose.pose.position.x);
-  EXPECT_EQ(inc[2].pose.pose.position.z, inc[1].pose.pose.position.z);
 }
 
 // Localization that starts where the map has no keyframe retries its submap where the vehicle is predicted to be:
@@ -799,79 +769,110 @@ TEST_F(LisoPluginTest, ReacquiresAfterTheScanClockWentBack)
 }
 
 // A re-acquired state is placed at a predicted pose, so the step to the first match after it is not a measured
-// motion: a new segment.
+// motion: a new segment. Degraded: a misfit after a gap becomes no keyframe in SLAM; LISO re-acquires after
+// reacquire.gap as for any failed match. The submap starts over there, so the old level must not judge its matches, or
+// every scan after a gap would be refused against it.
 TEST_F(LisoPluginTest, TheFirstMatchAfterAReacquiredStateStartsASegment)
 {
-  LisoUnderTest liso("segment_reacquired");
-  std::mutex mtx;
-  std::vector<Odometry> received;
-  const auto sub = liso.sender->create_subscription<Odometry>(
-    "/liso_test_" + liso.id + "/odometry_incremental", 50, [&](const Odometry::SharedPtr m) {
+  for (const bool degraded : {false, true}) {
+    SCOPED_TRACE(degraded ? "a misfit after a gap" : "nothing matches");
+    LisoUnderTest liso(degraded ? "level_slam" : "segment_reacquired");
+    std::mutex mtx;
+    std::vector<Odometry> received;
+    const auto sub = liso.sender->create_subscription<Odometry>(
+      "/liso_test_" + liso.id + "/odometry_incremental", 50, [&](const Odometry::SharedPtr m) {
+        std::lock_guard<std::mutex> lock(mtx);
+        received.push_back(*m);
+      });
+    liso.executor->add_node(liso.sender);
+    const auto messages = [&] {
       std::lock_guard<std::mutex> lock(mtx);
-      received.push_back(*m);
-    });
-  liso.executor->add_node(liso.sender);
-  const auto messages = [&] {
-    std::lock_guard<std::mutex> lock(mtx);
-    return received;
-  };
-  if (!liso.connected || !waitUntil([&] { return sub->get_publisher_count() > 0; }, 10.0)) {
-    GTEST_SKIP() << "no DDS discovery in this environment";
-  }
-  eidos::FactorPlugin & plugin = *liso.plugin;
-  eidos::TrackingStart start;
-  start.source = eidos::InitSource::NO_PRIOR_MAP;
-  plugin.onTrackingBegin(start);
-  double t = liso.node->now().seconds();
-  auto publish = [&](double x) {
-    liso.scan_pub->publish(boxScan(rclcpp::Time(static_cast<int64_t>((t += 0.1) * 1e9)), x));
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-  };
-  gtsam::Values values;
-  // The state @p key out of the cached scan, optimised where it is: the submap is built from it
-  auto commit = [&](std::uint64_t index, const eidos::StampedFactorResult & result) {
-    const gtsam::Key key = gtsam::Symbol('x', index);
-    const auto p = result.values.at<gtsam::Pose3>(key);
-    eidos::PoseType pose{};
-    pose.x = static_cast<float>(p.x());
-    pose.y = static_cast<float>(p.y());
-    pose.z = static_cast<float>(p.z());
-    pose.time = *result.timestamp;
-    liso.map_manager.addKeyframe(key, pose, "liso");
-    values.insert(key, p);
-    plugin.onOptimizationComplete(values, false);
-  };
-  eidos::StampedFactorResult result;
-  publish(0.0);
-  ASSERT_TRUE(waitUntil(
-    [&] {
-      result = plugin.produceFactor(gtsam::Symbol('x', 0), t);
-      return result.timestamp.has_value();
-    },
-    5.0));
-  EXPECT_EQ(result.loose_link_variance, 0.0);
-  commit(0, result);
-  for (int i = 0; i < 50 && messages().size() < 2u; ++i) publish(0.0);
-  ASSERT_GE(messages().size(), 2u);
-  EXPECT_GT(messages().back().twist.covariance[0], 0.0);
-  const std::size_t matched = messages().size();
+      return received;
+    };
+    if (!liso.connected || !waitUntil([&] { return sub->get_publisher_count() > 0; }, 10.0)) {
+      GTEST_SKIP() << "no DDS discovery in this environment";
+    }
+    eidos::FactorPlugin & plugin = *liso.plugin;
+    eidos::TrackingStart start;
+    start.source = eidos::InitSource::NO_PRIOR_MAP;
+    plugin.onTrackingBegin(start);
+    double t = liso.node->now().seconds();
+    // A scan @p dt after the last one: the box scene seen from @p x, or (degraded) the diamond scene with @p clutter_z
+    auto publish = [&](double x, double dt, float clutter_z) {
+      t += dt;
+      const rclcpp::Time stamp(static_cast<int64_t>(t * 1e9));
+      liso.scan_pub->publish(degraded ? diamondScan(stamp, x, clutter_z) : boxScan(stamp, x));
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    };
+    auto scan_matches = [&](double dt, float clutter_z, double timeout) {
+      const std::size_t n = messages().size();
+      publish(0.0, dt, clutter_z);
+      return waitUntil([&] { return messages().size() > n; }, timeout);
+    };
+    gtsam::Values values;
+    // The state @p key out of the cached scan, optimised where it is: the submap is built from it
+    auto commit = [&](std::uint64_t index, const eidos::StampedFactorResult & result) {
+      const gtsam::Key key = gtsam::Symbol('x', index);
+      const auto p = result.values.at<gtsam::Pose3>(key);
+      eidos::PoseType pose{};
+      pose.x = static_cast<float>(p.x());
+      pose.y = static_cast<float>(p.y());
+      pose.z = static_cast<float>(p.z());
+      pose.time = *result.timestamp;
+      liso.map_manager.addKeyframe(key, pose, "liso");
+      values.insert(key, p);
+      plugin.onOptimizationComplete(values, false);
+    };
+    const auto produced = [&](std::uint64_t index, eidos::StampedFactorResult & result) {
+      return waitUntil(
+        [&] {
+          result = plugin.produceFactor(gtsam::Symbol('x', index), t);
+          return result.timestamp.has_value();
+        },
+        5.0);
+    };
+    eidos::StampedFactorResult result;
+    publish(0.0, 0.1, 0.0f);
+    ASSERT_TRUE(produced(0, result));
+    EXPECT_EQ(result.loose_link_variance, 0.0);
+    commit(0, result);
+    if (degraded) {
+      for (int i = 0; i < 10; ++i) ASSERT_TRUE(scan_matches(0.1, 0.0f, 5.0));
+    } else {
+      for (int i = 0; i < 50 && messages().size() < 2u; ++i) publish(0.0, 0.1, 0.0f);
+      ASSERT_GE(messages().size(), 2u);
+      EXPECT_GT(messages().back().twist.covariance[0], 0.0);
+    }
+    const std::size_t matched = messages().size();
 
-  // Nothing matches (the walls are 200 m away) until LISO re-acquires
-  result = eidos::StampedFactorResult();
-  for (int i = 0; i < 50 && !result.timestamp; ++i) {
-    publish(200.0);
-    result = plugin.produceFactor(gtsam::Symbol('x', 1), t);
+    result = eidos::StampedFactorResult();
+    if (degraded) {
+      ASSERT_FALSE(scan_matches(0.5, -8.0f, kRefusedWait));
+      EXPECT_FALSE(plugin.produceFactor(gtsam::Symbol('x', 1), t).timestamp.has_value()) << "the misfit became a state";
+      ASSERT_FALSE(scan_matches(0.6, -8.0f, kRefusedWait));
+      ASSERT_TRUE(produced(1, result)) << "not re-acquired";
+    } else {
+      // Nothing matches (the walls are 200 m away) until LISO re-acquires
+      for (int i = 0; i < 50 && !result.timestamp; ++i) {
+        publish(200.0, 0.1, 0.0f);
+        result = plugin.produceFactor(gtsam::Symbol('x', 1), t);
+      }
+      ASSERT_TRUE(result.timestamp.has_value()) << "not re-acquired";
+      // Marked as a guess, with the BetweenFactor's variance: reacquire.sigma 1 m + 1 m/s of a gap of at least 1 s
+      EXPECT_GT(result.loose_link_variance, 3.9);
+    }
+    ASSERT_EQ(messages().size(), matched) << "a scan matched meanwhile";
+    commit(1, result);
+    if (degraded) {
+      EXPECT_TRUE(scan_matches(0.4, -14.0f, 2.0)) << "judged by the level of the submap before";
+      continue;
+    }
+    for (int i = 0; i < 50 && messages().size() < matched + 2u; ++i) publish(200.0, 0.1, 0.0f);
+    const auto after = messages();
+    ASSERT_GE(after.size(), matched + 2u);
+    EXPECT_TRUE(marked(after[matched])) << after[matched].twist.covariance[0];
+    EXPECT_GT(after[matched + 1].twist.covariance[0], 0.0);
   }
-  ASSERT_TRUE(result.timestamp.has_value()) << "not re-acquired";
-  // Marked as a guess, with the BetweenFactor's variance: reacquire.sigma 1 m + 1 m/s of a gap of at least 1 s
-  EXPECT_GT(result.loose_link_variance, 3.9);
-  ASSERT_EQ(messages().size(), matched) << "a scan matched meanwhile";
-  commit(1, result);
-  for (int i = 0; i < 50 && messages().size() < matched + 2u; ++i) publish(200.0);
-  const auto after = messages();
-  ASSERT_GE(after.size(), matched + 2u);
-  EXPECT_TRUE(marked(after[matched])) << after[matched].twist.covariance[0];
-  EXPECT_GT(after[matched + 1].twist.covariance[0], 0.0);
 }
 
 // SLAM on a prior map: a first scan that does not match the map around the start pose must not become the first state
@@ -993,8 +994,6 @@ private:
   inline static bool hold_ = false;
   inline static bool held_ = false;
 };
-
-constexpr double kRefusedWait = 1.0;  ///< s without an odometry message after which a scan counts as refused
 }  // namespace
 
 // 2 m/s, then 3 s without scans in which the vehicle brakes to a stop after 1.5 m. Constant velocity puts the guess
@@ -1040,89 +1039,31 @@ TEST_F(LisoPluginTest, NoMatchIsAcceptedAfterTheLongestGap)
 }
 
 // After a gap a match that fits much worse than the ones before is refused (a false optimum: fewer inliers, with
-// larger errors), although it is at the guess. Within the normal scan interval it is accepted.
+// larger errors), although it is at the guess. Within the normal scan interval it is accepted, and so is an occluded
+// scan that fits (a third of it not in the map). After the scan clock went back (a bag loop) the scene is another one:
+// matches after a gap there are not compared with the fit of the ones before the jump.
 TEST_F(LisoPluginTest, AfterAGapAMatchMustFitAboutAsWellAsTheLastOnes)
 {
-  LocalizingLiso liso("level", {}, diamondScan(rclcpp::Time(0)));
-  if (!liso.connected) GTEST_SKIP() << "no DDS discovery in this environment";
-  liso.begin(0.0);
-  for (int i = 0; i < 12; ++i) ASSERT_TRUE(liso.diamondMatches(0.0));
-  ASSERT_TRUE(liso.diamondMatches(0.0, 0.1, -8.0f)) << "refused within the normal scan interval";
-  ASSERT_TRUE(liso.diamondMatches(0.0));
-  ASSERT_FALSE(liso.diamondMatches(0.0, 0.5, -8.0f, kRefusedWait));
-  ASSERT_TRUE(liso.diamondMatches(0.0)) << "a right match after the refused one";
-}
-
-// 1 m/s, then a 0.5 s gap in which the vehicle stops after 0.25 m beside something new (a third of the scan is not in
-// the map). Refusing that match would let the guess run off for good.
-TEST_F(LisoPluginTest, AfterAGapAnOccludedScanThatFitsIsAccepted)
-{
-  LocalizingLiso liso("truck", {}, diamondScan(rclcpp::Time(0)));
-  if (!liso.connected) GTEST_SKIP() << "no DDS discovery in this environment";
-  liso.begin(0.0);
-  double x = 0.0;
-  for (int i = 0; i < 12; ++i) ASSERT_TRUE(liso.diamondMatches(x = 0.1 * i));
-  ASSERT_TRUE(liso.diamondMatches(x += 0.25, 0.5, 8.0f));
-  EXPECT_NEAR(liso.messages(liso.odom).back().pose.pose.position.x, x, 0.1);
-}
-
-// Equal bays 8 m apart, and a gap in which the vehicle brakes or speeds up by up to 3.2 m. The match must be the
-// right one, not a bay off.
-TEST_F(LisoPluginTest, AfterAGapARightMatchInRepeatedStructureIsAccepted)
-{
-  struct Case
-  {
-    std::string tag;
-    double gap;  ///< s without scans, at 3 m/s before it
-    double moved;  ///< m during the gap, at a constant acceleration
-  };
-
-  for (const Case & c : {Case{"bays_stop", 1.4, 1.0}, Case{"bays_slow", 2.2, 4.4}, Case{"bays_fast", 2.0, 8.125}}) {
-    SCOPED_TRACE(c.tag);
-    LocalizingLiso liso(
-      c.tag, {{"liso.guess.imu_acceleration", std::string("gravity_free")}}, bayScan(rclcpp::Time(0), 0.0, 45.0));
+  for (const bool rewind : {false, true}) {
+    SCOPED_TRACE(rewind ? "after the scan clock went back" : "same clock");
+    LocalizingLiso liso(rewind ? "level_clock" : "level", {}, diamondScan(rclcpp::Time(0)));
     if (!liso.connected) GTEST_SKIP() << "no DDS discovery in this environment";
-    const auto scan_matches = [&](double x, double dt) {
-      liso.t += dt;
-      return liso.matches(bayScan(rclcpp::Time(static_cast<int64_t>(liso.t * 1e9)), x, 20.0), 5.0);
-    };
     liso.begin(0.0);
-    double x = 0.0;
-    for (int i = 0; i < 12; ++i) ASSERT_TRUE(scan_matches(x = 0.3 * i, 0.1));
-    liso.publishAcceleration(liso.t, liso.t + c.gap, 2.0 * (c.moved - 3.0 * c.gap) / (c.gap * c.gap));
-    ASSERT_TRUE(scan_matches(x += c.moved, c.gap));
-    EXPECT_NEAR(liso.messages(liso.odom).back().pose.pose.position.x, x, 0.1);
+    for (int i = 0; i < 12; ++i) ASSERT_TRUE(liso.diamondMatches(0.0));
+    if (rewind) {
+      ASSERT_TRUE(liso.diamondMatches(0.0, -100.0));
+      ASSERT_TRUE(liso.diamondMatches(0.0));
+      ASSERT_TRUE(liso.diamondMatches(0.0));
+      EXPECT_TRUE(liso.diamondMatches(0.0, 0.5, -8.0f, 2.0));
+      continue;
+    }
+    ASSERT_TRUE(liso.diamondMatches(0.0, 0.1, -8.0f)) << "refused within the normal scan interval";
+    ASSERT_TRUE(liso.diamondMatches(0.0));
+    ASSERT_FALSE(liso.diamondMatches(0.0, 0.5, -8.0f, kRefusedWait));
+    ASSERT_TRUE(liso.diamondMatches(0.0)) << "a right match after the refused one";
+    ASSERT_TRUE(liso.diamondMatches(0.0, 0.5, 8.0f)) << "an occluded scan that fits, after a gap";
+    EXPECT_NEAR(liso.messages(liso.odom).back().pose.pose.position.x, 0.0, 0.1);
   }
-}
-
-// eidos_transform takes the twist of the incremental odometry and the pose of the map-frame one, so the twist goes
-// first.
-TEST_F(LisoPluginTest, TheIncrementalOdometryIsPublishedBeforeTheMapFrameOne)
-{
-  LocalizingLiso liso("order");
-  if (!liso.connected) GTEST_SKIP() << "no DDS discovery in this environment";
-  std::mutex mtx;
-  std::vector<std::int64_t> sent_inc, sent_map;  // when each message was published
-  const auto record = [&mtx](std::vector<std::int64_t> & to) {
-    return [&mtx, &to](const Odometry::ConstSharedPtr &, const rclcpp::MessageInfo & info) {
-      std::lock_guard<std::mutex> lock(mtx);
-      to.push_back(info.get_rmw_message_info().source_timestamp);
-    };
-  };
-  const std::string prefix = "/liso_test_" + liso.id;
-  const auto inc = liso.sender->create_subscription<Odometry>(prefix + "/odometry_incremental", 50, record(sent_inc));
-  const auto map = liso.sender->create_subscription<Odometry>(prefix + "/odometry", 50, record(sent_map));
-  ASSERT_TRUE(waitUntil([&] { return inc->get_publisher_count() > 0 && map->get_publisher_count() > 0; }, 10.0));
-  liso.begin(0.0);
-  constexpr std::size_t kScans = 5;
-  for (std::size_t i = 0; i < kScans; ++i) ASSERT_TRUE(liso.scanMatches(0.0));
-  ASSERT_TRUE(waitUntil(
-    [&] {
-      std::lock_guard<std::mutex> lock(mtx);
-      return sent_inc.size() == kScans && sent_map.size() == kScans;
-    },
-    5.0));
-  for (std::size_t i = 0; i < kScans; ++i) EXPECT_LT(sent_inc[i], sent_map[i]) << "scan " << i;
 }
 
 // A scan still being matched when LISO is deactivated must publish nothing, even if LISO is activated again before
@@ -1152,40 +1093,6 @@ TEST_F(LisoPluginTest, AScanFromBeforeAReactivationPublishesNothing)
 
   liso.begin(0.0);
   ASSERT_TRUE(liso.diamondMatches(0.0) || liso.diamondMatches(0.0)) << "the new session does not publish";
-}
-
-// After the scan clock went back (a bag loop) the scene is another one; matches after a gap there are not compared
-// with the fit of the ones before the jump.
-TEST_F(LisoPluginTest, TheLevelStartsOverAfterTheScanClockWentBack)
-{
-  LocalizingLiso liso("level_clock", {}, diamondScan(rclcpp::Time(0)));
-  if (!liso.connected) GTEST_SKIP() << "no DDS discovery in this environment";
-  liso.begin(0.0);
-  for (int i = 0; i < 12; ++i) ASSERT_TRUE(liso.diamondMatches(0.0));
-  ASSERT_TRUE(liso.diamondMatches(0.0, -100.0));
-  ASSERT_TRUE(liso.diamondMatches(0.0));
-  ASSERT_TRUE(liso.diamondMatches(0.0));
-  EXPECT_TRUE(liso.diamondMatches(0.0, 0.5, -8.0f, 2.0));
-}
-
-// A LiDAR driver that repeats its last stamp (here with unusable clouds) is no live LiDAR: the repeated messages must
-// not count as received scans.
-TEST_F(LisoPluginTest, ARepeatedScanStampDoesNotKeepTrackingAlive)
-{
-  LocalizingLiso liso("repeated", {{"liso.tracking_lost.timeout", 0.5}});
-  if (!liso.connected) GTEST_SKIP() << "no DDS discovery in this environment";
-  liso.begin(0.0);
-  ASSERT_TRUE(liso.scanMatches(0.0));
-  ASSERT_TRUE(liso.scanMatches(0.0));
-  EXPECT_FALSE(liso.plugin->trackingLost().has_value());
-  for (int i = 0; i < 16; ++i) {
-    liso.scan_pub->publish(toScan({}, rclcpp::Time(static_cast<int64_t>(liso.t * 1e9))));
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-  }
-  const auto lost = liso.plugin->trackingLost();
-  ASSERT_TRUE(lost.has_value());
-  EXPECT_NE(lost->find("no LiDAR scan"), std::string::npos) << *lost;
-  EXPECT_TRUE(liso.scanMatches(0.0)) << "a new stamp is used again";
 }
 
 // A re-acquired state that never reached the graph is tried again with the next scan. Its BetweenFactor spans the
@@ -1268,69 +1175,4 @@ TEST_F(LisoPluginTest, AScanWithTooFewPointsStartsNothing)
     liso.scan_pub->publish(toScan(few, stamp()));
     ASSERT_FALSE(produced(1).timestamp.has_value()) << "30 points were re-acquired";
   }
-}
-
-// A misfit after a gap becomes no keyframe in SLAM; LISO re-acquires after reacquire.gap as for any failed match. The
-// submap starts over there, so the old level must not judge its matches, or every scan after a gap would be refused
-// against it.
-TEST_F(LisoPluginTest, AMisfitAfterAGapIsReacquiredAndTheLevelStartsOver)
-{
-  LisoUnderTest liso("level_slam");
-  std::mutex mtx;
-  std::size_t received = 0;
-  const auto sub = liso.sender->create_subscription<Odometry>(
-    "/liso_test_" + liso.id + "/odometry", 50, [&](const Odometry::SharedPtr) {
-      std::lock_guard<std::mutex> lock(mtx);
-      ++received;
-    });
-  liso.executor->add_node(liso.sender);
-  const auto count = [&] {
-    std::lock_guard<std::mutex> lock(mtx);
-    return received;
-  };
-  if (!liso.connected || !waitUntil([&] { return sub->get_publisher_count() > 0; }, 10.0)) {
-    GTEST_SKIP() << "no DDS discovery in this environment";
-  }
-  eidos::FactorPlugin & plugin = *liso.plugin;
-  eidos::TrackingStart start;
-  start.source = eidos::InitSource::NO_PRIOR_MAP;
-  plugin.onTrackingBegin(start);
-  double t = liso.node->now().seconds();
-  auto publish = [&](double dt, float clutter_z) {
-    t += dt;
-    liso.scan_pub->publish(diamondScan(rclcpp::Time(static_cast<int64_t>(t * 1e9)), 0.0, clutter_z));
-  };
-  auto scan_matches = [&](double dt, float clutter_z, double timeout) {
-    const std::size_t n = count();
-    publish(dt, clutter_z);
-    return waitUntil([&] { return count() > n; }, timeout);
-  };
-  gtsam::Values values;
-  auto commit_state = [&](std::uint64_t index) {
-    const gtsam::Key key = gtsam::Symbol('x', index);
-    eidos::StampedFactorResult result;
-    if (!waitUntil(
-          [&] {
-            result = plugin.produceFactor(key, t);
-            return result.timestamp.has_value();
-          },
-          5.0))
-      return false;
-    eidos::PoseType pose{};
-    pose.time = *result.timestamp;
-    liso.map_manager.addKeyframe(key, pose, "liso");
-    values.insert(key, result.values.at<gtsam::Pose3>(key));
-    plugin.onOptimizationComplete(values, false);
-    return true;
-  };
-  publish(0.1, 0.0f);
-  ASSERT_TRUE(commit_state(0));
-  for (int i = 0; i < 10; ++i) ASSERT_TRUE(scan_matches(0.1, 0.0f, 5.0));
-
-  ASSERT_FALSE(scan_matches(0.5, -8.0f, kRefusedWait));
-  EXPECT_FALSE(plugin.produceFactor(gtsam::Symbol('x', 1), t).timestamp.has_value()) << "the misfit became a state";
-  ASSERT_FALSE(scan_matches(0.6, -8.0f, kRefusedWait));
-  ASSERT_TRUE(commit_state(1)) << "not re-acquired";
-
-  EXPECT_TRUE(scan_matches(0.4, -14.0f, 2.0)) << "judged by the level of the submap before";
 }

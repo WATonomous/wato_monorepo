@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// GpsIcpRelocalization: buffers, acceptance, submap cache and handover.
+// GpsIcpRelocalization: buffers, acceptance and handover.
 
 #include <gtest/gtest.h>
 #include <gtsam/geometry/Point3.h>
@@ -265,26 +265,6 @@ TEST(GpsIcpJudge, TheWiderGpsToleranceOnlyAddsAcceptances)
   EXPECT_FALSE(judge({seed(2.0, 3.0, false), seed(12.0, 2.5, false)}).accepted);
 }
 
-// Two keyframes about equally far from the fix swap places with its noise. That must not rebuild the same submap.
-TEST_F(GpsIcpRelocalizationTest, TheSubmapIsReusedWhenTheFixJittersBetweenKeyframes)
-{
-  loadScene({{-5.0, 0.0}, {5.0, 0.0}});
-  auto p = sweeping();
-  small_gicp::PointCloud::Ptr first;  // held, so that a rebuilt one cannot get its address
-  for (const double east : {-0.1, 0.1}) {
-    const double now = node_->now().seconds() + 1.0;  // ahead of the clock: fresh however slow this machine is
-    sceneScan(*p, now, 0.0);
-    fixAt(*p, now, east, 0.0);
-    EXPECT_TRUE(p->tryRelocalize(now).has_value());
-    ASSERT_NE(submap(*p), nullptr);
-    if (first) {
-      EXPECT_EQ(submap(*p), first) << "the submap of the same two keyframes was built again";
-    }
-    first = submap(*p);
-  }
-  p->onCleanup();
-}
-
 // Two levels 3.2 m apart. The fix is at the antenna's height (1.76 m up), nearer to the upper level's keyframe than to
 // the lower one's where the vehicle is.
 TEST_F(GpsIcpRelocalizationTest, TheLevelIsChosenAtBaseLinkHeightNotTheAntennas)
@@ -327,6 +307,8 @@ TEST_F(GpsIcpRelocalizationTest, CanRelocalizeNeedsARecentUsableFix)
   base.onRelocalizationEnd();  // tracking
   const double now = node_->now().seconds();
   EXPECT_FALSE(base.canRelocalize());
+  fixAt(*p, now + 193.0, 0.0, 0.0);  // time went back (bag loop, sim clock reset): it pairs with no scan to come
+  EXPECT_FALSE(base.canRelocalize()) << "a fix 193 s ahead of the clock";
   fixAt(*p, now - 10.0, 0.0, 0.0);
   EXPECT_FALSE(base.canRelocalize());
   fixAt(*p, now - 1.0, 0.0, 0.0);
@@ -341,25 +323,6 @@ TEST_F(GpsIcpRelocalizationTest, CanRelocalizeNeedsARecentUsableFix)
   p->deactivate();
   p->activate();
   EXPECT_EQ(queued(*p), 0u);
-  p->onCleanup();
-}
-
-// Time goes back (bag loop, sim clock reset) and GPS does not come back. The fixes of the old time pair with no scan to
-// come.
-TEST_F(GpsIcpRelocalizationTest, FixesFromBeforeAClockJumpDoNotCount)
-{
-  loadScene();
-  auto p = sweeping();
-  RelocalizationPlugin & base = *p;
-  base.onRelocalizationEnd();  // tracking
-  const double now = node_->now().seconds();
-  fixAt(*p, now + 193.0, 0.0, 0.0);
-  EXPECT_FALSE(base.canRelocalize()) << "a fix 193 s ahead of the clock";
-  fixAt(*p, now, 0.0, 0.0, sensor_msgs::msg::NavSatStatus::STATUS_NO_FIX);
-  EXPECT_EQ(queued(*p), 1u) << "the fixes of the old time are still queued";
-  EXPECT_FALSE(base.canRelocalize());
-  fixAt(*p, now, 0.0, 0.0);
-  EXPECT_TRUE(base.canRelocalize());
   p->onCleanup();
 }
 

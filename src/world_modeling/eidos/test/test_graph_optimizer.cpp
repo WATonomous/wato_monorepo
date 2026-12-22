@@ -73,7 +73,21 @@ TEST_F(GraphOptimizerTest, FactorOnUnknownKeyIsRolledBack)
   EXPECT_EQ(opt.numFactors(), factors_before);
   EXPECT_FALSE(opt.hasKey(Symbol('x', 27)));
 
-  // The optimizer keeps working after the rollback.
+  {
+    // x5 and x6 form a component with no connection to the anchored graph: the
+    // underdetermined update is rolled back, including its new variables.
+    gtsam::NonlinearFactorGraph floating;
+    gtsam::Values fv;
+    floating.add(between(5, 6, 1.0));
+    fv.insert(Symbol('x', 5), Pose3(Rot3(), Point3(10, 0, 0)));
+    fv.insert(Symbol('x', 6), Pose3(Rot3(), Point3(11, 0, 0)));
+    EXPECT_FALSE(opt.optimize(floating, fv, Symbol('x', 6), 2).has_value());
+    EXPECT_EQ(opt.numFactors(), factors_before);
+    EXPECT_FALSE(opt.hasKey(Symbol('x', 5)));
+    EXPECT_TRUE(opt.hasKey(Symbol('x', 1)));
+  }
+
+  // The optimizer keeps working after the rollbacks.
   gtsam::NonlinearFactorGraph next;
   gtsam::Values v;
   next.add(between(1, 2, 1.0));
@@ -83,29 +97,6 @@ TEST_F(GraphOptimizerTest, FactorOnUnknownKeyIsRolledBack)
   EXPECT_NEAR(result->at<Pose3>(Symbol('x', 2)).translation().x(), 2.0, 1e-3);
   EXPECT_EQ(opt.numFactors(), factors_before + 1);
   EXPECT_NEAR(opt.getOptimizedPose().load()->translation().x(), 2.0, 1e-3);
-}
-
-TEST_F(GraphOptimizerTest, UnderdeterminedUpdateIsRolledBack)
-{
-  buildTwoStates();
-  const int factors_before = opt.numFactors();
-
-  // x5 and x6 form a component with no connection to the anchored graph.
-  gtsam::NonlinearFactorGraph floating;
-  gtsam::Values v;
-  floating.add(between(5, 6, 1.0));
-  v.insert(Symbol('x', 5), Pose3(Rot3(), Point3(10, 0, 0)));
-  v.insert(Symbol('x', 6), Pose3(Rot3(), Point3(11, 0, 0)));
-  EXPECT_FALSE(opt.optimize(floating, v, Symbol('x', 6), 2).has_value());
-  EXPECT_EQ(opt.numFactors(), factors_before);
-  EXPECT_FALSE(opt.hasKey(Symbol('x', 5)));
-  EXPECT_TRUE(opt.hasKey(Symbol('x', 1)));
-
-  gtsam::NonlinearFactorGraph next;
-  gtsam::Values v2;
-  next.add(between(1, 2, 1.0));
-  v2.insert(Symbol('x', 2), Pose3(Rot3(), Point3(2.0, 0, 0)));
-  EXPECT_TRUE(opt.optimize(next, v2, Symbol('x', 2), 2).has_value());
 }
 
 TEST_F(GraphOptimizerTest, ResetKeepsKeysUniqueAndClearsThePose)

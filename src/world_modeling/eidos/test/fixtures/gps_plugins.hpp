@@ -469,11 +469,6 @@ protected:
     return p.last_yaw_seeds_;
   }
 
-  static small_gicp::PointCloud::Ptr submap(const GpsIcpRelocalization & p)
-  {
-    return p.cached_submap_;
-  }
-
   static bool hinted(const GpsIcpRelocalization & p)
   {
     return p.hint_.has_value();

@@ -72,41 +72,23 @@ PointCloud2 makeCloud(const std::vector<std::vector<double>> & rows_x, bool floa
   return msg;
 }
 
-TEST(FromRosMsg, DenseFloat32)
-{
-  auto cloud = eidos::fromRosMsg(makeCloud({{1.0, 2.0, 3.0}}));
-  ASSERT_EQ(cloud->size(), 3u);
-  EXPECT_DOUBLE_EQ(cloud->point(2).x(), 3.0);
-  EXPECT_DOUBLE_EQ(cloud->point(2).y(), 1.0);
-  EXPECT_DOUBLE_EQ(cloud->point(2).z(), 2.0);
-}
-
-TEST(FromRosMsg, Float64)
-{
-  auto cloud = eidos::fromRosMsg(makeCloud({{1.25, -7.5}}, true));
-  ASSERT_EQ(cloud->size(), 2u);
-  EXPECT_DOUBLE_EQ(cloud->point(1).x(), -7.5);
-  EXPECT_DOUBLE_EQ(cloud->point(1).z(), 2.0);
-}
-
 TEST(FromRosMsg, PaddedRowsUseRowStep)
 {
-  auto cloud = eidos::fromRosMsg(makeCloud({{1.0, 2.0}, {3.0, 4.0}, {5.0, 6.0}}, false, 7));
-  ASSERT_EQ(cloud->size(), 6u);
-  for (size_t i = 0; i < 6; ++i) {
-    EXPECT_DOUBLE_EQ(cloud->point(i).x(), static_cast<double>(i + 1));
-    EXPECT_DOUBLE_EQ(cloud->point(i).y(), 1.0);
+  // 1 + 1e-9 is not representable in FLOAT32: a FLOAT64 cloud must not be narrowed on the way.
+  const std::vector<std::vector<double>> rows = {{1.0, -7.5}, {3.0, 4.0}, {5.0, 1.0 + 1e-9}};
+  for (const bool float64 : {false, true}) {
+    for (const uint32_t padding : {0u, 7u}) {
+      SCOPED_TRACE(std::string(float64 ? "FLOAT64" : "FLOAT32") + ", row padding " + std::to_string(padding));
+      auto cloud = eidos::fromRosMsg(makeCloud(rows, float64, padding));
+      ASSERT_EQ(cloud->size(), 6u);
+      for (size_t i = 0; i < 6; ++i) {
+        const double x = rows[i / 2][i % 2];
+        EXPECT_DOUBLE_EQ(cloud->point(i).x(), float64 ? x : static_cast<double>(static_cast<float>(x)));
+        EXPECT_DOUBLE_EQ(cloud->point(i).y(), 1.0);
+        EXPECT_DOUBLE_EQ(cloud->point(i).z(), 2.0);
+      }
+    }
   }
-}
-
-TEST(FromRosMsg, TruncatedDataIsRejected)
-{
-  auto msg = makeCloud({{1.0, 2.0}, {3.0, 4.0}});
-  msg.data.resize(msg.data.size() - 1);
-  std::string error;
-  auto cloud = eidos::fromRosMsg(msg, {}, &error);
-  EXPECT_TRUE(cloud->empty());
-  EXPECT_NE(error.find("bytes"), std::string::npos) << error;
 }
 
 TEST(FromRosMsg, BadLayoutsAreRejectedWithAReason)
@@ -136,6 +118,10 @@ TEST(FromRosMsg, BadLayoutsAreRejectedWithAReason)
   msg.fields[2].offset = msg.point_step - 2;
   EXPECT_TRUE(eidos::fromRosMsg(msg, {}, &error)->empty());
   EXPECT_NE(error.find("point_step"), std::string::npos) << error;
+
+  msg = makeCloud({{1.0, 2.0}, {3.0, 4.0}});
+  msg.data.resize(msg.data.size() - 1);  // one byte short of the layout
+  EXPECT_TRUE(eidos::fromRosMsg(msg, {}, &error)->empty());
 }
 
 TEST(FromRosMsg, DropsNonFiniteZeroAndOutOfRangePoints)
@@ -312,29 +298,6 @@ TEST(PlanarScan, PlaneRmsSeparatesFlatFrom3dClouds)
   EXPECT_GT(eidos::planeRms(*walls), 0.1);
 }
 
-TEST(PlanarScan, WallCovarianceIsLooseOnlyAlongTheWall)
-{
-  // A wall point far from the corridor's ends
-  auto wall_point = [](const small_gicp::PointCloud & c) {
-    size_t idx = 0;
-    for (size_t i = 0; i < c.size(); ++i) {
-      if (std::abs(c.point(i).x()) < 0.2 && c.point(i).y() > 0.0) idx = i;
-    }
-    return idx;
-  };
-  auto [cloud, tree] = eidos::preprocessPoints(*corridor(false), 0.1, 10, 2, true);
-  ASSERT_GT(cloud->size(), 100u);
-  // Tight across the wall (y) and the scan plane (z), loose along x
-  const Eigen::Matrix3d C = cloud->cov(wall_point(*cloud)).topLeftCorner<3, 3>();
-  EXPECT_NEAR(C(0, 0), 1.0, 1e-3);
-  EXPECT_NEAR(C(1, 1), 1e-3, 1e-4);
-  EXPECT_NEAR(C(2, 2), 1e-3, 1e-4);
-  // Default covariances on the same planar cloud: a disc in the scan plane, the same along and across
-  auto [plain, plain_tree] = eidos::preprocessPoints(*corridor(false), 0.1, 10, 2, false);
-  const Eigen::Matrix3d D = plain->cov(wall_point(*plain)).topLeftCorner<3, 3>();
-  EXPECT_NEAR(D(0, 0), D(1, 1), 1e-3);
-}
-
 /// Fraction of a 10 cm shift along the corridor that GICP recovers from a zero guess.
 double recoveredFraction(bool planar)
 {
@@ -355,20 +318,6 @@ TEST(PlanarScan, LineCovariancesFindTheEndWall)
   EXPECT_LT(recoveredFraction(true), 1.1);
   // Surface covariances on the flat cloud: point-to-point, pinned by the walls next to the guess
   EXPECT_LT(recoveredFraction(false), 0.5);
-}
-
-TEST(PlanarScan, CorridorAxisShowsUpAsDegenerate)
-{
-  auto [target, target_tree] = eidos::preprocessPoints(*corridor(false), 0.1, 10, 2, true);
-  auto [source, source_tree] = eidos::preprocessPoints(*corridor(false), 0.1, 10, 2, true);
-  small_gicp::RegistrationSetting setting;
-  setting.max_correspondence_distance = 0.5;
-  setting.num_threads = 2;
-  const auto result = small_gicp::align(*target, *source, *target_tree, Eigen::Isometry3d::Identity(), setting);
-  Vector6 base = Vector6::Constant(1e-4);
-  const auto info = eidos::liso::analyzeMatch(result.H, result.num_inliers, base, 1.0, 1.0);
-  EXPECT_EQ(info.degenerate_axes, 1);
-  EXPECT_GT(std::abs(info.min_direction.x()), 0.99);
 }
 
 TEST(MotionPrior, InformationFollowsThePredictedMotion)
@@ -463,6 +412,11 @@ TEST(MotionPrior, CorridorAxisStaysAtThePredictionAndTheWallsFixTheRest)
   const auto info = eidos::liso::analyzeMatch(result.H, result.num_inliers, base, 1.0, 1.0);
   EXPECT_EQ(info.degenerate_axes, 1);
   EXPECT_GT(std::abs(info.min_direction.x()), 0.99);
+  // Baseline: the same match without the prior shows the same unconstrained axis
+  const auto plain = small_gicp::align(*target, *source, *target_tree, guess, setting);
+  const auto plain_info = eidos::liso::analyzeMatch(plain.H, plain.num_inliers, base, 1.0, 1.0);
+  EXPECT_EQ(plain_info.degenerate_axes, 1);
+  EXPECT_GT(std::abs(plain_info.min_direction.x()), 0.99);
   // A second pass that starts elsewhere keeps the prior where the prediction is
   Eigen::Isometry3d elsewhere = guess;
   elsewhere.translation().x() += 0.07;

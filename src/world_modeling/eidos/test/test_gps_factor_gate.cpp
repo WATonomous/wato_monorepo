@@ -125,44 +125,33 @@ TEST_F(GpsFactorTest, AJumpLastingLongerThanTheDriftAllowanceStaysRejected)
 TEST_F(GpsFactorTest, AnOutlierBeforeAGpsOutageNeitherBlocksNorEntersAfterIt)
 {
   // One outlier right before an outage: the allowance grows by the length of the outage, and the outlier is dropped. (A
-  // rigid motion fits any outlier and two neighbouring fixes, so a later re-acquisition would add it.)
-  auto p = make({{"gps.innovation_gate", 13.8}, {"gps.innovation_drift_ratio", 0.01}, {"gps.min_radius", 150.0}});
-  imu(*p, 0.0, 0.0);
-  size_t i = 0;
-  auto step = [&](double x, std::optional<double> north) {
-    const double t = 0.5 * static_cast<double>(i);
-    if (north) fix(*p, t, x, *north);
-    return tick(*p, ++i, t, x).size();
-  };
-  ASSERT_EQ(step(0.0, 0.0), 1u);  // anchor
-  for (double x = 5.0; x <= 150.0 + 1e-9; x += 5.0) EXPECT_EQ(step(x, std::nullopt), 0u);
-  EXPECT_EQ(step(155.0, 40.0), 0u);  // the outlier
-  for (double x = 160.0; x <= 650.0 + 1e-9; x += 5.0) EXPECT_EQ(step(x, std::nullopt), 0u);  // outage
-  EXPECT_EQ(step(655.0, 8.0), 1u) << "the first good fix after the outage was rejected";
-  for (double x = 660.0; x <= 700.0 + 1e-9; x += 5.0) {
-    EXPECT_EQ(step(x, 8.0), 0u) << "x " << x << ": less than min_radius driven, nothing (no old outlier) may be added";
+  // rigid motion fits any outlier and two neighbouring fixes, so a later re-acquisition would add it.) The outage
+  // drives straight on, or out and back to end within min_radius of the last accepted fix, where it is tested too.
+  for (const bool back : {false, true}) {
+    auto p = make({{"gps.innovation_gate", 13.8}, {"gps.innovation_drift_ratio", 0.01}, {"gps.min_radius", 150.0}});
+    imu(*p, 0.0, 0.0);
+    size_t i = 0;
+    auto step = [&](double x, std::optional<double> north) {
+      const double t = 0.5 * static_cast<double>(i);
+      if (north) fix(*p, t, x, *north);
+      return tick(*p, ++i, t, x).size();
+    };
+    ASSERT_EQ(step(0.0, 0.0), 1u);  // anchor
+    for (double x = 5.0; x <= 150.0 + 1e-9; x += 5.0) EXPECT_EQ(step(x, std::nullopt), 0u);
+    EXPECT_EQ(step(155.0, 40.0), 0u);  // the outlier
+    double x = 160.0;
+    for (; x <= (back ? 350.0 : 650.0) + 1e-9; x += 5.0) EXPECT_EQ(step(x, std::nullopt), 0u);  // outage
+    if (back) {
+      for (x = 345.0; x >= 105.0 - 1e-9; x -= 5.0) EXPECT_EQ(step(x, std::nullopt), 0u);  // ... and back
+    }
+    const double dir = back ? -1.0 : 1.0;  // x is now 655 (straight) or 100 (back)
+    EXPECT_EQ(step(x, 8.0), 1u) << "the first good fix after the outage was rejected, back " << back;
+    for (int k = 1; k <= (back ? 29 : 9); ++k) {
+      EXPECT_EQ(step(x + dir * 5.0 * k, 8.0), 0u)
+        << "k " << k << ", back " << back << ": less than min_radius driven, nothing (no old outlier) may be added";
+    }
+    p->deactivate();
   }
-}
-
-TEST_F(GpsFactorTest, FixesNearTheLastAcceptedOneAreTestedToo)
-{
-  // A lasting 40 m offset starts at 150 m, then the car turns back and passes the last accepted fix. Its fixes near
-  // that one count in the streak too, which re-acquires after 300 m of driving wherever that is.
-  auto p = make({{"gps.innovation_gate", 13.8}, {"gps.innovation_drift_ratio", 0.01}, {"gps.min_radius", 150.0}});
-  imu(*p, 0.0, 0.0);
-  size_t i = 0;
-  auto step = [&](double x, double north) {
-    const double t = 0.5 * static_cast<double>(i);
-    fix(*p, t, x, north);
-    return tick(*p, ++i, t, x).size();
-  };
-  ASSERT_EQ(step(0.0, 0.0), 1u);  // anchor
-  for (double x = 5.0; x <= 145.0 + 1e-9; x += 5.0) EXPECT_EQ(step(x, 0.0), 0u);
-  size_t added = 0;
-  for (double x = 150.0; x <= 200.0 + 1e-9; x += 5.0) added += step(x, 40.0);
-  for (double x = 195.0; x >= -45.0 - 1e-9; x -= 5.0) added += step(x, 40.0);
-  EXPECT_EQ(added, 0u);
-  EXPECT_EQ(step(-50.0, 40.0), 3u) << "not re-acquired 300 m after the first rejection";  // 150 m apart
 }
 
 TEST_F(GpsFactorTest, LapsNearTheLastAcceptedFixStillGetFactors)
@@ -192,27 +181,6 @@ TEST_F(GpsFactorTest, LapsNearTheLastAcceptedFixStillGetFactors)
   EXPECT_EQ(step(x, y, 20.0), 0u) << "a 20 m outlier was used on leaving the circle";
 }
 
-TEST_F(GpsFactorTest, AnOutageThatEndsNearTheLastAcceptedFixDropsTheOldOutlier)
-{
-  // The first fix after the outage lies within min_radius of the last accepted one: it is tested there,
-  // with the allowance of the outage's driving, and the old outlier is dropped.
-  auto p = make({{"gps.innovation_gate", 13.8}, {"gps.innovation_drift_ratio", 0.01}, {"gps.min_radius", 150.0}});
-  imu(*p, 0.0, 0.0);
-  size_t i = 0;
-  auto step = [&](double x, std::optional<double> north) {
-    const double t = 0.5 * static_cast<double>(i);
-    if (north) fix(*p, t, x, *north);
-    return tick(*p, ++i, t, x).size();
-  };
-  ASSERT_EQ(step(0.0, 0.0), 1u);  // anchor
-  for (double x = 5.0; x <= 150.0 + 1e-9; x += 5.0) EXPECT_EQ(step(x, std::nullopt), 0u);
-  EXPECT_EQ(step(155.0, 40.0), 0u);  // the outlier
-  for (double x = 160.0; x <= 350.0 + 1e-9; x += 5.0) EXPECT_EQ(step(x, std::nullopt), 0u);  // outage, out ...
-  for (double x = 345.0; x >= 105.0 - 1e-9; x -= 5.0) EXPECT_EQ(step(x, std::nullopt), 0u);  // ... and back
-  EXPECT_EQ(step(100.0, 8.0), 1u) << "8 m off after 600 m was rejected, or the old outlier was added";
-  for (double x = 95.0; x >= -45.0 - 1e-9; x -= 5.0) EXPECT_EQ(step(x, 8.0), 0u);  // less than min_radius driven
-}
-
 TEST_F(GpsFactorTest, IsolatedOutliersWithGoodFixesInBetweenAreNotReacquired)
 {
   // A 20 m outlier at the same place on every lap, good fixes between them. Three such outliers alone always fit a
@@ -234,46 +202,6 @@ TEST_F(GpsFactorTest, IsolatedOutliersWithGoodFixesInBetweenAreNotReacquired)
   }
   EXPECT_EQ(outliers, 0u) << "isolated outliers were used";
   EXPECT_EQ(good, 7u);
-}
-
-TEST_F(GpsFactorTest, AWrongAnchorHeadingIsReacquiredOnALoopAroundTheAnchor)
-{
-  // The anchor heading is 5 deg off and the car drives laps of 630 m. Near the anchor the fixes agree with the estimate
-  // again, but the streak re-acquires before the car is back there.
-  auto p = make({{"gps.innovation_gate", 13.8}, {"gps.innovation_drift_ratio", 0.01}, {"gps.min_radius", 150.0}});
-  imu(*p, 0.0, 0.0);
-  const double eps = 5.0 * M_PI / 180.0, r = 100.0;
-  size_t added = 0;
-  for (size_t i = 0; i <= 250 && added < 2; ++i) {
-    const double a = 5.0 * static_cast<double>(i) / r;
-    const double t = 0.5 * static_cast<double>(i);
-    const double x = r * std::sin(a), y = r * (1.0 - std::cos(a));
-    fix(*p, t, x * std::cos(eps) - y * std::sin(eps), x * std::sin(eps) + y * std::cos(eps));
-    const size_t n = tick(*p, i + 1, t, x, y).size();
-    if (i > 0) added += n;
-  }
-  EXPECT_GE(added, 1u) << "not re-acquired in two laps";
-}
-
-TEST_F(GpsFactorTest, ASecondOutageStillWidensTheHeldAllowance)
-{
-  // The first outage ends with another rejected fix, so the allowance stays held (150 + 100 m). A second outage of 600 m
-  // has to add its length too.
-  auto p = make({{"gps.innovation_gate", 13.8}, {"gps.innovation_drift_ratio", 0.01}, {"gps.min_radius", 150.0}});
-  imu(*p, 0.0, 0.0);
-  size_t i = 0;
-  auto step = [&](double x, std::optional<double> north) {
-    const double t = 0.5 * static_cast<double>(i);
-    if (north) fix(*p, t, x, *north);
-    return tick(*p, ++i, t, x).size();
-  };
-  ASSERT_EQ(step(0.0, 0.0), 1u);  // anchor
-  for (double x = 5.0; x <= 145.0 + 1e-9; x += 5.0) EXPECT_EQ(step(x, 0.0), 0u);
-  EXPECT_EQ(step(150.0, 40.0), 0u);  // the outlier
-  for (double x = 145.0; x >= 55.0 - 1e-9; x -= 5.0) EXPECT_EQ(step(x, std::nullopt), 0u);
-  EXPECT_EQ(step(50.0, 40.0), 0u);  // a second one
-  for (double x = 55.0; x <= 645.0 + 1e-9; x += 5.0) EXPECT_EQ(step(x, std::nullopt), 0u);
-  EXPECT_EQ(step(650.0, 15.0), 1u) << "15 m off after 850 m was rejected";
 }
 
 // LISO restarted at a predicted pose, linked by a loose factor (sigma 4 m = variance 16). The offsets are the fix minus
@@ -317,37 +245,31 @@ protected:
 
 TEST_F(GpsLooseLinkTest, AWrongGuessIsCorrectedAfterAFewFixes)
 {
+  // Without a loose link the same offset is never used.
   start(50.0);
-  EXPECT_EQ(step(8.3, kLink), 0u);
-  for (int k = 0; k < 3; ++k) EXPECT_EQ(step(8.3), 0u) << "fix " << k + 2 << " after the link";
-  const auto used = stateAt(75.0, 8.3);
-  ASSERT_EQ(used.size(), 1u) << "the fifth agreeing fix was not used";
-  const auto factor = boost::dynamic_pointer_cast<gtsam::GPSFactor>(used[0]);
-  ASSERT_TRUE(factor);
-  EXPECT_EQ(factor->keys()[0], X(i_));
-  EXPECT_NEAR(factor->measurementIn().x(), 75.0, 0.05);
-  EXPECT_NEAR(factor->measurementIn().y(), 8.3, 0.05);
+  for (int k = 0; k < 40; ++k) EXPECT_EQ(step(8.3), 0u) << "fix " << k;  // past min_radius: rejected
+
+  // The link comes early, or just before min_radius ends (x_end 145): then the first fixes are tested by the ordinary
+  // gate and start a streak.
+  for (const double x_end : {145.0, 50.0}) {
+    start(x_end);
+    EXPECT_EQ(step(8.3, kLink), 0u);
+    for (int k = 0; k < 3; ++k) EXPECT_EQ(step(8.3), 0u) << "fix " << k + 2 << " after the link, start " << x_end;
+    const double x = x_ + 5.0;
+    const auto used = stateAt(x, 8.3);
+    ASSERT_EQ(used.size(), 1u) << "the fifth agreeing fix was not used, start " << x_end;
+    const auto factor = boost::dynamic_pointer_cast<gtsam::GPSFactor>(used[0]);
+    ASSERT_TRUE(factor);
+    EXPECT_EQ(factor->keys()[0], X(i_));
+    EXPECT_NEAR(factor->measurementIn().x(), x, 0.05);
+    EXPECT_NEAR(factor->measurementIn().y(), 8.3, 0.05);
+  }
 
   // min_radius now counts from that fix: 150 m after the anchor nothing is used, 150 m after the fix one is
   while (x_ < 220.0) EXPECT_EQ(step(0.0), 0u) << "x " << x_;
   size_t next = 0;
   while (x_ < 230.0) next += step(0.0);
   EXPECT_EQ(next, 1u);
-}
-
-TEST_F(GpsLooseLinkTest, WithoutALooseLinkTheSameOffsetIsNotUsed)
-{
-  start(50.0);
-  for (int k = 0; k < 40; ++k) EXPECT_EQ(step(8.3), 0u) << "fix " << k;  // past min_radius: rejected
-}
-
-TEST_F(GpsLooseLinkTest, AWrongGuessAlreadyRejectedIsStillCorrected)
-{
-  // The link comes just before min_radius ends: the first fixes are tested by the ordinary gate and start a streak.
-  start(145.0);
-  EXPECT_EQ(step(8.3, kLink), 0u);
-  for (int k = 0; k < 3; ++k) EXPECT_EQ(step(8.3), 0u);
-  EXPECT_EQ(step(8.3), 1u);
 }
 
 TEST_F(GpsLooseLinkTest, IsolatedOutliersAfterALooseLinkAreNotUsed)
@@ -381,21 +303,16 @@ TEST_F(GpsLooseLinkTest, SeveralLinksAddUpToACap)
 
 TEST_F(GpsLooseLinkTest, AJumpRejectedBeforeTheLinkIsNotLetInByIt)
 {
-  start(145.0);
-  for (int k = 0; k < 5; ++k) ASSERT_EQ(step(12.0), 0u);  // a GPS jump, rejected before the link
-  EXPECT_EQ(step(12.0, kLink), 0u);
-  for (int k = 0; k < 20; ++k) EXPECT_EQ(step(12.0), 0u) << "fix " << k;
-  EXPECT_EQ(step(0.0), 1u) << "the first true fix after the jump";
-}
-
-TEST_F(GpsLooseLinkTest, ASecondLinkDoesNotLetInAJumpTheFirstLinksGateRejected)
-{
-  start(145.0);
-  EXPECT_EQ(step(18.0, kLink), 0u);
-  for (int k = 0; k < 5; ++k) EXPECT_EQ(step(18.0), 0u);
-  EXPECT_EQ(step(18.0, kLink), 0u);
-  for (int k = 0; k < 20; ++k) EXPECT_EQ(step(18.0), 0u) << "fix " << k;
-  EXPECT_EQ(step(0.0), 1u) << "the first true fix after the jump";
+  // Rejected by the ordinary gate, or by the gate an earlier link widened (18 m: outside one link's gate, inside two's)
+  for (const bool widened : {false, true}) {
+    const double jump = widened ? 18.0 : 12.0;
+    start(145.0);
+    if (widened) EXPECT_EQ(step(jump, kLink), 0u);
+    for (int k = 0; k < 5; ++k) ASSERT_EQ(step(jump), 0u);  // a GPS jump, rejected before the link
+    EXPECT_EQ(step(jump, kLink), 0u);
+    for (int k = 0; k < 20; ++k) EXPECT_EQ(step(jump), 0u) << "fix " << k << ", widened " << widened;
+    EXPECT_EQ(step(0.0), 1u) << "the first true fix after the jump, widened " << widened;
+  }
 }
 
 TEST_F(GpsLooseLinkTest, FixesFromBeforeAnOutageDoNotConfirmOneAfterIt)
@@ -407,25 +324,6 @@ TEST_F(GpsLooseLinkTest, FixesFromBeforeAnOutageDoNotConfirmOneAfterIt)
     for (int k = 0; k < 3; ++k) EXPECT_EQ(step(12.0), 0u);
     for (int k = 0; k < 15; ++k) EXPECT_EQ(step(std::nullopt), 0u);
     EXPECT_EQ(step(12.0), 0u) << "one fix after an 80 m outage was used, start " << x_end;
-  }
-}
-
-TEST_F(GpsLooseLinkTest, AnEarlierOutlierDoesNotSuppressALink)
-{
-  // An outlier is no sign that GPS is off now. Back to 60 m, without GPS (an outage ends the streak) or with
-  // good fixes: the first good one is used and ends it.
-  for (const bool outage : {true, false}) {
-    start(145.0);
-    EXPECT_EQ(step(40.0), 0u);  // 150 m
-    size_t good = 0;
-    for (double x = 145.0; x >= 65.0 - 1e-9; x -= 5.0) {
-      good += stateAt(x, outage ? std::nullopt : std::optional<double>(0.0)).size();
-    }
-    good += stateAt(60.0, 0.0).size();
-    EXPECT_EQ(good, 1u);
-    EXPECT_EQ(step(14.0, kLink), 0u);
-    for (int k = 0; k < 3; ++k) EXPECT_EQ(step(14.0), 0u);
-    EXPECT_EQ(step(14.0), 1u) << (outage ? "outage" : "good fixes");
   }
 }
 

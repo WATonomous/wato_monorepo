@@ -46,6 +46,17 @@ TEST(OdometryBuffer, InterpolatesBetweenSamples)
   const Pose3 expected =
     Pose3(Rot3::Yaw(0.2 * 0.525), Point3(5.25, 0, 0)).between(Pose3(Rot3::Yaw(0.2 * 1.2625), Point3(12.625, 0, 0)));
   EXPECT_TRUE(rel.equals(expected, 1e-9));
+  {
+    // 20 Hz source with max_gap = 3 periods: one dropped message (a 0.1 s gap) must not cost the pair, and a query
+    // time inside the missing interval is interpolated across it.
+    OdometryBuffer lost(0.15, 30.0);
+    for (double t : {0.0, 0.05, 0.10, 0.20, 0.25, 0.30}) {  // 0.15 lost
+      lost.push(t, Pose3(Rot3::Yaw(0.2 * t), Point3(10.0 * t, 0, 0)));
+    }
+    ASSERT_EQ(lost.relative(0.02, 0.17, rel), OdometryBuffer::Status::kOk);
+    const Pose3 across = Pose3(Rot3::Yaw(0.004), Point3(0.2, 0, 0)).between(Pose3(Rot3::Yaw(0.034), Point3(1.7, 0, 0)));
+    EXPECT_TRUE(rel.equals(across, 1e-9));
+  }
 }
 
 TEST(OdometryBuffer, ExactSampleTimesAndZeroInterval)
@@ -78,68 +89,6 @@ TEST(OdometryBuffer, NeverBridgesAGap)
   EXPECT_EQ(buf.relative(0.12, 0.2, rel), OdometryBuffer::Status::kGap);  // interval inside the gap
   EXPECT_EQ(buf.relative(0.0, 0.1, rel), OdometryBuffer::Status::kOk);
   EXPECT_EQ(buf.relative(0.25, 0.3, rel), OdometryBuffer::Status::kOk);
-}
-
-TEST(OdometryBuffer, InterpolatesAcrossOneLostMessage)
-{
-  // 20 Hz source with max_gap = 3 periods: one dropped message (a 0.1 s gap) must not cost the pair.
-  OdometryBuffer buf(0.15, 30.0);
-  for (double t : {0.0, 0.05, 0.10, 0.20, 0.25, 0.30}) {  // 0.15 lost
-    buf.push(t, Pose3(Rot3::Yaw(0.2 * t), Point3(10.0 * t, 0, 0)));
-  }
-  Pose3 rel;
-  ASSERT_EQ(buf.relative(0.02, 0.28, rel), OdometryBuffer::Status::kOk);
-  const Pose3 expected = Pose3(Rot3::Yaw(0.004), Point3(0.2, 0, 0)).between(Pose3(Rot3::Yaw(0.056), Point3(2.8, 0, 0)));
-  EXPECT_TRUE(rel.equals(expected, 1e-9));
-}
-
-TEST(OdometryBuffer, DetectsAJumpWithoutATimeGap)
-{
-  // Regular 20 Hz timing at 1 m/s, but the source relocalises by 1 m between two samples.
-  auto fill = [](OdometryBuffer & buf) {
-    for (int i = 0; i <= 10; ++i) {
-      const double t = 0.05 * i;
-      buf.push(t, Pose3(Rot3(), Point3(1.0 * t + (i >= 6 ? 1.0 : 0.0), 0, 0)));
-    }
-  };
-  Pose3 rel;
-  OdometryBuffer checked(0.15, 30.0, 10.0, 0.0);
-  fill(checked);
-  EXPECT_EQ(checked.relative(0.02, 0.48, rel), OdometryBuffer::Status::kJump);
-  EXPECT_EQ(checked.relative(0.0, 0.24, rel), OdometryBuffer::Status::kOk);  // before the jump
-  EXPECT_EQ(checked.relative(0.31, 0.5, rel), OdometryBuffer::Status::kOk);  // after the jump
-
-  OdometryBuffer unchecked(0.15, 30.0, 0.0, 0.0, 0.0, 0.0);  // all bounds 0: no jump test (only time gaps)
-  fill(unchecked);
-  ASSERT_EQ(unchecked.relative(0.02, 0.48, rel), OdometryBuffer::Status::kOk);
-  EXPECT_NEAR(rel.x(), 1.46, 1e-9);  // 0.46 m of motion plus the 1 m jump
-}
-
-TEST(OdometryBuffer, DetectsARotationJump)
-{
-  // 20 Hz at 1 rad/s, then the source's heading resets by 0.5 rad between two samples.
-  OdometryBuffer buf(0.15, 30.0, 10.0, 2.0);
-  for (int i = 0; i <= 10; ++i) {
-    const double t = 0.05 * i;
-    buf.push(t, Pose3(Rot3::Yaw(1.0 * t + (i >= 6 ? 0.5 : 0.0)), Point3(0.4 * t, 0, 0)));
-  }
-  Pose3 rel;
-  EXPECT_EQ(buf.relative(0.0, 0.24, rel), OdometryBuffer::Status::kOk);
-  EXPECT_EQ(buf.relative(0.0, 0.5, rel), OdometryBuffer::Status::kJump);
-}
-
-TEST(OdometryBuffer, StampJitterIsNotAJump)
-{
-  // 20 Hz at 8 m/s with arrival-time stamps: the frame taken at 0.35 s is stamped 0.302 s (a burst).
-  // Its 0.4 m step over 2 ms looks like 200 m/s, but is judged over the mean sample period.
-  OdometryBuffer buf(0.15, 30.0, 10.0, 2.0);
-  for (int i = 0; i <= 10; ++i) {
-    const double t_true = 0.05 * i;
-    const double stamp = i == 7 ? 0.302 : t_true;
-    buf.push(stamp, Pose3(Rot3(), Point3(8.0 * t_true, 0, 0)));
-  }
-  Pose3 rel;
-  EXPECT_EQ(buf.relative(0.0, 0.5, rel), OdometryBuffer::Status::kOk);
 }
 
 /// 20 Hz samples t = 0 .. 1 s of a car at `speed` along x (yaw rate `yaw_rate`), with `reset` metres (and
@@ -181,6 +130,14 @@ TEST(OdometryBuffer, DefaultBoundsCatchAResetAtAnySpeed)
   // A reset smaller than max_jump passes (and is left to OdometryFactor's gate).
   auto small = resetStream(8.0, 0.0, 10, 0.3, 0.0);
   EXPECT_EQ(small.relative(0.02, 0.98, rel), OdometryBuffer::Status::kOk);
+  // Each speed limit alone (neighbour test off) catches its reset; all bounds 0 is no jump test (only time gaps).
+  auto translated = resetStream(1.0, 0.0, 10, 1.0, 0.0, OdometryBuffer(0.15, 30.0, 10.0, 0.0, 0.0, 0.0));
+  EXPECT_EQ(translated.relative(0.02, 0.98, rel), OdometryBuffer::Status::kJump);
+  auto turned = resetStream(0.4, 1.0, 10, 0.0, 0.5, OdometryBuffer(0.15, 30.0, 0.0, 2.0, 0.0, 0.0));
+  EXPECT_EQ(turned.relative(0.02, 0.98, rel), OdometryBuffer::Status::kJump);
+  auto unchecked = resetStream(1.0, 0.0, 10, 1.0, 0.0, OdometryBuffer(0.15, 30.0, 0.0, 0.0, 0.0, 0.0));
+  ASSERT_EQ(unchecked.relative(0.02, 0.98, rel), OdometryBuffer::Status::kOk);
+  EXPECT_NEAR(rel.x(), 1.96, 1e-9);  // 0.96 m of motion plus the 1 m jump
 }
 
 TEST(OdometryBuffer, DefaultBoundsAcceptRealMotionAndImperfectStamps)
@@ -208,6 +165,10 @@ TEST(OdometryBuffer, DefaultBoundsAcceptRealMotionAndImperfectStamps)
     OdometryBuffer buf(0.15, 30.0);
     for (int i = 0; i <= 20; ++i) buf.push(i == 7 ? 0.302 : 0.05 * i, pose(0.05 * i));
     EXPECT_EQ(buf.relative(0.02, 0.98, rel), OdometryBuffer::Status::kOk);
+    // The same burst at 8 m/s against a 10 m/s bound: its 0.4 m step over 2 ms is judged over the mean period.
+    OdometryBuffer tight(0.15, 30.0, 10.0, 2.0);
+    for (int i = 0; i <= 10; ++i) tight.push(i == 7 ? 0.302 : 0.05 * i, Pose3(Rot3(), Point3(8.0 * 0.05 * i, 0, 0)));
+    EXPECT_EQ(tight.relative(0.0, 0.5, rel), OdometryBuffer::Status::kOk);
   }
   {
     SCOPED_TRACE("exact stamps, irregular rate");

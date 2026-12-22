@@ -394,11 +394,28 @@ TEST_F(LoopClosurePluginTest, OnlyTrackingDeliversAndANewSessionDropsResults)
     plugin->deactivate();
     plugin->onCleanup();
   }
+
+  // A loop_closure_cov that is not six variances is refused.
+  auto bad = makeNode(
+    "lc_bad_noise", false, {{std::string(kName) + ".loop_closure_cov", std::vector<double>{0.04, 0.04, 0.04}}});
+  EuclideanDistanceLoopClosureFactor bad_plugin;
+  EXPECT_THROW(
+    bad_plugin.initialize(kName, bad, nullptr, nullptr, &map_manager, &estimator_pose, &state), std::invalid_argument);
 }
 
 TEST_F(LoopClosurePluginTest, FlushWaitsForTheWorkerAndMatchesDeterministicMode)
 {
   const auto kfs = twoLaps(8);
+  bool evicted = false;
+  auto all_on_disk = [&] {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < deadline) {
+      const auto s = map_manager.memoryStats();
+      if (s.pending_spill == 0 && s.evicted_entries == s.data_entries) return true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return false;
+  };
 
   auto run = [&](bool deterministic, const std::string & node_name) {
     values.clear();
@@ -406,7 +423,12 @@ TEST_F(LoopClosurePluginTest, FlushWaitsForTheWorkerAndMatchesDeterministicMode)
     auto node = makeNode(node_name, deterministic);
     auto plugin = makePlugin(node);
     plugin->activate();
-    for (const auto & kf : kfs) addKeyframe(*plugin, kf);
+    for (const auto & kf : kfs) {
+      if (evicted) {
+        EXPECT_TRUE(all_on_disk()) << "x" << gtsam::Symbol(kf.key).index();
+      }
+      addKeyframe(*plugin, kf);
+    }
     plugin->flush();  // EidosNode before save_map / deactivate: wait for queued registrations
     auto delivered = collect(plugin->produceFactor(0, 100.0));
     plugin->deactivate();
@@ -424,75 +446,18 @@ TEST_F(LoopClosurePluginTest, FlushWaitsForTheWorkerAndMatchesDeterministicMode)
   ASSERT_GE(inline_pairs.size(), 2u);
   // FIFO order and the spacing check on the worker make the result independent of timing.
   EXPECT_EQ(worker_pairs, inline_pairs);
-}
 
-TEST_F(LoopClosurePluginTest, WithAMemoryBudgetEvictedCloudsAreReadBackForTheRegistration)
-{
-  const auto kfs = twoLaps(8);
-  // Budget of one byte: every cloud is evicted as soon as the spill thread has copied it to disk,
-  // so the revisit targets (and the source) are read back from the spill file by the job.
+  // Budget of one byte: every cloud is evicted as soon as the spill thread has copied it to disk, so the
+  // revisit targets (and the source) are read back from the spill file by the job. The worker reads the
+  // clouds when it takes the job (not the SLAM tick at dispatch); the stored clouds never change, so it
+  // registers exactly what the inline mode registers.
   map_manager.registerKeyframeFormat(kCloudKey, "small_gicp_binary");
   map_manager.setMemoryBudget(1);
-  auto all_on_disk = [&] {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (std::chrono::steady_clock::now() < deadline) {
-      const auto s = map_manager.memoryStats();
-      if (s.pending_spill == 0 && s.evicted_entries == s.data_entries) return true;
-      std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-    return false;
-  };
-
-  auto run = [&](bool deterministic, const std::string & node_name) {
-    values.clear();
-    map_manager.reset();
-    auto node = makeNode(node_name, deterministic);
-    auto plugin = makePlugin(node);
-    plugin->activate();
-    const uint64_t reads_before = map_manager.memoryStats().disk_reads;
-    for (const auto & kf : kfs) {
-      EXPECT_TRUE(all_on_disk()) << "x" << gtsam::Symbol(kf.key).index();
-      addKeyframe(*plugin, kf);
-    }
-    plugin->flush();
-    auto delivered = collect(plugin->produceFactor(0, 100.0));
-    plugin->deactivate();
-    plugin->onCleanup();
-    EXPECT_GT(map_manager.memoryStats().disk_reads, reads_before + 10u) << node_name;
-    std::set<std::pair<gtsam::Key, gtsam::Key>> pairs;
-    for (const auto & d : delivered) {
-      expectTrueRelativePose(d, kfs);
-      pairs.emplace(d.from, d.to);
-    }
-    return pairs;
-  };
-
-  const auto inline_pairs = run(true, "lc_budget_inline");
-  const auto worker_pairs = run(false, "lc_budget_worker");
-  ASSERT_GE(inline_pairs.size(), 2u);
-  // The worker reads the clouds when it takes the job (not the SLAM tick at dispatch); the stored
-  // clouds never change, so it registers exactly what the inline mode registers.
-  EXPECT_EQ(worker_pairs, inline_pairs);
-}
-
-TEST_F(LoopClosurePluginTest, ParametersSurviveRecreationAndNoiseIsValidated)
-{
-  auto node = makeNode("lc_params", false, {{std::string(kName) + ".min_inliers", 40}});
-  for (int i = 0; i < 2; ++i) {
-    auto plugin = std::make_unique<EuclideanDistanceLoopClosureFactor>();
-    EXPECT_NO_THROW(plugin->initialize(kName, node, nullptr, nullptr, &map_manager, &estimator_pose, &state));
-    plugin->activate();
-    plugin->deactivate();
-    plugin->onCleanup();
-  }
-  EXPECT_EQ(node->get_parameter(std::string(kName) + ".min_inliers").as_int(), 40);
-  EXPECT_FALSE(node->has_parameter(std::string(kName) + ".frequency"));
-
-  auto bad = makeNode(
-    "lc_bad_noise", false, {{std::string(kName) + ".loop_closure_cov", std::vector<double>{0.04, 0.04, 0.04}}});
-  EuclideanDistanceLoopClosureFactor plugin;
-  EXPECT_THROW(
-    plugin.initialize(kName, bad, nullptr, nullptr, &map_manager, &estimator_pose, &state), std::invalid_argument);
+  evicted = true;
+  const auto evicted_inline = run(true, "lc_budget_inline");
+  const auto evicted_worker = run(false, "lc_budget_worker");
+  ASSERT_GE(evicted_inline.size(), 2u);
+  EXPECT_EQ(evicted_worker, evicted_inline);
 }
 
 namespace

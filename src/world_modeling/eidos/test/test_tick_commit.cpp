@@ -229,25 +229,21 @@ protected:
 
 TEST_F(TickCommitTest, FirstStateOfASessionGetsTheAnchor)
 {
-  policy.anchor_due = true;
-  TickInput t;
-  t.states.push_back({X(10), 1.0, "creator", at(5.0)});
-  auto out = commit(t);
-  ASSERT_TRUE(out.optimized.has_value());
-  EXPECT_TRUE(out.anchored);
-  EXPECT_EQ(out.bridged_states, 0u);
-  EXPECT_NEAR(xOf(out, 10), 5.0, 1e-6);
-  EXPECT_EQ(out.owners, std::vector<std::string>{"prior"});
-}
-
-TEST_F(TickCommitTest, StateOnAnEmptyGraphIsAnchoredEvenIfNoAnchorIsDue)
-{
-  TickInput t;
-  t.states.push_back({X(0), 1.0, "creator", at(2.0)});
-  auto out = commit(t);
-  ASSERT_TRUE(out.optimized.has_value());
-  EXPECT_TRUE(out.anchored);
-  EXPECT_EQ(out.bridged_states, 1u);
+  // Without anchor_due the state on an empty graph still anchors: it has nothing to link to.
+  for (const bool anchor_due : {true, false}) {
+    SCOPED_TRACE(anchor_due ? "anchor due" : "no anchor due");
+    opt.reset();
+    policy.anchor_due = anchor_due;
+    policy.last_state.reset();
+    TickInput t;
+    t.states.push_back({X(10), 1.0, "creator", at(5.0)});
+    auto out = commit(t);
+    ASSERT_TRUE(out.optimized.has_value());
+    EXPECT_TRUE(out.anchored);
+    if (anchor_due) EXPECT_EQ(out.bridged_states, 0u);
+    EXPECT_NEAR(xOf(out, 10), 5.0, 1e-6);
+    EXPECT_EQ(out.owners, std::vector<std::string>{"prior"});
+  }
 }
 
 TEST_F(TickCommitTest, LatchedFailureKeepsTheCreatorFactors)
@@ -412,6 +408,15 @@ TEST_F(TickCommitTest, TwoCreatorsAreLatchedInTimeOrderAndStayConnected)
   const Plugins plugins{a, b, latcher};
   policy.anchor_due = true;
 
+  // An idle poll: nothing delivered, so nothing is latched and no state key is used up.
+  {
+    auto idle = eidos::collectTick(plugins, opt, 9.9, Pose3());
+    EXPECT_TRUE(idle.input.states.empty());
+    EXPECT_TRUE(idle.input.factors.empty());
+    EXPECT_TRUE(latcher->latches.empty());
+    EXPECT_EQ(opt.getNextStateIndex(), 0u);
+  }
+
   // Tick 1: a's state is newer than b's. Keys follow plugin order, latching follows time.
   a->pending = {2.0};
   b->pending = {1.0};
@@ -501,17 +506,6 @@ TEST_F(TickCommitTest, CollectSeparatesStandaloneResultsAndReplacesNonFiniteInit
   EXPECT_EQ(c.input.factors[1].owner, "gps");
   EXPECT_EQ(c.input.factors[1].role, Role::LATCHED);
   EXPECT_TRUE(c.input.factors[1].correction);
-}
-
-TEST_F(TickCommitTest, CollectWithNothingDeliveredIsEmpty)
-{
-  auto creator = std::make_shared<FakeCreator>("creator");
-  auto latcher = std::make_shared<RecordingLatcher>("latcher");
-  auto c = eidos::collectTick({creator, latcher}, opt, 1.0, Pose3());
-  EXPECT_TRUE(c.input.states.empty());
-  EXPECT_TRUE(c.input.factors.empty());
-  EXPECT_TRUE(latcher->latches.empty());
-  EXPECT_EQ(opt.getNextStateIndex(), 0u);  // no key was used up
 }
 
 }  // namespace
