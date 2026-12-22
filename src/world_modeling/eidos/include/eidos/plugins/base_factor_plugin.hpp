@@ -37,22 +37,18 @@
 namespace eidos
 {
 
-// Forward declarations
 class MapManager;
 
 /**
- * @brief Base class for factor plugins that produce GTSAM factors from sensor data.
+ * @brief Base class for plugins that turn sensor data into GTSAM factors.
  *
- * Each plugin is self-contained: manages its own subscriptions, publishers, and
- * internal state. EidosNode does NOT broker raw data between plugins.
+ * A plugin owns its subscriptions, publishers and state; EidosNode passes no sensor data between plugins.
+ * Subclasses write poses with setMapPose() and setOdomPose() from their callbacks; getMapPose() and
+ * getOdomPose() read them from any thread without blocking.
  *
- * Lock-free pose outputs are enforced by the base class. Subclasses call
- * setMapPose() / setOdomPose() from their sensor callbacks; consumers call
- * getMapPose() / getOdomPose() from any thread without blocking.
- *
- * Callback groups: each plugin gets one MutuallyExclusive group (callback_group_), so a slow callback
- * (e.g. scan matching) holds up a high-rate one (e.g. IMU) in it, and messages beyond the subscription's
- * QoS depth are lost. Give a high-rate subscription that only buffers data its own MutuallyExclusive group,
+ * Callback groups: each plugin gets one MutuallyExclusive group (callback_group_), so a slow callback such
+ * as scan matching holds up a high-rate one such as IMU in it, and messages beyond the subscription's QoS
+ * depth are lost. Give a high-rate subscription that only buffers data its own MutuallyExclusive group,
  * with a mutex on the buffer.
  */
 class FactorPlugin
@@ -60,26 +56,20 @@ class FactorPlugin
 public:
   virtual ~FactorPlugin() = default;
 
-  /// @brief Get the plugin instance name (as configured in YAML).
-  /// @return Reference to the plugin name string.
+  /// @brief Plugin instance name from the YAML configuration.
   const std::string & getName() const
   {
     return name_;
   }
 
   /**
-   * @brief Framework entry point: stores shared resources, then calls onInitialize().
+   * @brief Store the shared resources, then call onInitialize(). PluginRegistry calls it once per plugin.
    *
-   * Called exactly once by EidosNode during plugin loading. Subclasses must NOT
-   * override this — use onInitialize() for plugin-specific setup.
-   *
-   * @param name Plugin instance name from YAML configuration.
-   * @param node Shared pointer to the lifecycle node (for creating subs/pubs/params).
-   * @param tf TF buffer for extrinsic lookups. Non-owning pointer, must outlive plugin.
+   * @param tf Not owned; outlives the plugin.
    * @param callback_group MutuallyExclusive group for this plugin's subscriptions.
-   * @param map_manager Pointer to the shared keyframe/map data store. Non-owning.
-   * @param estimator_pose Lock-free read handle for GraphOptimizer's latest optimized pose.
-   * @param state Lock-free read handle for EidosNode's current SlamState.
+   * @param map_manager Not owned; outlives the plugin.
+   * @param estimator_pose GraphOptimizer's latest optimized pose.
+   * @param state EidosNode's current SlamState.
    */
   void initialize(
     const std::string & name,
@@ -100,40 +90,25 @@ public:
     onInitialize();
   }
 
-  /// @brief Set the node's step scheduler (see requestStep()). Called by PluginRegistry before
-  ///        initialize().
+  /// @brief Set the node's step scheduler for requestStep(). PluginRegistry calls it before initialize().
   void setStepScheduler(StepScheduler * scheduler)
   {
     step_scheduler_ = scheduler;
   }
 
-  // ---- Lifecycle (pure virtual) ----
-
   /**
-   * @brief Called once after initialize() stores shared resources.
+   * @brief Declare parameters, create subscriptions and publishers. Called once, from initialize().
    *
-   * Implementations MUST declare ROS parameters, create subscriptions and
-   * publishers, and perform any one-time setup here. The node, tf, and
-   * map_manager pointers are valid by the time this is called.
-   *
-   * Declare parameters with declareParameterOnce(): plugins are created anew by every configure, while
-   * node parameters stay declared and node_->declare_parameter() would throw.
+   * Declare parameters with declareParameterOnce(): every configure creates the plugins anew, while node
+   * parameters stay declared and node_->declare_parameter() would throw.
    */
   virtual void onInitialize() = 0;
 
-  /**
-   * @brief Transition the plugin to the active state.
-   *
-   * Implementations MUST enable their subscriptions and any internal processing.
-   * Called before the first SLAM step.
-   */
+  /// @brief Start processing. Called on activation, before the first SLAM step.
   virtual void activate() = 0;
 
   /**
-   * @brief Transition the plugin to the inactive state.
-   *
-   * Implementations MUST stop publishing and disable internal processing.
-   * Called when the lifecycle node transitions to INACTIVE.
+   * @brief Stop publishing and processing. Called on deactivation.
    *
    * rclcpp cannot pause a subscription, so callbacks keep being dispatched afterwards. Every callback must
    * return at once while the plugin is inactive: check an atomic flag that deactivate() clears first. The
@@ -146,28 +121,26 @@ public:
    *
    * Reset every subscription, timer, service client and callback group the plugin created and join its
    * worker threads: a callback that is bound to a raw `this` and starts later would run on freed memory.
-   * Called once, after deactivate() (or after a configure that failed), while no plugin callback that
-   * passed its active check is running; publishers and buffers may be released here too. The plugin is
-   * destroyed after another wait for running callbacks.
+   * Called once, after deactivate() or after a failed configure, while no plugin callback that passed its
+   * active check is running. Publishers and buffers may be released here too. The plugin is destroyed after
+   * another wait for running callbacks.
    */
   virtual void onCleanup()
   {}
 
   /**
-   * @brief Called every SLAM tick. Return factors to create a new state.
-   * Set result.timestamp to the sensor timestamp of the new state.
-   * Return empty if no new data available.
+   * @brief Called every SLAM step. Return an empty result when there is nothing new.
    *
-   * - With result.timestamp (a sensor time) set, the node creates a state with the given key at that time.
-   *   A plugin that does this must also return true from createsStates().
+   * - With result.timestamp, a sensor time, set, the node creates a state with key at that time. A plugin
+   *   that does this must also return true from createsStates().
    * - Without a timestamp the factors are added between existing keys and optimized at once. Use this for
-   *   results that become ready in the background, e.g. a loop closure.
+   *   results that become ready in the background, such as a loop closure.
    *
    * While RELOCALIZING the node calls produceFactor(0, timestamp) to keep plugins running and discards the
    * result: deliver pending factors only while TRACKING.
    *
-   * @param key GTSAM key allocated for this potential new state.
-   * @param timestamp Current SLAM cycle timestamp.
+   * @param key Key the new state gets if this result creates one.
+   * @param timestamp Current ROS time of the step, in s.
    */
   virtual StampedFactorResult produceFactor(gtsam::Key /*key*/, double /*timestamp*/)
   {
@@ -175,15 +148,12 @@ public:
   }
 
   /**
-   * @brief Called after a new state is created, to attach additional factors.
-   * Return factors that reference the given key (e.g. GPS unary factor).
-   * Return empty if nothing to attach.
+   * @brief Return factors on a new state, such as a GPS unary factor, or an empty result.
    *
    * Runs only in steps that create a state. Return results that do not concern the new state from
    * produceFactor() instead.
    *
-   * @param key GTSAM key of the newly created state.
-   * @param timestamp Timestamp of the new state.
+   * @param timestamp Sensor time of the new state, in s.
    */
   virtual StampedFactorResult latchFactor(gtsam::Key /*key*/, double /*timestamp*/)
   {
@@ -218,10 +188,10 @@ public:
    *
    * Only used with tick_mode on_data: before the latch the step waits until every plugin returns true, at
    * most on_data_latch_timeout s of ROS time, so that the latch does not depend on how far the subscriptions
-   * had got. Example: a GPS plugin returns true once it holds a fix stamped at or after `timestamp`, or
+   * had got. For example a GPS plugin returns true once it holds a fix stamped at or after `timestamp`, or
    * when no fix is expected. Must not block.
    *
-   * @param timestamp Sensor time of the new state (s).
+   * @param timestamp Sensor time of the new state, in s.
    */
   virtual bool readyForLatch(double /*timestamp*/) const
   {
@@ -239,31 +209,24 @@ public:
   /**
    * @brief Report settings that contradict how the node is being started.
    *
-   * Called on activation, after the prior map (if any) is loaded and before any plugin is activated. Return
-   * a description of each contradiction that would leave the node tracking without usable output, e.g. a
-   * front end that cannot use a prior map while one is loaded. The activation then fails with these
-   * messages.
+   * Called on activation, after any prior map is loaded and before any plugin is activated. Return a
+   * description of each contradiction that would leave the node tracking without usable output, for
+   * example a front end that cannot use a prior map while one is loaded. The activation then fails with
+   * these messages.
    */
   virtual std::vector<std::string> checkConfiguration(bool /*prior_map_loaded*/) const
   {
     return {};
   }
 
-  /**
-   * @brief Whether the plugin has warmed up and is ready for tracking.
-   *
-   * Default: true (no warmup needed). Plugins with sensor warmup requirements
-   * (e.g. IMU stationarity detection) override this to return false until
-   * sufficient data has been collected.
-   *
-   * @return true if the plugin is ready for SLAM tracking, false otherwise.
-   */
+  /// @brief Whether the plugin has warmed up, for example detected that the IMU is stationary. WARMING_UP
+  ///        lasts until every factor plugin returns true.
   virtual bool isReady() const
   {
     return true;
   }
 
-  /// @brief Short reason why isReady() is false, for the log (e.g. "IMU stationary 0.4/1.0 s").
+  /// @brief Short reason why isReady() is false, for the log, such as "IMU stationary 0.4/1.0 s".
   virtual std::string notReadyReason() const
   {
     return "";
@@ -272,8 +235,8 @@ public:
   /**
    * @brief Why this plugin can no longer place the vehicle; std::nullopt while tracking is fine.
    *
-   * Polled every step while TRACKING. A front end returns a reason once its estimate cannot be trusted, e.g.
-   * after several failed scan matches in a row. While any plugin reports lost, the node publishes neither
+   * Polled every step while TRACKING. A front end returns a reason once its estimate cannot be trusted, such
+   * as after several failed scan matches in a row. While any plugin reports lost, the node publishes neither
    * slam/pose nor slam/odometry and shows the reasons on slam/status. Must not block.
    */
   virtual std::optional<std::string> trackingLost() const
@@ -282,16 +245,13 @@ public:
   }
 
   /**
-   * @brief Called when EidosNode transitions to TRACKING after relocalization.
+   * @brief Called when a tracking session starts, with or without relocalization in a prior map.
    *
-   * Use to initialize against a prior map (e.g. build initial submap around
-   * the relocalized pose). Only relevant in localization mode.
+   * Every session has a new, empty graph. State keys are never reused, so drop per-key state here, such as
+   * key maps and pending results: the node drops factors that name keys of an earlier session. The state
+   * becomes TRACKING only after every plugin's onTrackingBegin() has returned.
    *
-   * Every session has a new, empty graph. State keys are never reused, so drop per-key state here (key maps,
-   * pending results): the node drops factors that name keys of an earlier session. The state becomes
-   * TRACKING only after every plugin's onTrackingBegin() has returned.
-   *
-   * @param pose The relocalized pose in map frame to begin tracking from.
+   * @param pose Start pose in the map frame.
    */
   virtual void onTrackingBegin(const gtsam::Pose3 & /*pose*/)
   {}
@@ -307,25 +267,15 @@ public:
   }
 
   /**
-   * @brief Called after ISAM2 optimization with corrected values.
-   *
-   * Use to update internal state to match corrected poses (e.g. LISO
-   * re-anchors its GICP initial guess and triggers submap rebuild).
-   *
-   * @param values The full set of optimized GTSAM values after ISAM2 update.
-   * @param graph_corrected Whether a significant correction occurred (loop
-   *        closure or GPS), indicating poses may have shifted substantially.
+   * @brief Called after every optimization that committed something.
+   * @param values All optimized values.
+   * @param graph_corrected The update held a loop closure or a correction such as GPS, so poses may have
+   *        moved far.
    */
   virtual void onOptimizationComplete(const gtsam::Values & /*values*/, bool /*graph_corrected*/)
   {}
 
-  // ---- Lock-free pose outputs (base class enforced) ----
-
-  /**
-   * @brief Read the latest map-frame pose (e.g. GICP match result).
-   * @return The pose if one has been written, or std::nullopt if no pose is available yet.
-   * @note Always non-blocking. Safe to call from any thread.
-   */
+  /// @brief Latest map-frame pose, such as a scan match result. Any thread, non-blocking.
   std::optional<gtsam::Pose3> getMapPose() const
   {
     return map_pose_.load();
@@ -337,11 +287,7 @@ public:
     return map_pose_.loadStamped();
   }
 
-  /**
-   * @brief Read the latest odom-frame pose (e.g. incremental scan-to-scan odometry).
-   * @return The pose if one has been written, or std::nullopt if no pose is available yet.
-   * @note Always non-blocking. Safe to call from any thread.
-   */
+  /// @brief Latest odom-frame pose, such as scan-to-scan odometry. Any thread, non-blocking.
   std::optional<gtsam::Pose3> getOdomPose() const
   {
     return odom_pose_.load();
@@ -365,17 +311,13 @@ protected:
     map_pose_.store(pose);
   }
 
-  /// @brief Forget the map-frame pose, e.g. at the start of a tracking session.
+  /// @brief Forget the map-frame pose, for example at the start of a tracking session.
   void clearMapPose()
   {
     map_pose_.clear();
   }
 
-  /**
-   * @brief Write the odom-frame pose from a sensor callback.
-   * @param pose The new odom-frame pose to publish.
-   * @note Safe to call from any thread.
-   */
+  /// @brief Write the odom-frame pose. Any thread.
   void setOdomPose(const gtsam::Pose3 & pose)
   {
     odom_pose_.store(pose);
@@ -384,7 +326,7 @@ protected:
   /**
    * @brief Whether requestStep() is served (tick_mode on_data). Fixed for the life of the plugin.
    *
-   * A plugin may then wait for what it would otherwise leave to timing, e.g. finish a submap rebuild before
+   * A plugin may then wait for what it would otherwise leave to timing, such as a submap rebuild before
    * the next scan, so that a bag replay gives the same result at any playback rate.
    */
   bool stepsOnData() const
@@ -395,7 +337,7 @@ protected:
   /**
    * @brief Ask the node for a tracking step now instead of at the next periodic tick. Any thread.
    *
-   * Call it right after the result to deliver is in place (e.g. the keyframe cached for produceFactor()).
+   * Call it right after the result to deliver is in place, such as the keyframe cached for produceFactor().
    * Only tick_mode on_data serves requests; in the other modes the next periodic tick picks the result up.
    *
    * @return Ticket for waitForStep(); 0 when the request is not served.
@@ -419,13 +361,13 @@ protected:
     return step_scheduler_ != nullptr && step_scheduler_->waitDone(ticket, timeout);
   }
 
-  std::string name_;  ///< Plugin instance name (from YAML, e.g. "liso_factor")
-  rclcpp_lifecycle::LifecycleNode::SharedPtr node_;  ///< ROS2 node handle for creating subs/pubs/params
-  tf2_ros::Buffer * tf_ = nullptr;  ///< TF lookup buffer (read-only, for extrinsics etc.)
-  rclcpp::CallbackGroup::SharedPtr callback_group_;  ///< Dedicated callback group for this plugin's subs
-  MapManager * map_manager_ = nullptr;  ///< Keyframe + global data store (direct access)
-  const LockFreePose * estimator_pose_ = nullptr;  ///< Lock-free read of GraphOptimizer's latest optimized pose
-  const std::atomic<SlamState> * state_ = nullptr;  ///< Lock-free read of EidosNode's current state
+  std::string name_;
+  rclcpp_lifecycle::LifecycleNode::SharedPtr node_;
+  tf2_ros::Buffer * tf_ = nullptr;
+  rclcpp::CallbackGroup::SharedPtr callback_group_;
+  MapManager * map_manager_ = nullptr;
+  const LockFreePose * estimator_pose_ = nullptr;  ///< GraphOptimizer's latest optimized pose.
+  const std::atomic<SlamState> * state_ = nullptr;
 
 private:
   LockFreePose map_pose_;

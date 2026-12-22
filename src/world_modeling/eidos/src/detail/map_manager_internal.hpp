@@ -31,8 +31,6 @@
 
 #include "eidos/map/map_manager.hpp"
 
-// Shared by the source files of MapManager; not installed.
-
 namespace eidos
 {
 

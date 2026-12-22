@@ -20,9 +20,6 @@
 #include <algorithm>
 #include <any>
 #include <array>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -114,10 +111,6 @@ MapManager::~MapManager()
   if (spill_thread_.joinable()) spill_thread_.join();
 }
 
-// ==========================================================================
-// Format registration
-// ==========================================================================
-
 void MapManager::registerKeyframeFormat(const std::string & data_key, const std::string & format)
 {
   std::lock_guard<std::mutex> lock(mtx_);
@@ -129,10 +122,6 @@ void MapManager::registerGlobalFormat(const std::string & data_key, const std::s
   std::lock_guard<std::mutex> lock(mtx_);
   global_formats_[data_key] = format;
 }
-
-// ==========================================================================
-// Keyframe pose management (unchanged from v1)
-// ==========================================================================
 
 bool MapManager::addKeyframe(gtsam::Key gtsam_key, const PoseType & pose, const std::string & owner)
 {
@@ -316,19 +305,6 @@ int MapManager::getCloudIndex(gtsam::Key gtsam_key) const
   return (it != key_to_cloud_index_.end()) ? it->second : -1;
 }
 
-gtsam::Key MapManager::getKeyFromCloudIndex(int cloud_index) const
-{
-  std::lock_guard<std::mutex> lock(mtx_);
-  for (const auto & [key, idx] : key_to_cloud_index_) {
-    if (idx == cloud_index) return key;
-  }
-  return 0;
-}
-
-// ==========================================================================
-// Data storage helpers
-// ==========================================================================
-
 bool MapManager::removeGlobal(const std::string & data_key)
 {
   std::any removed;  // freed after the lock is released
@@ -347,10 +323,6 @@ bool MapManager::hasKeyframeData(gtsam::Key key, const std::string & data_key) c
   if (kf == keyframe_data_.end()) return false;
   return kf->second.count(data_key) > 0;
 }
-
-// ==========================================================================
-// Graph adjacency
-// ==========================================================================
 
 void MapManager::addEdges(
   const gtsam::NonlinearFactorGraph & new_factors, const std::vector<std::string> & factor_owners)
@@ -411,10 +383,6 @@ std::vector<gtsam::Key> MapManager::getKeysWithData(const std::string & data_key
   return keys;
 }
 
-// ==========================================================================
-// SQLite Persistence
-// ==========================================================================
-
 bool MapManager::saveMap(const std::string & path, bool allow_empty)
 {
   try {
@@ -434,9 +402,8 @@ bool MapManager::saveMapImpl(const std::string & path, bool allow_empty)
     return false;
   }
 
-  // Snapshot under the lock: the stored values are shared_ptrs or small, so copying them is cheap.
-  // Serialization and SQLite I/O happen after releasing it, one blob at a time, so that the SLAM step is
-  // not blocked and only one serialized blob exists at any moment.
+  // Copy under the lock; serialize and write after releasing it, one blob at a time, so that the SLAM step
+  // is not blocked and only one serialized blob exists at any moment.
   struct KeyframeRow
   {
     gtsam::Key key;
@@ -516,7 +483,7 @@ bool MapManager::saveMapImpl(const std::string & path, bool allow_empty)
       logger_, "\033[33m[MapManager]\033[0m Key list holds %zu duplicate keys; saving each key once", duplicate_keys);
   }
 
-  // An empty store (e.g. a save requested too early) must not replace a useful map.
+  // A save requested too early must not replace a useful map.
   if (keyframes.empty() && !allow_empty) {
     RCLCPP_ERROR(
       logger_,
@@ -525,7 +492,6 @@ bool MapManager::saveMapImpl(const std::string & path, bool allow_empty)
     return false;
   }
 
-  // Write a fresh database to a temp file, then atomically rename it over the target.
   std::error_code ec;
   auto parent = fs::path(path).parent_path();
   if (!parent.empty()) fs::create_directories(parent, ec);
@@ -559,9 +525,9 @@ bool MapManager::saveMapImpl(const std::string & path, bool allow_empty)
     sqlite3_reset(stmt);
     return rc == SQLITE_DONE;
   };
-  // Serialize one stored value and drop our reference to it. An empty result means: skip the row. An evicted
+  // Serializes one stored value and drops the reference to it. An empty result skips the row. An evicted
   // entry is copied from its file and re-encoded only if the format differs. A read error or an exception
-  // is recorded in serialize_error and fails the save, so that data is never dropped silently.
+  // goes to serialize_error and fails the save.
   std::string serialize_error;
   auto serialize = [&](DataItem & item) {
     std::vector<uint8_t> bytes;
@@ -624,7 +590,6 @@ bool MapManager::saveMapImpl(const std::string & path, bool allow_empty)
     return fail("create tables");
   }
 
-  // Metadata
   if (!prepare("INSERT INTO metadata VALUES(?,?)")) return fail("prepare metadata");
   auto insert_metadata = [&](const char * k, const std::string & v) {
     sqlite3_bind_text(stmt, 1, k, -1, SQLITE_STATIC);
@@ -635,7 +600,6 @@ bool MapManager::saveMapImpl(const std::string & path, bool allow_empty)
     return fail("insert metadata");
   }
 
-  // Keyframe poses
   if (!prepare("INSERT INTO keyframes VALUES(?,?,?,?,?,?,?,?,?,?)")) return fail("prepare keyframes");
   for (size_t i = 0; i < keyframes.size(); i++) {
     const auto & kf = keyframes[i];
@@ -646,7 +610,6 @@ bool MapManager::saveMapImpl(const std::string & path, bool allow_empty)
     if (!step()) return fail("insert keyframe");
   }
 
-  // Keyframe data blobs
   if (!prepare("INSERT INTO keyframe_data VALUES(?,?,?)")) return fail("prepare keyframe_data");
   for (auto & item : keyframe_items) {
     auto bytes = serialize(item);
@@ -659,7 +622,6 @@ bool MapManager::saveMapImpl(const std::string & path, bool allow_empty)
     }
   }
 
-  // Global data blobs
   if (!prepare("INSERT INTO global_data VALUES(?,?)")) return fail("prepare global_data");
   for (auto & item : global_items) {
     auto bytes = serialize(item);
@@ -671,7 +633,6 @@ bool MapManager::saveMapImpl(const std::string & path, bool allow_empty)
     }
   }
 
-  // Edges
   if (!prepare("INSERT INTO edges VALUES(?,?,?)")) return fail("prepare edges");
   for (const auto & [edge, owner] : edges) {
     sqlite3_bind_int64(stmt, 1, static_cast<int64_t>(edge.first));
@@ -680,7 +641,6 @@ bool MapManager::saveMapImpl(const std::string & path, bool allow_empty)
     if (!step()) return fail("insert edge");
   }
 
-  // Data formats (self-describing)
   if (!prepare("INSERT INTO data_formats VALUES(?,?,?)")) return fail("prepare data_formats");
   for (const auto & [dk, fmt, scope] : data_formats) {
     sqlite3_bind_text(stmt, 1, dk.c_str(), -1, SQLITE_TRANSIENT);
@@ -721,8 +681,8 @@ bool MapManager::loadMap(const std::string & path)
 
 bool MapManager::loadMapImpl(const std::string & path)
 {
-  // Everything is read into locals without the lock, and the store is replaced only after the whole file was
-  // read and validated. A missing, foreign or corrupt file leaves the current map untouched.
+  // Read into locals without the lock; the store is replaced only after the whole file was read and
+  // validated.
   std::error_code ec;
   if (!std::filesystem::exists(path, ec)) {
     const std::string reason = ec ? ec.message() : "no such file";
@@ -845,7 +805,7 @@ bool MapManager::loadMapImpl(const std::string & path)
       key_list.size());
     return false;
   }
-  // A map without keyframes is never a usable prior map; loading it would only wipe the current store.
+  // A map without keyframes is not a usable prior map.
   if (key_list.empty()) {
     RCLCPP_ERROR(
       logger_,
@@ -854,9 +814,8 @@ bool MapManager::loadMapImpl(const std::string & path)
     return false;
   }
 
-  // Load data formats
-  std::unordered_map<std::string, std::string> loaded_formats;  // data_key → format
-  std::unordered_map<std::string, std::string> loaded_scopes;  // data_key → scope
+  std::unordered_map<std::string, std::string> loaded_formats;  // per data_key
+  std::unordered_map<std::string, std::string> loaded_scopes;  // per data_key
   {
     auto stmt = prepare("SELECT data_key, format, scope FROM data_formats");
     if (!stmt) return fail("read data_formats");
@@ -872,7 +831,7 @@ bool MapManager::loadMapImpl(const std::string & path)
   const auto & fmt_reg = formats::registry();
   // Entries that could not be decoded, per (data_key, reason), reported once after the load.
   std::map<std::pair<std::string, std::string>, size_t> skipped;
-  // Format the file records for a data key; null (and counted as skipped) if unusable.
+  // Format the file records for a data key; null, and counted as skipped, if unusable.
   auto format_of = [&](const std::string & data_key) -> formats::Format * {
     auto fmt_it = loaded_formats.find(data_key);
     if (fmt_it == loaded_formats.end()) {
@@ -957,7 +916,6 @@ bool MapManager::loadMapImpl(const std::string & path)
     if (rc != SQLITE_DONE) return fail("read keyframe_data");
   }
 
-  // Load global data
   std::unordered_map<std::string, std::any> global_data;
   {
     auto stmt = prepare("SELECT data_key, data FROM global_data");
@@ -972,7 +930,6 @@ bool MapManager::loadMapImpl(const std::string & path)
     if (rc != SQLITE_DONE) return fail("read global_data");
   }
 
-  // Load edges
   std::map<std::pair<gtsam::Key, gtsam::Key>, std::string> edges;
   {
     auto stmt = prepare("SELECT key_a, key_b, owner FROM edges");
@@ -987,7 +944,7 @@ bool MapManager::loadMapImpl(const std::string & path)
     }
     if (rc != SQLITE_DONE) return fail("read edges");
   }
-  // Lazily loaded entries keep the (read-only) connection for retrieve().
+  // Lazily loaded entries keep the read-only connection for retrieve().
   const size_t num_lazy = lazy_slots.size();
   if (!lazy_slots.empty()) {
     auto map_file = std::make_shared<BlobFile>(db.release(), path, "keyframe_data", false);
@@ -1005,8 +962,7 @@ bool MapManager::loadMapImpl(const std::string & path)
       what.second.c_str());
   }
 
-  // Replace the store. Swapping leaves the old contents in the locals, which are freed after the lock is
-  // released.
+  // Swapping leaves the old contents in the locals, which are freed after the lock is released.
   const size_t num_keyframes = key_list.size();
   const size_t num_edges = edges.size();
   std::vector<std::string> carried_keys, format_conflicts;
@@ -1014,10 +970,10 @@ bool MapManager::loadMapImpl(const std::string & path)
   {
     std::lock_guard<std::mutex> lock(mtx_);
 
-    // Adopt the file's formats for data keys that no plugin registered, so that a later save writes their
-    // data back instead of dropping it.
+    // Keep the file's formats for data keys that no plugin registered, so that a later save writes their
+    // data back.
     for (const auto & [dk, fmt] : loaded_formats) {
-      if (!fmt_reg.count(fmt)) continue;  // never decoded, reported above
+      if (!fmt_reg.count(fmt)) continue;
       const std::string & scope = loaded_scopes[dk];
       if (scope != "keyframe" && scope != "global") continue;
       auto kit = keyframe_formats_.find(dk);
@@ -1124,7 +1080,7 @@ size_t MapManager::clearSession()
     std::lock_guard<std::mutex> lock(mtx_);
     auto is_prior = [&](gtsam::Key k) { return prior_map_keys_.count(k) > 0; };
 
-    // Keyframes: keep the prior-map ones in their order and re-index them 0..N-1.
+    // Keep the prior-map keyframes in their order and re-index them 0..N-1.
     const size_t n = std::min({key_list_.size(), key_poses_3d_->size(), key_poses_6d_->size()});
     for (size_t i = 0; i < key_list_.size(); i++) {
       if (i >= n || !is_prior(key_list_[i])) removed_keyframes++;
@@ -1173,7 +1129,6 @@ size_t MapManager::clearSession()
     // New session data goes to a new spill file; the old one is deleted once nothing uses it.
     if (!dropped_data.empty()) dropped_spill_file = detachSpillLocked();
 
-    // Edges with a removed end.
     for (auto it = edge_owners_.begin(); it != edge_owners_.end();) {
       if (is_prior(it->first.first) && is_prior(it->first.second)) {
         ++it;
@@ -1183,7 +1138,7 @@ size_t MapManager::clearSession()
       it = edge_owners_.erase(it);
     }
 
-    // Global data as the prior map held it (nothing without one).
+    // Global data as the prior map held it; none without one.
     std::swap(global_data_, dropped_global);
     global_data_ = prior_global_data_;
 

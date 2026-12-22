@@ -25,7 +25,7 @@
 namespace eidos
 {
 
-/// How EidosNode schedules its SLAM step (node parameter tick_mode).
+/// Node parameter tick_mode: how EidosNode schedules its SLAM step.
 enum class TickMode
 {
   WALL,  ///< "wall": timer at slam_rate on the steady wall clock; ignores /clock.
@@ -33,7 +33,7 @@ enum class TickMode
   ON_DATA  ///< "on_data": the ros_time timer, plus a tracking step as soon as a plugin calls requestStep().
 };
 
-/// @brief Parse a tick_mode value ("wall", "ros_time", "on_data"); std::nullopt if unknown.
+/// @brief Parse a tick_mode value; std::nullopt if unknown.
 inline std::optional<TickMode> parseTickMode(const std::string & text)
 {
   if (text == "wall") return TickMode::WALL;
@@ -42,7 +42,6 @@ inline std::optional<TickMode> parseTickMode(const std::string & text)
   return std::nullopt;
 }
 
-/// @brief The tick_mode value of a TickMode.
 inline const char * toString(TickMode mode)
 {
   switch (mode) {
@@ -60,7 +59,7 @@ inline const char * toString(TickMode mode)
  * @brief Hand-off between plugins that have something to deliver and the SLAM step that consumes it
  *        (tick_mode on_data). Thread-safe.
  *
- * A plugin calls request() right after it cached a result (e.g. a new keyframe) and gets a ticket. Every
+ * A plugin calls request() right after it cached a result, such as a new keyframe, and gets a ticket. Every
  * step brackets its work with beginStep() / endStep(), usually through StepScope. A ticket is done once a
  * step that began after the request has finished: the result was then consumed and optimized, and
  * onOptimizationComplete() was delivered.
@@ -123,7 +122,7 @@ public:
   }
 
   /**
-   * @brief Plugin side: wait until a step that began after the request has finished.
+   * @brief Plugin side: wait until a step that began after request() has finished.
    * @return True if it has; false for ticket 0, on timeout, or when serving stops first.
    */
   bool waitDone(uint64_t ticket, std::chrono::nanoseconds timeout)
@@ -145,7 +144,7 @@ public:
     return serving_;
   }
 
-  /// @brief A request is pending that no step has taken yet.
+  /// @brief Whether a request is pending that no step has taken yet.
   bool pending() const
   {
     std::lock_guard<std::mutex> lock(mtx_);
@@ -183,7 +182,7 @@ private:
   std::condition_variable cv_;
   bool enabled_ = false;
   bool serving_ = false;
-  uint64_t requested_ = 0;  ///< Tickets issued (the newest one).
+  uint64_t requested_ = 0;  ///< Newest ticket issued.
   uint64_t taken_ = 0;  ///< Newest ticket a step has begun to cover.
   uint64_t done_ = 0;  ///< Newest ticket a finished step covered.
 };
@@ -191,10 +190,9 @@ private:
 /**
  * @brief Run one tracking poll, then poll again while the previous poll committed something.
  *
- * A commit can produce results that only the next produceFactor() call delivers, e.g. GPS factors gated
- * in onOptimizationComplete() or a loop closure registered in latchFactor(). Polling again puts them into
- * the graph before the plugin that waits for the step goes on (or before a save), not at the next
- * periodic tick, whose phase against the data differs on every run.
+ * A commit can produce results that only the next produceFactor() call delivers, for example GPS factors
+ * gated in onOptimizationComplete() or a loop closure registered in latchFactor(). Polling again puts them
+ * into the graph before the waiting plugin goes on or a save starts, instead of at the next periodic tick.
  * @param poll One tracking poll; returns true if it committed something to the graph.
  * @param max_followups Extra polls allowed after the first (0: poll once).
  * @return Number of polls run.
@@ -207,7 +205,7 @@ int pollWithFollowUps(Poll && poll, int max_followups)
   return polls;
 }
 
-/// @brief beginStep() / endStep() around one step (also when the step throws).
+/// @brief beginStep() and endStep() around one step, also when the step throws.
 class StepScope
 {
 public:
@@ -221,7 +219,7 @@ public:
     scheduler_.endStep(covered_);
   }
 
-  /// @brief Whether a plugin requested this step (also if the periodic tick runs it).
+  /// @brief Whether a plugin requested this step, also when the periodic tick runs it.
   bool servesRequest() const
   {
     return scheduler_.servesRequest(covered_);

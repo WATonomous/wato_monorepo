@@ -23,18 +23,8 @@
 namespace eidos::formats
 {
 
-/**
- * @brief Get the global registry of data formats.
- *
- * Maps format names (e.g. "pcl_pcd_binary") to Format instances.
- * Used by MapManager for persistence and by eidos_tools for export.
- *
- * Both eidos and eidos_tools link the same registry.
- *
- * @return Const reference to the singleton map of format name to Format instance.
- * @note The registry is lazily initialized on first call and lives for the
- *       duration of the process.
- */
+/// @brief Format per format name, such as "pcl_pcd_binary". Built on the first call; lives until the process
+///        exits. MapManager and eidos_tools use the same registry.
 const std::unordered_map<std::string, std::unique_ptr<Format>> & registry();
 
 }  // namespace eidos::formats

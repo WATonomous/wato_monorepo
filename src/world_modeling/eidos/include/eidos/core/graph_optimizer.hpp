@@ -34,30 +34,19 @@ namespace eidos
 {
 
 /**
- * @brief ISAM2 optimization engine.
+ * @brief Owns the ISAM2 graph and allocates state keys.
  *
- * Wraps GTSAM's ISAM2 incremental optimizer. EidosNode feeds it factors and
- * tells it when to optimize. After each optimization, writes the latest pose
- * to a LockFreePose and the full values to an AtomicSlot for lock-free reads.
- *
- * Not thread-safe — only called from the SLAM loop thread.
+ * After each optimization it stores the latest pose in a LockFreePose and the values in an AtomicSlot,
+ * which other threads may read. Everything else is called from the SLAM thread only.
  */
 class GraphOptimizer
 {
 public:
-  /// @brief Default constructor. Call configure() before use.
   GraphOptimizer();
 
   /**
-   * @brief Configure ISAM2 parameters.
-   *
-   * Must be called once before any optimization. Creates a fresh ISAM2
-   * instance with the given relinearization settings.
-   * @param logger                ROS logger for debug/info/warn output.
-   * @param relinearize_threshold ISAM2 relinearization threshold.
-   * @param relinearize_skip      Number of updates to skip between relinearizations.
-   * @param prior_pose_cov        Diagonal variances for the state-0 prior
-   *                              noise model [x, y, z, roll, pitch, yaw].
+   * @brief Replace the graph by an empty ISAM2 with these settings. Call once before optimize().
+   * @param prior_pose_cov Diagonal prior variances [x, y, z, roll, pitch, yaw].
    */
   void configure(
     rclcpp::Logger logger,
@@ -66,34 +55,27 @@ public:
     const std::vector<double> & prior_pose_cov);
 
   /**
-   * @brief Reset for a new tracking session: clears the graph and the optimized pose and values.
+   * @brief Clear the graph and the optimized pose and values for a new tracking session.
    *
-   * The state index goes on: keys are never reused within a process, so a factor that still names a key
-   * of an earlier session cannot alias a state of the new one.
+   * The state index is kept: keys are never reused within a process, so a factor that still names a key
+   * of an earlier session cannot refer to a state of the new one.
    */
   void reset();
 
-  /**
-   * @brief Make the next createState() index at least first_free_index (e.g. above the keys of a
-   *        loaded prior map). Never lowers the index.
-   */
+  /// @brief Raise the next createState() index to at least first_free_index, for example above the keys
+  ///        of a loaded prior map.
   void reserveStateIndices(uint64_t first_free_index);
 
   /**
-   * @brief Add factors and values, run ISAM2 optimization.
+   * @brief Add factors and values, run ISAM2, store the results in getOptimizedPose() and
+   *        getOptimizedValues().
    *
-   * Updates the internal LockFreePose and AtomicSlot<Values> with the
-   * latest optimized results so downstream readers can access them.
-   *
-   * If GTSAM throws (e.g. IndeterminantLinearSystemException), ISAM2 has already absorbed part of the
-   * update and cannot be reused. It is then rebuilt from the factors and estimate it held before this
-   * call; this call's factors and values are discarded.
-   * @param factors          New factors to add to the graph.
-   * @param values           Initial value estimates for any new variables.
-   * @param latest_key       The key of the most recent state (used to extract
-   *                         the optimized pose for the LockFreePose slot).
-   * @param num_iterations   Number of ISAM2 update iterations.
-   * @param extra_iterations Additional convergence iterations (default 0).
+   * If GTSAM throws (for example IndeterminantLinearSystemException), ISAM2 has already taken in part of
+   * the update and cannot be reused. It is then rebuilt from the factors and estimate it held before this
+   * call, and this call's factors and values are discarded.
+   * @param latest_key       Key whose optimized pose goes to getOptimizedPose().
+   * @param num_iterations   ISAM2 update iterations.
+   * @param extra_iterations Further iterations after those, for loop closures and corrections.
    * @return All optimized values, or std::nullopt if the update failed (see lastError()).
    */
   std::optional<gtsam::Values> optimize(
@@ -103,35 +85,21 @@ public:
     int num_iterations,
     int extra_iterations = 0);
 
-  /// @brief Get the lock-free slot holding the latest optimized pose.
-  /// @return Reference to the LockFreePose, readable from any thread.
+  /// @brief Latest optimized pose of latest_key, readable from any thread.
   const LockFreePose & getOptimizedPose() const
   {
     return optimized_pose_;
   }
 
-  /// @brief Get the lock-free slot holding the latest optimized values.
-  /// @return Reference to the AtomicSlot, readable from any thread.
+  /// @brief Latest optimized values, readable from any thread.
   const AtomicSlot<gtsam::Values> & getOptimizedValues() const
   {
     return optimized_values_;
   }
 
-  /// @brief Get the optimized pose for a specific GTSAM key.
-  /// @param key The GTSAM key to look up.
-  /// @return The optimized Pose3 for that key.
+  /// @brief Optimized pose of key. Throws if key has no estimate.
   gtsam::Pose3 getPose(gtsam::Key key) const;
 
-  /// @brief Get all current optimized values from the ISAM2 graph.
-  /// @return A copy of all optimized Values.
-  gtsam::Values getValues() const;
-
-  /// @brief Get the 6x6 marginal covariance matrix for a given key.
-  /// @param key The GTSAM key to compute covariance for.
-  /// @return The covariance matrix, or std::nullopt if computation fails.
-  std::optional<Eigen::MatrixXd> getCovariance(gtsam::Key key) const;
-
-  /// @brief Get the total number of factors in the ISAM2 graph.
   int numFactors() const;
 
   /// @brief Whether the ISAM2 graph holds a variable for key.
@@ -145,42 +113,22 @@ public:
 
   /**
    * @brief Whether the latest optimize() failed and the previous graph could not be rebuilt either, so
-   *        that the graph is now empty.
-   *
-   * The caller must then anchor the next state and drop links to old keys.
+   *        the graph is now empty. The caller must then anchor the next state and drop links to old keys.
    */
   bool lastRollbackClearedGraph() const
   {
     return last_rollback_cleared_;
   }
 
-  // ---- State timeline ----
-
-  /// @brief Get the GTSAM key of the most recently created state.
-  gtsam::Key getLastStateKey() const
-  {
-    return last_state_key_;
-  }
-
-  /// @brief Get the index that will be used for the next Symbol('x', N).
+  /// @brief Index N of the key Symbol('x', N) that createState() returns next.
   uint64_t getNextStateIndex() const
   {
     return next_state_index_;
   }
 
-  /// @brief Check whether at least one state has been created.
-  bool hasState() const
-  {
-    return has_last_state_;
-  }
-
-  /// @brief Allocate the next GTSAM key Symbol('x', N) and record it.
-  /// @param timestamp The timestamp associated with this state.
-  /// @param owner     Name of the plugin that owns this state.
-  /// @return The newly created GTSAM key.
+  /// @brief Allocate the next state key Symbol('x', N). The arguments are not used.
   gtsam::Key createState(double timestamp, const std::string & owner);
 
-  /// @brief Get the diagonal prior pose covariance [x, y, z, roll, pitch, yaw].
   const std::vector<double> & getPriorPoseCov() const
   {
     return prior_pose_cov_;
@@ -190,31 +138,19 @@ private:
   /// @brief Replace ISAM2 by one rebuilt from its first num_factors factors and current_estimate_.
   void rollback(size_t num_factors);
 
-  /// @brief ISAM2 parameters from the configured relinearization settings.
   gtsam::ISAM2Params makeParams() const;
 
-  // ---- ISAM2 ----
   std::unique_ptr<gtsam::ISAM2> isam_;
   gtsam::Values current_estimate_;
   double relinearize_threshold_ = 0.1;
   int relinearize_skip_ = 1;
-
-  // ---- Lock-free outputs ----
   LockFreePose optimized_pose_;
   AtomicSlot<gtsam::Values> optimized_values_;
-
-  // ---- Config ----
   rclcpp::Logger logger_{rclcpp::get_logger("graph_optimizer")};
   std::string last_error_;
   bool last_rollback_cleared_ = false;
   std::vector<double> prior_pose_cov_;
-
-  // ---- State timeline ----
   uint64_t next_state_index_ = 0;
-  gtsam::Key last_state_key_ = 0;
-  double last_state_timestamp_ = 0.0;
-  std::string last_state_owner_;
-  bool has_last_state_ = false;
 };
 
 }  // namespace eidos

@@ -33,10 +33,10 @@
 namespace eidos
 {
 
-/// Primary point type used for keyframe 3D positions and KD-tree queries.
+/// Keyframe position point.
 using PointType = pcl::PointXYZI;
 
-/// 6-DOF pose point type for keyframe storage (position + roll/pitch/yaw + time).
+/// Keyframe pose: position, roll/pitch/yaw in rad, and sensor time in s.
 struct PointXYZIRPYT
 {
   PCL_ADD_POINT4D
@@ -51,26 +51,20 @@ struct PointXYZIRPYT
 using PoseType = PointXYZIRPYT;
 
 /**
- * @brief Eidos node lifecycle states.
+ * @brief EidosNode states. Values match the eidos_msgs/msg/SlamStatus constants.
  *
- * Transitions (managed by InitSequencer, see init_sequencer.cpp):
- *   INITIALIZING -> WARMING_UP:  on_activate() calls InitSequencer::reset()
- *   WARMING_UP -> RELOCALIZING:  all plugins isReady() AND prior map loaded
- *   WARMING_UP -> TRACKING:      all plugins isReady() AND no prior map
- *   RELOCALIZING -> TRACKING:    relocalization succeeds OR timeout expires
- *
- * Gating logic: InitSequencer::handleWarmingUp() polls FactorPlugin::isReady()
- * on every factor plugin. LisoFactor gates on IMU stationary detection +
- * gravity alignment. ImuFactor gates on its own warmup if loaded.
- *
- * Values match eidos_msgs/msg/SlamStatus enum constants.
+ * InitSequencer moves the node through them:
+ * - INITIALIZING to WARMING_UP when on_activate() calls InitSequencer::reset().
+ * - WARMING_UP to RELOCALIZING when every factor plugin isReady() and a prior map is loaded.
+ * - WARMING_UP to TRACKING when every factor plugin isReady() and there is no prior map.
+ * - RELOCALIZING to TRACKING when a relocalization plugin succeeds or the timeout expires.
  */
 enum class SlamState
 {
-  INITIALIZING = 0,  ///< Node created, not yet configured/activated
-  WARMING_UP = 1,  ///< Waiting for all factor plugins to report isReady()
-  RELOCALIZING = 2,  ///< Prior map loaded, polling relocalization plugins
-  TRACKING = 3  ///< SLAM/localization active, graph optimizer running
+  INITIALIZING = 0,
+  WARMING_UP = 1,
+  RELOCALIZING = 2,
+  TRACKING = 3
 };
 
 /// @brief How the current tracking session was started. Values match SlamStatus INIT_*.
@@ -90,8 +84,7 @@ struct TrackingStart
   std::string relocalization_plugin;  ///< Name of the plugin that relocalized (RELOCALIZED only).
   double relocalization_fitness = 0.0;  ///< Fitness reported by that plugin (RELOCALIZED only).
   int relocalization_keyframe = -1;  ///< Matched prior-map keyframe index (RELOCALIZED only).
-  /// Sensor time (s) at which `pose` was valid, if known. A moving vehicle has moved on since, so the
-  /// first scan after the hand-off is not at `pose`.
+  /// Sensor time (s) at which `pose` was valid, if known. The vehicle may have moved since.
   std::optional<double> pose_stamp;
 };
 
@@ -106,31 +99,25 @@ struct LatchContext
   double loose_link_variance = 0.0;  ///< The creator's StampedFactorResult::loose_link_variance.
 };
 
-/**
- * @brief Return type for FactorPlugin::produceFactor().
- *
- * If timestamp has a value, EidosNode creates a new state at that timestamp.
- * If nullopt, the plugin contributes factors to an existing state (latching).
- */
+/// @brief Return type of FactorPlugin::produceFactor().
 struct StampedFactorResult
 {
-  /// Sensor timestamp. If set, EidosNode creates a new ISAM2 state at this time.
-  /// If nullopt, factors are latched onto an existing state.
+  /// Sensor time (s). If set, EidosNode creates a new state at this time; if not, the factors are
+  /// added without a new state.
   std::optional<double> timestamp;
 
   /// GTSAM factors to add to the graph.
   std::vector<gtsam::NonlinearFactor::shared_ptr> factors;
 
-  /// Initial values for any new variables introduced.
+  /// Initial values of the new variables.
   gtsam::Values values;
 
-  /// Whether this result contains a loop closure factor. When true, the
-  /// optimizer runs isam2.loop_closure_iterations extra iterations, and plugins get
-  /// graph_corrected = true. Honoured on every result, also a latched one.
+  /// The result holds a loop closure factor: the optimizer runs isam2.loop_closure_iterations extra
+  /// iterations and plugins get graph_corrected = true. Applies to results with and without a new state.
   bool loop_closure = false;
 
-  /// Whether this result contains a correction factor (e.g. GPS unary).
-  /// Like loop_closure, with isam2.correction_iterations extra iterations.
+  /// The result holds a correction factor, such as a GPS unary. Like loop_closure, with
+  /// isam2.correction_iterations extra iterations.
   bool correction = false;
 
   /// Set by a state creator that placed its state at a guess instead of a measurement: translation variance
@@ -141,7 +128,6 @@ struct StampedFactorResult
 
 }  // namespace eidos
 
-// PCL registration (must be in global scope)
 POINT_CLOUD_REGISTER_POINT_STRUCT(
   eidos::PointXYZIRPYT,
   (float, x, x)(float, y, y)(float, z, z)(float, intensity, intensity)(float, roll, roll)(float, pitch, pitch)(

@@ -63,21 +63,16 @@ EidosNode::~EidosNode()
   stopStepThread();
 }
 
-// ==========================================================================
-// Lifecycle
-// ==========================================================================
-
 EidosNode::CallbackReturn EidosNode::on_configure(const rclcpp_lifecycle::State &)
 {
   RCLCPP_INFO(get_logger(), "\033[36m[CONFIGURING]\033[0m ...");
 
-  // The listener's thread writes into the buffer, so an old listener (left by a failed configure)
-  // must go before its buffer.
+  // The listener's thread writes into the buffer, so a listener left by a failed configure must go before
+  // its buffer.
   tf_listener_.reset();
   tf_buffer_ = std::make_shared<tf2_ros::Buffer>(get_clock());
   tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
-  // No global "mode" param — plugin behavior is controlled by per-plugin config.
   declareParameterOnce(this, "slam_rate", 10.0);
   declareParameterOnce(this, "tick_mode", std::string("ros_time"));
   declareParameterOnce(this, "on_data_latch_timeout", 0.2);
@@ -97,7 +92,6 @@ EidosNode::CallbackReturn EidosNode::on_configure(const rclcpp_lifecycle::State 
   declareParameterOnce(this, "map.spill_directory", std::string(""));
   declareParameterOnce(this, "topics.odom_pose_cov", std::vector<double>{1.0, 1.0, 1.0, 0.1, 0.1, 0.1});
 
-  // ISAM2 + prior params (read as locals, passed to GraphOptimizer::configure)
   declareParameterOnce(this, "isam2.relinearize_threshold", 0.1);
   declareParameterOnce(this, "isam2.relinearize_skip", 1);
   declareParameterOnce(this, "isam2.update_iterations", 2);
@@ -119,19 +113,15 @@ EidosNode::CallbackReturn EidosNode::on_configure(const rclcpp_lifecycle::State 
   anchor_noise_ =
     gtsam::noiseModel::Diagonal::Variances((gtsam::Vector(6) << c[3], c[4], c[5], c[0], c[1], c[2]).finished());
 
-  // Plugin list params (read by PluginRegistry)
   declareParameterOnce(this, "factor_plugins", std::vector<std::string>{});
   declareParameterOnce(this, "relocalization_plugins", std::vector<std::string>{});
   declareParameterOnce(this, "visualization_plugins", std::vector<std::string>{});
 
-  // Topic/service names
   declareParameterOnce(this, "topics.status", std::string("slam/status"));
   declareParameterOnce(this, "topics.odom", std::string("slam/odometry"));
   declareParameterOnce(this, "topics.pose", std::string("slam/pose"));
   declareParameterOnce(this, "topics.save_map_service", std::string("slam/save_map"));
   declareParameterOnce(this, "topics.load_map_service", std::string("slam/load_map"));
-
-  // Read parameters
 
   get_parameter("slam_rate", slam_rate_);
   if (!std::isfinite(slam_rate_) || slam_rate_ <= 0.0) {
@@ -200,7 +190,6 @@ EidosNode::CallbackReturn EidosNode::on_configure(const rclcpp_lifecycle::State 
   }
   get_parameter("topics.odom_pose_cov", odom_pose_cov_);
 
-  // Configure GraphOptimizer (ISAM2 relinearization + prior)
   double relinearize_threshold;
   int relinearize_skip;
   get_parameter("isam2.relinearize_threshold", relinearize_threshold);
@@ -223,12 +212,10 @@ EidosNode::CallbackReturn EidosNode::on_configure(const rclcpp_lifecycle::State 
   get_parameter("map.spill_directory", spill_directory);
   map_manager_.setMemoryBudget(static_cast<std::size_t>(memory_budget_mb) * 1024 * 1024, spill_directory);
 
-  // Iteration counts (owned by the node, passed to optimizer per call)
   get_parameter("isam2.update_iterations", update_iterations_);
   get_parameter("isam2.correction_iterations", correction_iterations_);
   get_parameter("isam2.loop_closure_iterations", loop_closure_iterations_);
 
-  // Load the plugins. An invalid plugin configuration fails the transition.
   step_scheduler_.setEnabled(tick_mode_ == TickMode::ON_DATA);
   registry_.setStepScheduler(&step_scheduler_);
   if (!registry_.loadAll(
@@ -248,7 +235,6 @@ EidosNode::CallbackReturn EidosNode::on_configure(const rclcpp_lifecycle::State 
     return CallbackReturn::FAILURE;
   }
 
-  // Configure InitSequencer
   init_sequencer_.configure(
     get_logger(),
     &state_,
@@ -260,7 +246,6 @@ EidosNode::CallbackReturn EidosNode::on_configure(const rclcpp_lifecycle::State 
     get_clock());
   timeout_action_ = *timeout_action;
 
-  // Publishers
   std::string status_topic, odom_topic, pose_topic;
   get_parameter("topics.status", status_topic);
   get_parameter("topics.odom", odom_topic);
@@ -270,7 +255,6 @@ EidosNode::CallbackReturn EidosNode::on_configure(const rclcpp_lifecycle::State 
   odom_pub_ = create_publisher<nav_msgs::msg::Odometry>(odom_topic, 10);
   pose_pub_ = create_publisher<geometry_msgs::msg::PoseStamped>(pose_topic, 10);
 
-  // Services
   std::string save_svc, load_svc;
   get_parameter("topics.save_map_service", save_svc);
   get_parameter("topics.load_map_service", load_svc);
@@ -288,8 +272,8 @@ EidosNode::CallbackReturn EidosNode::on_configure(const rclcpp_lifecycle::State 
 
 void EidosNode::reportUnusedParameters()
 {
-  // ROS silently ignores configured parameters that nothing declares: report them. The block of a
-  // plugin that is configured but not listed is expected to be unused and only gets an INFO line.
+  // ROS ignores configured parameters that nothing declares. The block of a plugin that is configured but
+  // not listed is expected to be unused and only gets an INFO line.
   std::vector<std::string> unused_keys;
   for (const auto & entry : get_node_parameters_interface()->get_parameter_overrides()) {
     if (!has_parameter(entry.first)) unused_keys.push_back(entry.first);
@@ -326,8 +310,8 @@ EidosNode::CallbackReturn EidosNode::on_activate(const rclcpp_lifecycle::State &
 {
   RCLCPP_INFO(get_logger(), "\033[36m[ACTIVATING]\033[0m ...");
 
-  // A configured map that cannot be loaded fails the activation: continuing would start localization
-  // at the origin of a map the vehicle is not in.
+  // Continuing without the configured map would start localization at the origin of a map the vehicle is
+  // not in.
   if (!map_load_directory_.empty() && !prior_map_fresh_) {
     if (!map_manager_.loadMap(map_load_directory_)) {
       RCLCPP_ERROR(
@@ -346,7 +330,6 @@ EidosNode::CallbackReturn EidosNode::on_activate(const rclcpp_lifecycle::State &
       get_logger(), "\033[36m[ACTIVATING]\033[0m Prior map has no keyframes: %s", map_load_directory_.c_str());
     return CallbackReturn::FAILURE;
   }
-  // Let plugins reject combinations that would track with no usable output.
   {
     const bool prior_map = map_manager_.hasPriorMap();
     std::vector<std::string> problems;
@@ -377,8 +360,8 @@ EidosNode::CallbackReturn EidosNode::on_activate(const rclcpp_lifecycle::State &
       "tracking will start at the map origin after relocalization_timeout");
   }
 
-  // Every activation starts a new tracking session in a new frame. Drop the keyframes of the previous
-  // session (prior-map keyframes stay), so that submaps, loop closures and saves do not mix two frames.
+  // Every activation starts a new tracking session in a new frame. Drop the previous session's keyframes,
+  // keeping the prior map's, so that submaps, loop closures and saves do not mix two frames.
   if (map_generation_.load() != saved_generation_.load()) {
     RCLCPP_ERROR(
       get_logger(),
@@ -403,7 +386,6 @@ EidosNode::CallbackReturn EidosNode::on_activate(const rclcpp_lifecycle::State &
   init_sequencer_.reset();
   RCLCPP_INFO(get_logger(), "\033[33m[WARMING_UP]\033[0m Waiting for plugins...");
 
-  // Activate publishers
   status_pub_->on_activate();
   pose_pub_->on_activate();
   odom_pub_->on_activate();
@@ -500,10 +482,6 @@ EidosNode::CallbackReturn EidosNode::on_shutdown(const rclcpp_lifecycle::State &
   return CallbackReturn::SUCCESS;
 }
 
-// ==========================================================================
-// SLAM Loop + State Machine
-// ==========================================================================
-
 void EidosNode::tick()
 {
   std::lock_guard<std::mutex> lock(tick_mtx_);
@@ -512,10 +490,6 @@ void EidosNode::tick()
   publishStatus();
   last_tick_wall_ = std::chrono::steady_clock::now();
 }
-
-// ==========================================================================
-// Tracking Transition
-// ==========================================================================
 
 void EidosNode::beginTracking(const TrackingStart & start)
 {
@@ -550,7 +524,6 @@ void EidosNode::beginTracking(const TrackingStart & start)
   tracking_lost_ = false;
   tracking_lost_reason_.clear();
 
-  // Lets relocalization plugins stop their searches and release their memory.
   for (auto & plugin : registry_.reloc_plugins) {
     plugin->onRelocalizationEnd();
   }
@@ -591,8 +564,6 @@ bool EidosNode::handleTracking(double timestamp)
     return false;
   }
 
-  // commitTick() drops factors with unknown keys, anchors the session's first state, connects every new
-  // state, and retries with fewer factors when an update fails.
   TickPolicy policy;
   policy.anchor_due = anchor_next_state_;
   policy.anchor_noise = anchor_noise_;
@@ -684,12 +655,10 @@ bool EidosNode::handleTracking(double timestamp)
   session_states_.fetch_add(input.states.size());
   map_generation_.fetch_add(1);
 
-  // Notify plugins of optimization result (re-anchor GICP guess, rebuild submap, etc.)
   for (auto & plugin : registry_.factor_plugins) {
     plugin->onOptimizationComplete(optimized, outcome.loop_closure || outcome.correction);
   }
 
-  // Track latest state for cross-plugin bridging
   if (!input.states.empty()) {
     const auto & last = input.states.back();
     last_state_key_ = last.key;
@@ -714,10 +683,6 @@ bool EidosNode::handleTracking(double timestamp)
   publishOutputs(false);
   return true;
 }
-
-// ==========================================================================
-// Publishing
-// ==========================================================================
 
 void EidosNode::publishStatus()
 {
@@ -846,10 +811,6 @@ void EidosNode::publishOdometry(const gtsam::Pose3 & pose, const rclcpp::Time & 
   odom_pub_->publish(msg);
 }
 
-// ==========================================================================
-// Services
-// ==========================================================================
-
 void EidosNode::saveMapCallback(
   const std::shared_ptr<eidos_msgs::srv::SaveMap::Request> request,
   std::shared_ptr<eidos_msgs::srv::SaveMap::Response> response)
@@ -865,7 +826,7 @@ void EidosNode::saveMapCallback(
 
   try {
     {
-      // Commit finished background work, e.g. a loop closure that no further keyframe would deliver.
+      // Commit finished background work, such as a loop closure that no further keyframe would deliver.
       std::lock_guard<std::mutex> lock(tick_mtx_);
       if (ticking_enabled_) flushLocked();
     }
@@ -903,7 +864,7 @@ void EidosNode::loadMapCallback(
       request->filepath.c_str());
     return;
   }
-  // The file would replace the only copy of the session (e.g. after a failed autosave on deactivate).
+  // The file would replace the only copy of the session, for example after a failed autosave on deactivate.
   if (map_generation_.load() != saved_generation_.load()) {
     response->success = false;
     response->num_keyframes = map_manager_.numKeyframes();
@@ -916,7 +877,6 @@ void EidosNode::loadMapCallback(
   RCLCPP_INFO(get_logger(), "\033[36m[LOAD]\033[0m Loading map from: %s", request->filepath.c_str());
 
   try {
-    // MapManager keeps the current store when the file cannot be loaded.
     const bool ok = map_manager_.loadMap(request->filepath) && map_manager_.numKeyframes() > 0;
     if (ok) {
       map_load_directory_ = request->filepath;

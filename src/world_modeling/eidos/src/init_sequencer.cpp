@@ -74,7 +74,6 @@ bool InitSequencer::step(double timestamp)
 
 void InitSequencer::handleWarmingUp(double timestamp)
 {
-  // Wait for all factor plugins to report ready (e.g. IMU warmup complete).
   for (const auto & p : registry_->factor_plugins) {
     if (!p->isReady()) {
       const std::string reason = p->notReadyReason();
@@ -90,14 +89,12 @@ void InitSequencer::handleWarmingUp(double timestamp)
     }
   }
 
-  // If prior map loaded, enter relocalization
   if (map_manager_->hasPriorMap()) {
     RCLCPP_INFO(logger_, "\033[35m[RELOCALIZING]\033[0m Prior map loaded, entering relocalization");
     enterRelocalizing(timestamp, std::nullopt);
     return;
   }
 
-  // No prior map — begin tracking from origin
   TrackingStart start;
   start.pose = gtsam::Pose3::Identity();
   start.source = InitSource::NO_PRIOR_MAP;
@@ -122,12 +119,11 @@ void InitSequencer::enterRelocalizing(double timestamp, const std::optional<gtsa
 
 void InitSequencer::handleRelocalizing(double timestamp)
 {
-  // Keep factor plugins warm
+  // The results are discarded; the calls keep the plugins processing.
   for (auto & plugin : registry_->factor_plugins) {
     plugin->produceFactor(0, timestamp);
   }
 
-  // Try each relocalization plugin
   for (auto & plugin : registry_->reloc_plugins) {
     auto result = plugin->tryRelocalize(timestamp);
     if (result.has_value()) {
@@ -171,8 +167,8 @@ void InitSequencer::handleRelocalizing(double timestamp)
   }
   if (relocalization_start_time_ <= 0.0) relocalization_start_time_ = timestamp;
 
-  // The clock jumped backwards (looping bag, restarted simulation). Without a new window the timeout
-  // would never expire.
+  // The clock jumped backwards, as with a looping bag or a restarted simulation. Without a new window the
+  // timeout would never expire.
   if (timestamp < relocalization_start_time_) {
     RCLCPP_WARN(
       logger_,
