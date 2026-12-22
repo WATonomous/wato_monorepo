@@ -214,6 +214,7 @@ void LisoFactor::onTrackingBegin(const gtsam::Pose3 & initial_pose)
   has_last_match_ = false;
   has_last_factor_ = false;
   has_prev_liso_ = false;
+  unoptimized_.clear();
   forward_speed_ = 0.0;
   has_forward_speed_ = false;
   {
@@ -305,6 +306,7 @@ StampedFactorResult LisoFactor::produceFactor(gtsam::Key key, double /*timestamp
   prev_liso_key_ = key;
   prev_liso_pose_ = cached_pose_;
   has_prev_liso_ = true;
+  unoptimized_.emplace_back(key, cached_pose_);
 
   gtsam::Symbol sym(key);
   RCLCPP_INFO(
@@ -331,13 +333,17 @@ StampedFactorResult LisoFactor::produceFactor(gtsam::Key key, double /*timestamp
 void LisoFactor::onOptimizationComplete(const gtsam::Values & optimized_values, bool graph_corrected)
 {
   gtsam::Pose3 correction;
-  if (has_prev_liso_ && optimized_values.exists(prev_liso_key_)) {
-    const gtsam::Pose3 corrected = renormalized(optimized_values.at<gtsam::Pose3>(prev_liso_key_));
+  // The newest LISO state the graph has: with state_reorder_delay later ones may still be waiting, and
+  // they move along with it.
+  while (unoptimized_.size() > 1 && optimized_values.exists(unoptimized_[1].first)) unoptimized_.pop_front();
+  if (has_prev_liso_ && !unoptimized_.empty() && optimized_values.exists(unoptimized_.front().first)) {
+    const gtsam::Pose3 corrected = renormalized(optimized_values.at<gtsam::Pose3>(unoptimized_.front().first));
 
     // Only the motion of that state is passed on. Scans may have been matched since it was created,
     // so the LiDAR thread's last match must not be reset to it: that would move the next guess back.
-    correction = renormalized(corrected * prev_liso_pose_.inverse());
-    prev_liso_pose_ = corrected;
+    correction = renormalized(corrected * unoptimized_.front().second.inverse());
+    for (auto & [key, pose] : unoptimized_) pose = renormalized(correction * pose);
+    prev_liso_pose_ = unoptimized_.back().second;
 
     if (graph_corrected) {
       submap_stale_ = true;
@@ -1122,14 +1128,14 @@ std::vector<gtsam::Key> LisoFactor::collectRecentStates(gtsam::Key start, double
     const auto & pose = poses_6d->points[idx];
     Eigen::Vector3f pos(pose.x, pose.y, pose.z);
     if ((pos - start_pos).norm() > radius) break;
+    // Other plugins' states have no LiDAR cloud and must not use up max_submap_states_
+    if (!map_manager_->retrieve<small_gicp::PointCloud::Ptr>(k, "liso_factor/gicp_cloud")) continue;
     collected.push_back(k);
   }
 
   return collected;
 }
 
-    // Other plugins' states have no LiDAR cloud and must not use up max_submap_states_
-    if (!map_manager_->retrieve<small_gicp::PointCloud::Ptr>(k, "liso_factor/gicp_cloud")) continue;
 }  // namespace eidos
 
 PLUGINLIB_EXPORT_CLASS(eidos::LisoFactor, eidos::FactorPlugin)

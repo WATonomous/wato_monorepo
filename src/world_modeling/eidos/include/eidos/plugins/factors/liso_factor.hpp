@@ -283,6 +283,8 @@ private:
   gtsam::Key prev_liso_key_ = 0;
   gtsam::Pose3 prev_liso_pose_;
   bool has_prev_liso_ = false;
+  // Newest LISO state known to be in the graph, then the ones made after it, with their poses.
+  std::deque<std::pair<gtsam::Key, gtsam::Pose3>> unoptimized_;
 
   // ---- Re-acquiring after a gap (reacquire.gap > 0) ----
   bool cached_reacquire_ = false;  ///< guarded by result_mtx_: the cached result is a re-acquired scan
