@@ -31,7 +31,7 @@
 namespace eidos
 {
 
-constexpr size_t kMaxRefineSamples = 512;  // fixes kept for the anchor fit
+constexpr size_t kMaxRefineSamples = 512;
 constexpr size_t kMinRefineSamples = 3;  // fewer fixes say little about the track direction
 
 bool GpsFactor::loadStoredOffset()
@@ -136,8 +136,7 @@ bool GpsFactor::anchorAt(const PendingFix & fix, const UtmCoordinate & utm, cons
   anchor_lever_ = fix.lever;
   setAnchor(anchor);
 
-  // The headings can each be off by a degree or more (IMU mounting, LiDAR extrinsics), the first fix by metres:
-  // optionally fit the anchor to the track.
+  // The headings can each be off by a degree or more (IMU mounting, LiDAR extrinsics), the first fix by metres.
   refine_samples_.clear();
   refine_pending_ = anchor_refine_distance_ > 0.0;
   if (refine_pending_) restartGate();

@@ -112,23 +112,17 @@ public:
     const MarkerParams & params,
     const rclcpp::Time & stamp);
 
-  /// @brief Declare ROS parameters (scale, line width, mode) and create the marker publisher.
   void onInitialize() override;
 
 protected:
   void onActivate() override;
 
-  /// @brief Clean up on deactivation.
   void onDeactivate() override;
 
   /**
-   * @brief Render factor graph state as RViz markers.
+   * @brief Publish the markers that changed since the last publish, if anyone subscribes.
    *
-   * Publishes optimized poses as sphere markers and factor connections
-   * (between-factors, loop closures) as line markers. Supports "full" and
-   * "windowed" modes. Sends only what changed, and only if anyone subscribes.
-   *
-   * @param optimized_values Latest optimized GTSAM Values for pose lookups.
+   * States are sphere markers, factor connections (between factors, loop closures) line markers.
    */
   void render(const gtsam::Values & optimized_values) override;
 

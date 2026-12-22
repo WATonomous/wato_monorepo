@@ -128,22 +128,15 @@ std::string correctionText(const loop_closure::AcceptanceMetrics & metrics)
 }
 }  // namespace
 
-// ---------------------------------------------------------------------------
-// Destructor
-// ---------------------------------------------------------------------------
 EuclideanDistanceLoopClosureFactor::~EuclideanDistanceLoopClosureFactor()
 {
   stopWorker();
 }
 
-// ---------------------------------------------------------------------------
-// Lifecycle
-// ---------------------------------------------------------------------------
 void EuclideanDistanceLoopClosureFactor::onInitialize()
 {
   const std::string prefix = name_;
 
-  // declareParameterOnce: a lifecycle cleanup -> configure re-creates the plugin on the same node.
   search_radius_ = declareParameterOnce(node_, prefix + ".search_radius", search_radius_);
   search_time_diff_ = declareParameterOnce(node_, prefix + ".search_time_diff", search_time_diff_);
   search_path_diff_ = declareParameterOnce(node_, prefix + ".search_path_diff", search_path_diff_);
@@ -179,7 +172,6 @@ void EuclideanDistanceLoopClosureFactor::onInitialize()
   max_iterations_ = declareParameterOnce(node_, prefix + ".max_iterations", max_iterations_);
   num_threads_ = declareParameterOnce(node_, prefix + ".num_threads", num_threads_);
   num_neighbors_ = declareParameterOnce(node_, prefix + ".num_neighbors", num_neighbors_);
-  // Throws (configure fails) unless 6 finite values > 0.
   loop_closure_cov_ = declareNoiseParameter(
     node_, prefix + ".loop_closure_cov", loop_closure_cov_, "[x, y, z, roll, pitch, yaw] variances in m^2 and rad^2");
   robust_kernel_ = declareParameterOnce(node_, prefix + ".robust_kernel", robust_kernel_);
@@ -370,9 +362,6 @@ void EuclideanDistanceLoopClosureFactor::onTrackingBegin(const gtsam::Pose3 & /*
   dropSession();
 }
 
-// ---------------------------------------------------------------------------
-// SLAM thread: delivery, keyframe latch, candidate search
-// ---------------------------------------------------------------------------
 StampedFactorResult EuclideanDistanceLoopClosureFactor::produceFactor(gtsam::Key /*key*/, double /*timestamp*/)
 {
   StampedFactorResult result;
@@ -591,9 +580,6 @@ small_gicp::PointCloud::Ptr EuclideanDistanceLoopClosureFactor::toPoints(const C
   return cloud;
 }
 
-// ---------------------------------------------------------------------------
-// Worker
-// ---------------------------------------------------------------------------
 void EuclideanDistanceLoopClosureFactor::submit(Job && job)
 {
   if (deterministic_) {
@@ -733,10 +719,6 @@ void EuclideanDistanceLoopClosureFactor::processJob(Job & job)
   }
 }
 
-// ---------------------------------------------------------------------------
-// Registration
-// ---------------------------------------------------------------------------
-
 double EuclideanDistanceLoopClosureFactor::tightDistance() const
 {
   return verify_max_distance_ > 0.0 ? verify_max_distance_ : 2.0 * submap_leaf_size_;
@@ -795,7 +777,6 @@ std::optional<EuclideanDistanceLoopClosureFactor::Registration> EuclideanDistanc
   const bool planar =
     covariance_model_ == "planar" || (covariance_model_ == "auto" && planeRms(*source_body) < kPlanarRmsTolerance);
 
-  // Preprocess source cloud (normals + covariances + KdTree)
   auto [source_submap, source_tree] =
     preprocessPoints(*source_body, submap_leaf_size_, num_neighbors_, num_threads, planar);
   double t_src = ms_since();
@@ -825,7 +806,6 @@ std::optional<EuclideanDistanceLoopClosureFactor::Registration> EuclideanDistanc
 
   Eigen::Isometry3d init_guess(job.relative_estimate.matrix());
 
-  // GICP: align source (source body frame) → candidate (candidate body frame)
   small_gicp::RegistrationSetting setting;
   setting.type = small_gicp::RegistrationSetting::GICP;
   setting.max_correspondence_distance = max_correspondence_distance_;
@@ -859,9 +839,8 @@ std::optional<EuclideanDistanceLoopClosureFactor::Registration> EuclideanDistanc
     return std::nullopt;
   }
 
-  // BetweenFactor measurement:
-  //   T_target_source maps source_body → candidate_body
-  //   source.between(candidate) = T_source^{-1} * T_candidate = T_target_source^{-1}
+  // T_target_source maps the source body frame into the candidate body frame. The BetweenFactor measurement
+  // source.between(candidate) = T_source^-1 * T_candidate is its inverse.
   gtsam::Pose3 T_ts(
     gtsam::Rot3(result.T_target_source.rotation()), gtsam::Point3(result.T_target_source.translation()));
   gtsam::Pose3 measured = T_ts.inverse();

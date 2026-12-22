@@ -29,7 +29,7 @@ namespace eidos
 
 constexpr double kConsistencyFixSeconds = 3.0;  // fixes kept for the check, behind the newest
 constexpr double kConsistencyPoseWait = 1.0;  // s a tracked pose waits for the fix after its stamp; longer: a GPS gap
-constexpr size_t kMaxConsistencyPoses = 64;  // tracked poses waiting for their fixes
+constexpr size_t kMaxConsistencyPoses = 64;
 constexpr double kConsistencyResetDistance = 5.0;  // m of agreeing checks that end a disagreement streak
 constexpr size_t kMinConsistencySamples = 5;  // disagreeing checks before tracking can be reported lost
 // A relocalization that leaves the GPS offset within this fraction of consistency.max_deviation confirms the tracked
@@ -179,8 +179,8 @@ void GpsFactor::checkConsistency()
 
 void GpsFactor::learnGpsBias(const Eigen::Vector2d & offset, bool raw_disagrees)
 {
-  // The first checks after a relocalization that followed a lost report. The same offset as before means that the prior
-  // map confirmed the tracked pose, so GPS is the one that is off.
+  // After a relocalization that followed a lost report, the same offset as before means that the prior map confirmed
+  // the tracked pose, so GPS is off.
   if (lost_offset_) {
     confirm_sum_ += offset;
     if (++confirm_n_ >= kMinConsistencySamples) {
