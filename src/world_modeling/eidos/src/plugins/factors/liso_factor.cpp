@@ -1128,6 +1128,8 @@ std::vector<gtsam::Key> LisoFactor::collectRecentStates(gtsam::Key start, double
   return collected;
 }
 
+    // Other plugins' states have no LiDAR cloud and must not use up max_submap_states_
+    if (!map_manager_->retrieve<small_gicp::PointCloud::Ptr>(k, "liso_factor/gicp_cloud")) continue;
 }  // namespace eidos
 
 PLUGINLIB_EXPORT_CLASS(eidos::LisoFactor, eidos::FactorPlugin)
