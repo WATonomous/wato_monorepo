@@ -68,7 +68,7 @@ correction. When GTSAM throws, `optimize()` rolls the graph
 back to its state before the call and returns `std::nullopt` (`lastError()` has the message).
 Configured via `configure(logger, relinearize_threshold, relinearize_skip, prior_pose_cov)`.
 Key methods: `configure()`, `reset()`, `reserveStateIndices()`, `optimize()`, `createState()`,
-`hasKey()`, `getPose()`, `getCovariance()`.
+`hasKey()`, `getPose()`.
 
 A tracking step has two ROS-free halves in `core/tick_commit.hpp`:
 
@@ -113,7 +113,7 @@ Loads and owns all plugins, with one `pluginlib::ClassLoader` per plugin type.
 `loadAll()` runs in every `EidosNode::on_configure()` and returns false, keeping nothing, on any
 error. Between configure and cleanup the registry is read-only.
 Plugin collections are public for read access: `factor_plugins`, `reloc_plugins`,
-`vis_plugins`. Provides `findFactor(name)` for named lookup.
+`vis_plugins`.
 
 `clear()` waits up to 3 s for running plugin callbacks, calls every plugin's cleanup hook, waits
 up to 3 s again and then destroys the plugins. The first wait keeps a hook from releasing what a
