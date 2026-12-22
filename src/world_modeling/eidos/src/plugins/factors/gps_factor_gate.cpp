@@ -40,6 +40,17 @@ constexpr double kRejectionGapFraction = 0.25;
 constexpr size_t kLooseLinkFixes = 5;
 constexpr double kMaxLooseLinkVariance = 36.0;
 
+namespace
+{
+
+/// A horizontal vector in map axes, turned into the east/north axes the fix variances are given in.
+Eigen::Vector2d alongFixAxes(const Eigen::Vector2d & v, double anchor_yaw)
+{
+  return mapFromEnuRotation(anchor_yaw).transpose() * v;
+}
+
+}  // namespace
+
 void GpsFactor::processFix(const PendingFix & fix, const gtsam::Pose3 & T_map_base, const gtsam::Values & values)
 {
   UtmCoordinate utm = projectFix(fix.latitude, fix.longitude, fix.altitude);
@@ -89,6 +100,7 @@ void GpsFactor::processFix(const PendingFix & fix, const gtsam::Pose3 & T_map_ba
     utm.easting, utm.northing, utm.altitude, static_cast<double>(utm.zone * 10 + (utm.is_north ? 1 : 0)));
   m.antenna_xy = antenna_pos.head<2>();
   m.path = path_since_accept_;
+  m.anchor_yaw = anchor_.yaw;
 
   const bool confirms_loose_link = confirmsLooseLink(m);
 
@@ -142,7 +154,8 @@ void GpsFactor::processFix(const PendingFix & fix, const gtsam::Pose3 & T_map_ba
   if (!confirms_loose_link && innovation_gate_ > 0.0) {
     const Eigen::Vector2d innovation = m.measurement.head<2>() - m.antenna_xy;
     const double gate_path = gate_path_hold_ ? std::min(m.path, *gate_path_hold_) : m.path;
-    const double chi2 = gpsInnovationChi2(innovation, m.noise.x(), m.noise.y(), innovation_drift_ratio_, gate_path);
+    const double chi2 = gpsInnovationChi2(
+      alongFixAxes(innovation, m.anchor_yaw), m.noise.x(), m.noise.y(), innovation_drift_ratio_, gate_path);
     if (chi2 > innovation_gate_) {
       onGateRejected(m, innovation.norm(), chi2);
       return;
@@ -159,7 +172,7 @@ void GpsFactor::processFix(const PendingFix & fix, const gtsam::Pose3 & T_map_ba
 bool GpsFactor::confirmsLooseLink(const GpsMeasurement & m)
 {
   if (innovation_gate_ <= 0.0) return false;
-  const Eigen::Vector2d innovation = m.measurement.head<2>() - m.antenna_xy;
+  const Eigen::Vector2d innovation = alongFixAxes(m.measurement.head<2>() - m.antenna_xy, m.anchor_yaw);
   const double gate_path = gate_path_hold_ ? std::min(m.path, *gate_path_hold_) : m.path;
   const double loose = std::min(loose_variance_, kMaxLooseLinkVariance);
   const double chi2 =
@@ -321,8 +334,9 @@ void GpsFactor::onGateRejected(const GpsMeasurement & m, double innovation, doub
   std::vector<Eigen::Vector2d> src, dst, var;
   const double drift_sd = innovation_drift_ratio_ * 0.5 * span;
   for (const auto & r : rejected_) {
-    src.push_back(r.antenna_xy);
-    dst.push_back(r.measurement.head<2>());
+    // In the axes of the variances; rotating both sides keeps the fit a rigid motion.
+    src.push_back(alongFixAxes(r.antenna_xy, r.anchor_yaw));
+    dst.push_back(alongFixAxes(r.measurement.head<2>(), r.anchor_yaw));
     var.emplace_back(r.noise.x() + drift_sd * drift_sd, r.noise.y() + drift_sd * drift_sd);
   }
   const double max_chi2 = rigidFit2DMaxChi2(src, dst, var);

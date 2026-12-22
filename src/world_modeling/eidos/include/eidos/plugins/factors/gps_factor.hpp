@@ -205,10 +205,11 @@ private:
     gtsam::Key key = 0;
     Eigen::Vector3d measurement = Eigen::Vector3d::Zero();  ///< antenna position in map (factor target)
     Eigen::Vector3d lever = Eigen::Vector3d::Zero();
-    Eigen::Vector3d noise = Eigen::Vector3d::Ones();  ///< variances (m^2)
+    Eigen::Vector3d noise = Eigen::Vector3d::Ones();  ///< variances (m^2); x and y along east and north
     Eigen::Vector4d utm_data = Eigen::Vector4d::Zero();  ///< stored as gps_factor/utm_position
     Eigen::Vector2d antenna_xy = Eigen::Vector2d::Zero();  ///< predicted antenna position (state's estimate)
     double path = 0.0;  ///< path driven since the last accepted fix (m)
+    double anchor_yaw = 0.0;  ///< yaw of the anchor that rotated the fix into map axes
   };
 
   /**

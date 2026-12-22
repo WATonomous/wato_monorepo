@@ -497,7 +497,12 @@ void GpsFactor::acceptFix(const GpsMeasurement & m)
 {
   restartGate();
 
-  gtsam::SharedNoiseModel gps_noise = gtsam::noiseModel::Diagonal::Variances(m.noise);
+  // The variances are along east/north; the measurement is in map axes, rotated by the anchor yaw.
+  const Eigen::Matrix2d R = mapFromEnuRotation(m.anchor_yaw);
+  Eigen::Matrix3d cov = Eigen::Matrix3d::Zero();
+  cov.topLeftCorner<2, 2>() = R * m.noise.head<2>().asDiagonal() * R.transpose();
+  cov(2, 2) = m.noise.z();
+  gtsam::SharedNoiseModel gps_noise = gtsam::noiseModel::Gaussian::Covariance(cov);
   if (robust_kernel_ == "huber") {
     gps_noise = gtsam::noiseModel::Robust::Create(gtsam::noiseModel::mEstimator::Huber::Create(robust_k_), gps_noise);
   } else if (robust_kernel_ == "cauchy") {
