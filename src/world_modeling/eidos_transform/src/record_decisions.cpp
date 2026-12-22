@@ -34,8 +34,8 @@ bool EidosTransformNode::decideOdomRecord(MeasurementSource & src, MeasurementRe
 {
   const bool reinitialise = std::exchange(src.ungate_next, false);
   rec.ungated = reinitialise;
-  // A late twist does not tell the velocity now (a car that has stopped since would drive on): fuse only the pose,
-  // the next record re-initialises the velocity
+  // A late twist does not tell the velocity now: a car that has stopped since would drive on. Fuse only the pose, and
+  // let the next record re-initialise the velocity
   const bool late =
     reinitialise && observesLinearTwist(src) && !rec.twist_unset && now_sec - rec.time > kMaxLatencyCompensation;
   if (late) {
@@ -52,7 +52,7 @@ bool EidosTransformNode::decideOdomRecord(MeasurementSource & src, MeasurementRe
   // If the source's pose is not connected to the one before it, or the EKF did not follow it there, reference it to
   // the EKF's pose instead of stepping odom->base_link to it.
   // Unmarked poses without a twist are connected and carry the motion. After an interruption they are re-referenced
-  // only if the source fell silent (an interval over twice its previous one): a source whose messages are always
+  // only if the source fell silent, with an interval over twice its previous one. A source whose messages are always
   // that far apart meets a hold before each of them, and odom would never move.
   const bool marked = std::exchange(src.restart_latched, false);
   const bool interrupted = std::exchange(src.interrupted, false);
@@ -75,7 +75,7 @@ bool EidosTransformNode::decideOdomRecord(MeasurementSource & src, MeasurementRe
   }
   if (!reinitialise || !observesLinearTwist(src)) return false;
   if (rec.twist_unset) {
-    // E.g. LISO's first message after a gap: the next record re-initialises the velocity
+    // LISO's first message after a gap: the next record re-initialises the velocity
     src.ungate_next = true;
     return false;
   }
@@ -90,13 +90,13 @@ void EidosTransformNode::decideMapRecord(MeasurementSource & src, MeasurementRec
   if (std::exchange(src.restart_latched, false) && last_start_pose_ && last_start_pose_->src == &src) {
     last_start_pose_->odom.reset();
   }
-  // The dead-reckoned global pose is no reference for the outlier test after an outage, nor before map->odom starts
-  // (the velocity since the first pose is unknown)
+  // The dead-reckoned global pose is no reference for the outlier test after an outage, nor before map->odom starts,
+  // when the velocity since the first pose is unknown
   rec.ungated = std::exchange(src.ungate_next, false) || map_to_odom_withheld_ || !map_started_;
   if (rec.ungated) {
     src.pose_outliers = ConsecutiveOutliers{};
   } else {
-    // Against the global EKF as of the last tick; the tick predicts it to now later
+    // Against the global EKF as of the last tick, which this tick predicts to now later
     rec.ungated = confirmsJump(src, rec, *global_ekf_, global_ekf_time_, "global");
   }
 }
@@ -195,9 +195,9 @@ void EidosTransformNode::checkFrames(MeasurementSource & src, const nav_msgs::ms
 
 void EidosTransformNode::decideGlobalUpdates(std::vector<MeasurementRecord> & records, double now_sec)
 {
-  // Map-frame poses are fused pose_only, because graph corrections must not kick the velocity. Only while no twist or
-  // gyro observes the motion (e.g. the wheel odometry died) are they fused with full gain and drive the global
-  // velocity; otherwise the stale velocity would keep extrapolating between map poses.
+  // Map-frame poses are fused pose_only, because graph corrections are not motion. Only while no twist or gyro observes
+  // the motion, as when the wheel odometry died, are they fused with full gain and drive the global velocity.
+  // Otherwise the stale velocity would keep extrapolating between map poses.
   for (const auto & rec : records) {
     markObserved(global_rate_liveness_, rec, true, now_sec);
   }
@@ -209,8 +209,8 @@ void EidosTransformNode::decideGlobalUpdates(std::vector<MeasurementRecord> & re
     if (!rec.odom_frame && fusesPose(*rec.src)) {
       rec.pose_drives_motion = !linear_rates_live || !angular_rates_live;
       if (rec.pose_drives_motion && !map_pose_drives_motion_) {
-        // Re-initialise the velocity the dead rate source left behind, as part of this record so that a replay does the
-        // same. At the local EKF's velocity, which odom poses without a twist keep live: at zero, map->base_link would
+        // Re-initialise the velocity the dead rate source left behind, in this record so that a replay does the same.
+        // Use the local EKF's velocity, which odom poses without a twist keep live. At zero, map->base_link would
         // stand still until the next map pose
         const bool lin = !linear_rates_live, ang = !angular_rates_live;
         rec.reset_velocity = {ang, ang, ang, lin, lin, lin};

@@ -20,7 +20,6 @@ launch:
       default: "true"
       description: Automatically configure and activate managed nodes
 
-  # EidosTransform Node
   - node:
       pkg: eidos_transform
       exec: eidos_transform_node
@@ -32,7 +31,6 @@ launch:
         - name: use_sim_time
           value: $(var use_sim_time)
 
-  # Lifecycle Manager
   - node:
       pkg: wato_lifecycle_manager
       exec: wato_lifecycle_manager_node

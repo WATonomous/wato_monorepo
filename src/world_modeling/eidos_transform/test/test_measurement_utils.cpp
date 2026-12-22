@@ -141,7 +141,7 @@ TEST(PoseInnovationSigma, LargestNormalisedInnovationOverTheFusedDofs)
 TEST(ConsecutiveOutliers, TakesAJumpOnlyAfterTheGivenRun)
 {
   ConsecutiveOutliers gate;
-  // A single outlier (e.g. a +20 m pose) stays gated, and a good pose ends the run
+  // A single outlier, such as a +20 m pose, stays gated, and a good pose ends the run
   EXPECT_FALSE(gate.accept(true, 3));
   EXPECT_FALSE(gate.accept(false, 3));
   EXPECT_FALSE(gate.accept(true, 3));
@@ -149,7 +149,7 @@ TEST(ConsecutiveOutliers, TakesAJumpOnlyAfterTheGivenRun)
   // The third outlier in a row is the source's jump: fused without the gate, and the run starts again
   EXPECT_TRUE(gate.accept(true, 3));
   EXPECT_FALSE(gate.accept(true, 3));
-  // 0: never (Huber update only)
+  // accept_after 0 never accepts a jump, so only the Huber update applies
   ConsecutiveOutliers never;
   for (int i = 0; i < 10; ++i) EXPECT_FALSE(never.accept(true, 0));
 }
@@ -249,7 +249,7 @@ TEST(WithUnfusedFrom, PositionOnlyMeasurementTakesReferenceRotation)
 
 TEST(SigmasFromRosCovariance, ReordersRotatesAndFallsBack)
 {
-  // ROS [x, y, z, rx, ry, rz] variances, x much tighter than y (e.g. GPS-like), about the parent axes
+  // ROS [x, y, z, rx, ry, rz] variances about the parent axes, x much tighter than y as from a GPS
   std::array<double, 36> cov{};
   const double var[6] = {1e-4, 4e-2, 9e-2, 1e-6, 4e-6, 9e-6};
   for (int i = 0; i < 6; ++i) cov[static_cast<size_t>(7 * i)] = var[i];
@@ -264,7 +264,7 @@ TEST(SigmasFromRosCovariance, ReordersRotatesAndFallsBack)
   EXPECT_NEAR(s(3), 0.2, 1e-9);
   EXPECT_NEAR(s(4), 1e-2, 1e-9);
   EXPECT_NEAR(s(5), 0.3, 1e-9);
-  // Unknown covariance (zeros, or -1 as sensor_msgs marks it) keeps the configured noise, per 3x3 block
+  // An unknown covariance keeps the configured noise, per 3x3 block. sensor_msgs marks it with zeros or -1
   std::array<double, 36> unknown{};
   unknown[21] = unknown[28] = unknown[35] = 1e-6;
   s = eidos_transform::sigmasFromRosCovariance(unknown, Eigen::Matrix3d::Identity(), fallback);
@@ -339,7 +339,7 @@ TEST(MotionChange, ChangeSinceAnEarlierTimeUnlessItIsAStep)
   ASSERT_TRUE(eidos_transform::motionChange(h, 1.05, now, 3.0, change));
   EXPECT_NEAR(change(3), -0.3, 1e-12);
   EXPECT_FALSE(eidos_transform::motionChange(h, 0.9, now, 3.0, change));
-  // A velocity reset in between (10 m/s -> 0) is no motion
+  // A velocity reset from 10 m/s to 0 in between is no motion
   now(3) = 0.0;
   EXPECT_FALSE(eidos_transform::motionChange(h, 1.05, now, 3.0, change));
 }

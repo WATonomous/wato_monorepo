@@ -31,7 +31,6 @@
 #include <vector>
 
 #include <eidos_msgs/srv/predict_relative_transform.hpp>
-#include <geometry_msgs/msg/transform_stamped.hpp>
 #include <lifecycle_msgs/msg/state.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -64,7 +63,6 @@ protected:
   {
     executor_.reset();
     if (node_) {
-      // Plugin and node hold each other: without cleanup() the node and its TF listener outlive the test
       if (node_->get_current_state().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE) node_->deactivate();
       if (node_->get_current_state().id() == lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE) node_->cleanup();
     }
@@ -140,9 +138,7 @@ protected:
     executor_->add_node(node_->get_node_base_interface());
     executor_->add_node(io_);
     waitForSubscription();
-    // The first tick only initialises the clock
-    setTime(++step_);
-    for (int i = 0; i < 20; ++i) spinOnce();
+    clockInitTick();
   }
 
   /// Before start(): odometry goes through the middleware instead of in-process, so it carries its publisher's id.
@@ -168,7 +164,7 @@ protected:
     if (executor_) waitForSubscription();
   }
 
-  /// A new publisher on the map topic; through the middleware after useDds().
+  /// A new publisher on the map topic, through the middleware after useDds().
   void recreateMapPublisher()
   {
     map_pub_.reset();
@@ -260,7 +256,7 @@ protected:
     }
   }
 
-  /// `count` ticks; the map odometry has to be published on each of them, or on none.
+  /// `count` ticks. The map odometry has to be published on each of them, or on none.
   void expectMap(int count, bool published)
   {
     for (int i = 0; i < count; ++i) {
@@ -270,7 +266,7 @@ protected:
     }
   }
 
-  /// Answer of the PredictRelativeTransform service (null: none within 5 s).
+  /// Answer of the PredictRelativeTransform service, null if none comes within 5 s.
   eidos_msgs::srv::PredictRelativeTransform::Response::SharedPtr predict(double from, double to)
   {
     const auto client = io_->create_client<eidos_msgs::srv::PredictRelativeTransform>(kPredictService);
@@ -292,12 +288,17 @@ protected:
     ASSERT_EQ(node_->deactivate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
     while_inactive();
     ASSERT_EQ(node_->activate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
-    // The first tick only initialises the clock
+    clockInitTick();
+  }
+
+  /// The node's first tick after activation only initialises its clock.
+  void clockInitTick()
+  {
     setTime(++step_);
     for (int i = 0; i < 20; ++i) spinOnce();
   }
 
-  /// One tick (and the IMU message every second one); the outputs are in odom_ and map_ afterwards.
+  /// One tick, with an IMU message on every second one. The outputs are in odom_ and map_ afterwards.
   void tick()
   {
     setTime(++step_);
@@ -331,7 +332,7 @@ protected:
     max_lag_ = std::max(max_lag_, std::abs(x() - truth(now())));
   }
 
-  /// Drive for `seconds` with the source at 10 Hz (if publish) also on the map topic (if map).
+  /// Drive for `seconds`. With publish the source sends at 10 Hz, with map also on the map topic.
   void drive(double seconds, bool publish, bool map = false)
   {
     const int n = static_cast<int>(std::lround(seconds / kTick));
@@ -377,7 +378,7 @@ protected:
   /// Largest odom->base_link movement in one tick that is motion: speed x tick + 1 cm
   static constexpr double kMotionStep = kSpeed * kTick + 0.01;
 
-  // The source's frame
+  /// The source's frame
   double src_x_ = 0.0, src_y_ = 0.0, src_yaw_ = 0.0;
 
   bool map_dds_ = false;  ///< The map topic goes through the middleware

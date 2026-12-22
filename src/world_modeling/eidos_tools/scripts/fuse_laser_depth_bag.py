@@ -155,7 +155,7 @@ def main():
                 d["z"],
                 -d["x"],
                 -d["y"],
-            )  # optical -> x forward, y left, z up
+            )  # optical frame to x forward, y left, z up
             q = np.zeros(len(d), DT)
             q["x"] = cy * fwd - sy * left + args.cam_dx
             q["y"] = sy * fwd + cy * left + args.cam_dy

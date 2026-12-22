@@ -228,7 +228,7 @@ TEST_F(TransformNodeTest, ImuWithoutAbsoluteYawDoesNotHoldTheYaw)
      {"liso_map.outlier_threshold", 0.0},
      {"liso_map.pose_noise", std::vector<double>{0.03, 0.03, 0.03, 1e-3, 1e-3, 1e-3}}});
   drive(3.0, true, true);
-  const double step = 0.05;  // rad, e.g. a graph correction
+  const double step = 0.05;  // rad, as from a graph correction
   for (int i = 0; i < 400; ++i) {
     if (i % 20 == 0) {
       nav_msgs::msg::Odometry m = measurement(now() - kLatency);
@@ -497,7 +497,7 @@ TEST_F(TransformNodeTest, RegularTwistsSlowerThanTheHoldKeepOdomMoving)
   }
 }
 
-// ... but an outage of such a source is an outage, and so is the interval after its marked message.
+// An outage of such a source is still an outage, and so is the interval after its marked message.
 TEST_F(TransformNodeTest, RegularSlowSourceIsReReferencedAfterAnOutage)
 {
   imu_on_ = false;

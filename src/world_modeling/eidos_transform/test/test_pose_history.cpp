@@ -73,8 +73,7 @@ TEST(PoseHistory, RejectsOutsideTheWindow)
 
 TEST(PoseHistory, ExtrapolatesTheLastTickUpToTheLimit)
 {
-  // A caller asking for "now" is ahead of the newest sample: the last tick's motion is continued up to
-  // max_extrapolation
+  // A request for "now" is ahead of the newest sample. The last tick's motion continues up to max_extrapolation
   PoseHistory h(10.0, 0.25, 0.01);
   gtsam::Matrix6 cov = gtsam::Matrix6::Zero();
   for (int k = 0; k <= 200; ++k) {  // 1 s at 200 Hz, 2 m/s forward turning at 0.5 rad/s
@@ -90,7 +89,7 @@ TEST(PoseHistory, ExtrapolatesTheLastTickUpToTheLimit)
   // Both endpoints past the newest sample
   ASSERT_EQ(h.relative(1.002, 1.006, rel), Status::kOk);
   EXPECT_NEAR(rel.rotation().yaw(), 0.5 * 0.004, 1e-9);
-  // Beyond the limit, or with no extrapolation allowed (default), still refused
+  // Refused beyond the limit, and by default, when no extrapolation is allowed
   EXPECT_EQ(h.relative(0.9, 1.011, rel), Status::kNotYetCovered);
   PoseHistory strict(10.0, 0.25);
   strict.push(0.0, Pose3(), true);
@@ -126,8 +125,8 @@ TEST(PoseHistory, RejectsGapsAndStaleSamples)
 
 TEST(PoseHistory, BridgesAShortStallButNotALongOne)
 {
-  // The node's max gap (0.5 s): a short tick stall stays answerable; a longer one, predicted over at the velocity
-  // before it, can be far off and is a gap
+  // 0.5 s is the node's max gap. A short tick stall stays answerable. A longer one is a gap, because the prediction
+  // over it at the velocity before it can be far off
   PoseHistory h(20.0, 0.5);
   double t = 0.0;
   const auto drive = [&](double until) {
@@ -147,7 +146,7 @@ TEST(PoseHistory, BridgesAShortStallButNotALongOne)
 
 TEST(PoseHistory, IgnoresNonFiniteSamples)
 {
-  // A non-finite local EKF pose (reset by the node's watchdog) must not become an interval endpoint
+  // A non-finite local EKF pose, which the node's watchdog resets, must not become an interval endpoint
   PoseHistory h(10.0, 0.25);
   h.push(0.0, Pose3(), true);
   const double nan = std::numeric_limits<double>::quiet_NaN();

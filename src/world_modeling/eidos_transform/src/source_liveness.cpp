@@ -25,14 +25,10 @@
 namespace eidos_transform
 {
 
-/// A velocity stays live for twice the source's last message interval, at most this times odom_source_timeout: if it
-/// were held before each message of a source about that slow (LISO: up to 0.52 s), odom would lose the motion of every
-/// hold.
+/// A velocity stays live for twice the source's last message interval, at most this times odom_source_timeout. If it
+/// were held before each message of a source about that slow, odom would lose the motion of every hold. LISO's
+/// messages are up to 0.52 s apart.
 static constexpr double kSlowTwistMargin = 1.2;
-
-// ---------------------------------------------------------------------------
-// Which motion is observed
-// ---------------------------------------------------------------------------
 
 void EidosTransformNode::markObserved(
   MotionLiveness & live, const MeasurementRecord & rec, bool motion_only, double now_sec)
@@ -74,10 +70,6 @@ bool EidosTransformNode::angularStale(const MotionLiveness & live, double now_se
 {
   return live.angular < 0.0 || now_sec - live.angular > observationTimeout(live.angular_interval);
 }
-
-// ---------------------------------------------------------------------------
-// Velocity holds
-// ---------------------------------------------------------------------------
 
 std::array<bool, 6> EidosTransformNode::holdStaleVelocity(
   EKFModelPlugin & ekf, MotionLiveness & live, double now_sec, const char * label)
@@ -129,7 +121,7 @@ void EidosTransformNode::holdLocalVelocity(double now_sec)
   while (local_motion_history_.front().time < now_sec - kTwistVelocityHistory) local_motion_history_.pop_front();
   if (local_liveness_.linear_held) {
     // The velocity is unknown now, so the next record that observes the linear motion re-initialises it without the
-    // gate: gated, a 10 m/s twist is a 10-sigma outlier against the reset velocity (sigma 1 m/s) and the pose slides
+    // gate. Gated, a 10 m/s twist is a 10-sigma outlier against the reset velocity, sigma 1 m/s, and the pose slides
     // after the source for seconds
     for (auto & src : odom_sources_) {
       if (observesLinearMotion(src, false)) src.ungate_next = src.interrupted = true;
@@ -164,10 +156,6 @@ void EidosTransformNode::releaseRecordedHolds(double stamp, bool linear, bool an
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// Map output
-// ---------------------------------------------------------------------------
 
 void EidosTransformNode::checkMapOutage(double now_sec)
 {
@@ -241,10 +229,6 @@ void EidosTransformNode::restartMapOutput()
   map_started_ = !(map_source_timeout_ > 0.0);
 }
 
-// ---------------------------------------------------------------------------
-// Stalls, time jumps and resets
-// ---------------------------------------------------------------------------
-
 void EidosTransformNode::skipStalledTick(const rclcpp::Time & now, double dt)
 {
   RCLCPP_WARN(
@@ -276,7 +260,6 @@ void EidosTransformNode::resetAfterTimeJump(double jump_back)
     "\033[34m[Transform]\033[0m ROS time jumped back by %.3fs (bag loop/seek or sim reset): resetting both EKFs",
     jump_back);
   resetEstimates();
-  // The first tick re-initialises the clock and the global history
   first_tick_ = true;
 }
 

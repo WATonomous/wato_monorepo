@@ -57,8 +57,8 @@ inline Eigen::Vector3d removeGravity(
 /**
  * @brief Replace the yaw of a measured orientation with a reference yaw, keeping its roll and pitch.
  *
- * Used for IMU orientation when the IMU's absolute heading is not in the frame of the EKF it feeds
- * (e.g. an ENU heading against an odom frame that starts at yaw 0): only roll and pitch are fused.
+ * Used for an IMU orientation whose absolute heading is not in the frame of the EKF it feeds, such as an ENU heading
+ * against an odom frame that starts at yaw 0. Only roll and pitch are fused.
  */
 inline gtsam::Rot3 withYaw(const gtsam::Rot3 & measured, double yaw)
 {
@@ -68,10 +68,8 @@ inline gtsam::Rot3 withYaw(const gtsam::Rot3 & measured, double yaw)
 /**
  * @brief Carry a pose measured `latency` seconds ago forward to now along a constant body twist.
  *
- * A scan-matcher pose stamped at scan time describes where the vehicle was one processing latency ago.
- *
  * @param meas Measured pose at the measurement stamp.
- * @param twist Body twist [angular; linear] over the latency (the EKF's velocity).
+ * @param twist Body twist [angular; linear] over the latency, the EKF's velocity.
  * @param latency Seconds from the measurement stamp to now; negative moves the pose back.
  */
 inline gtsam::Pose3 propagatePose(const gtsam::Pose3 & meas, const gtsam::Vector6 & twist, double latency)
@@ -80,13 +78,13 @@ inline gtsam::Pose3 propagatePose(const gtsam::Pose3 & meas, const gtsam::Vector
 }
 
 /**
- * @brief Replace a pose measurement's unfused DOF group (all rotation or all translation masked out) with the
+ * @brief Replace a pose measurement's unfused DOF group, all rotation or all translation masked out, with the
  *        reference pose's.
  *
  * The pose innovation is the SE(3) Logmap of ref^-1 * meas, whose translation part depends on the rotation error
- * too. A position-only source (e.g. GPS as Odometry with an identity or arbitrary orientation) would otherwise
- * get its translation innovation rotated and scaled by an orientation that is not fused. Masks that select part
- * of a group are left as they are (they act on body-frame tangent axes).
+ * too. A position-only source, such as GPS as Odometry with an arbitrary orientation, would otherwise get its
+ * translation innovation rotated and scaled by an orientation that is not fused. Masks that select part of a group
+ * act on body-frame tangent axes and are left as they are.
  *
  * @param mask [rx, ry, rz, tx, ty, tz]
  */
@@ -103,9 +101,8 @@ inline gtsam::Pose3 withUnfusedFrom(
 /**
  * @brief Why a configured noise list (standard deviations) cannot be used, or "" if it can.
  *
- * It must have used.size() entries, and every entry on an axis the source fuses (used[i]) must be finite and > 0
- * (a zero sigma makes the Kalman update singular, a negative or non-finite one is a typo). Entries on unused axes
- * are never read.
+ * It must have used.size() entries, and every entry on an axis the source fuses, used[i], must be finite and > 0. A
+ * zero sigma makes the Kalman update singular. Entries on unused axes are never read.
  */
 inline std::string invalidNoiseList(const std::vector<double> & values, const std::vector<bool> & used)
 {
@@ -125,10 +122,11 @@ inline std::string invalidNoiseList(const std::vector<double> & values, const st
  * @brief Transform from an odometry source's frame to the EKF's that puts a measured pose on the state's position and
  *        yaw while keeping the measurement's roll and pitch: T = (Rz(a), p_state - Rz(a) * p_meas).
  *
- * Used where the source's pose starts a new segment (restart, relocalisation, outage), from where on only its motion is
- * to move the odom frame. A rotation about z keeps the source's gravity direction, so roll and pitch stay absolute.
+ * Used where the source's pose starts a new segment after a restart, relocalisation or outage. From there on only its
+ * motion moves the odom frame. A rotation about z keeps the source's gravity direction, so roll and pitch stay
+ * absolute.
  *
- * @param fuse_yaw False if the source's yaw is not fused: its axes are then taken as the odom frame's (a = 0).
+ * @param fuse_yaw False if the source's yaw is not fused. Its axes are then taken as the odom frame's, a = 0.
  */
 inline gtsam::Pose3 yawTranslationOffset(const gtsam::Pose3 & state, const gtsam::Pose3 & meas, bool fuse_yaw = true)
 {
@@ -137,10 +135,10 @@ inline gtsam::Pose3 yawTranslationOffset(const gtsam::Pose3 & state, const gtsam
 }
 
 /**
- * @brief Whether an EKF's linear velocity is stale and is to be held at zero (bounded dead reckoning).
+ * @brief Whether an EKF's linear velocity is stale and is to be held at zero, which bounds dead reckoning.
  *
- * The velocity is live for odom_timeout after the last observation of the linear motion (pose translation, linear
- * twist). While an IMU is live (fused within odom_timeout) it carries the velocity up to dead_reckoning_timeout
+ * The velocity is live for odom_timeout after the last observation of the linear motion by a pose translation or a
+ * linear twist. While an IMU is live, fused within odom_timeout, it carries the velocity up to dead_reckoning_timeout
  * instead, so that a short stall of the odometry front end does not stop a moving vehicle.
  *
  * @param last_linear Time of the last linear-motion observation (< 0: never).
@@ -160,10 +158,10 @@ inline bool linearMotionStale(
  * @brief Largest normalised innovation |innov_i| / sqrt(P_ii + sigma_i^2) over the fused DOFs of a pose measurement:
  *        the statistic an EKF's outlier_threshold tests (tangent order [rot, trans]).
  *
- * @param innovation,sigmas If given: the innovation (0 on unfused DOFs) and the sqrt it is divided by (1 there).
+ * @param innovation,sigmas If given: the innovation, 0 on unfused DOFs, and the sqrt it is divided by, 1 there.
  * @param state EKF pose at the measurement's stamp.
- * @param P EKF pose covariance (6x6, [rot, trans]; zero if the plugin does not report one).
- * @param mask Fused DOFs; an entirely unfused rotation or translation is taken from the state (withUnfusedFrom).
+ * @param P EKF pose covariance, 6x6 [rot, trans], zero if the plugin does not report one.
+ * @param mask Fused DOFs. An entirely unfused rotation or translation is taken from the state (withUnfusedFrom).
  * @param noise Measurement standard deviations.
  */
 inline double poseInnovationSigma(
@@ -193,12 +191,11 @@ inline double poseInnovationSigma(
 /**
  * @brief Consecutive-outlier rule of a gated pose source (outlier_threshold with outlier_accept_after).
  *
- * The Huber update bounds a single outlier, but a source that has really jumped (loop-closure correction,
- * relocalisation, front-end re-anchoring) keeps disagreeing with the state. After accept_after consecutive
- * outliers its measurement is fused without the gate, so the state takes the jump at once instead of sliding
- * towards it over many updates. Outliers that contradict each other (+1 m, +1 m, -5 m) are no jump: one that differs
- * from the one before by more than half the larger of the two starts the count again. Half leaves room for the Huber
- * update, which moves the state towards a real jump meanwhile.
+ * The Huber update bounds a single outlier, but a source that has jumped, after a loop-closure correction,
+ * relocalisation or front-end re-anchoring, keeps disagreeing with the state. After accept_after consecutive outliers
+ * its measurement is fused without the gate, so the state takes the jump at once. Outliers that contradict each other,
+ * such as +1 m, +1 m, -5 m, are no jump: one that differs from the one before by more than half the larger of the two
+ * starts the count again. Half leaves room for the Huber update, which moves the state towards a real jump meanwhile.
  */
 struct ConsecutiveOutliers
 {
@@ -227,8 +224,8 @@ struct ConsecutiveOutliers
 };
 
 /**
- * @brief Whether a twist covariance carries the marker "no twist, and the pose starts a new segment" (covariance[0] =
- *        -2), which eidos LISO sets on a session's first match.
+ * @brief Whether a twist covariance carries the marker "no twist, and the pose starts a new segment",
+ *        covariance[0] = -2, which eidos LISO sets on a session's first match.
  *
  * -1, the sensor_msgs/Imu convention for "no estimate", only says that there is no twist: the pose is connected to the
  * previous one and carries motion.
@@ -244,9 +241,9 @@ constexpr double kMaxPoseJump = 0.25;  // m
 constexpr double kMaxYawJump = 0.349;  // rad
 
 /**
- * @brief Whether the pose step between two odometry messages is a jump (the source was reset) and not motion: it misses
- *        the motion of the twists in the two messages by more than kMaxPoseJump (kMaxYawJump) plus the motion at the
- *        larger of them.
+ * @brief Whether the pose step between two odometry messages is a jump from a source reset and not motion: it misses
+ *        the motion of the twists in the two messages by more than kMaxPoseJump, or kMaxYawJump, plus the motion at
+ *        the larger of them.
  *
  * The second term lets any change of speed during a gap pass. A twist that is itself the pose difference (LISO) agrees
  * with every step, so such a source has to mark its new segments (startsNewSegment).
@@ -256,7 +253,7 @@ constexpr double kMaxYawJump = 0.349;  // rad
  * @param dt Time between them (s).
  * @param use DOFs [rx, ry, rz, tx, ty, tz] whose pose and twist are both fused; only these translations and the yaw
  *        are compared.
- * @param orientation The source's yaw is fused, i.e. its orientation is valid. Otherwise the direction of the step in
+ * @param orientation The source's yaw is fused, so its orientation is valid. Otherwise the direction of the step in
  *        the body frame is unknown and only its length is compared with the motion at the larger twist.
  */
 inline bool contradictsTwist(
@@ -281,16 +278,16 @@ inline bool contradictsTwist(
 }
 
 /**
- * @brief Whether an odometry message's twist is unset rather than measured: it is marked so (covariance[0] < 0), or
- *        every twist value and every covariance entry is exactly zero, from a source that has filled its twist
- *        covariance before.
+ * @brief Whether an odometry message's twist is unset rather than measured: covariance[0] < 0 marks it so, or every
+ *        twist value and every covariance entry is exactly zero, from a source that has filled its twist covariance
+ *        before.
  *
- * The all-zero rule is for front ends that leave the fields zero-initialised when they have no twist; fused, that zero
- * would pin the velocity at zero. A driver that never fills the covariance (e.g. F1TENTH wheel odometry) is not
- * affected: its zero twist is a measured standstill.
+ * The all-zero rule is for front ends that leave the fields zero-initialised when they have no twist. A driver that
+ * never fills the covariance, such as F1TENTH wheel odometry, is not affected: its zero twist is a measured
+ * standstill.
  *
  * @param twist [ang_x, ang_y, ang_z, lin_x, lin_y, lin_z]
- * @param covariance The message's twist covariance (ROS, row-major 6x6).
+ * @param covariance The message's twist covariance, ROS row-major 6x6.
  * @param covariance_seen The source has published a twist covariance with a non-zero entry before.
  */
 inline bool twistUnset(const gtsam::Vector6 & twist, const std::array<double, 36> & covariance, bool covariance_seen)
@@ -308,9 +305,9 @@ inline bool twistUnset(const gtsam::Vector6 & twist, const std::array<double, 36
  * @brief Standard deviations of a 3x3 covariance block, expressed in other axes (use_message_covariance).
  *
  * @param block Row-major 3x3 covariance in the message's axes.
- * @param R Rotation from the axes the EKF applies the noise in to the message's axes (cov_ekf = R^T * cov * R).
- * @param fallback Configured standard deviations, used for the whole block unless its diagonal is finite and > 0
- *        (ROS marks an unknown covariance with zeros or -1).
+ * @param R Rotation from the axes the EKF applies the noise in to the message's axes: cov_ekf = R^T * cov * R.
+ * @param fallback Configured standard deviations, used for the whole block unless its diagonal is finite and > 0.
+ *        ROS marks an unknown covariance with zeros or -1.
  */
 inline Eigen::Vector3d sigmasFromCovariance(
   const Eigen::Matrix3d & block, const Eigen::Matrix3d & R, const Eigen::Vector3d & fallback)
@@ -321,8 +318,8 @@ inline Eigen::Vector3d sigmasFromCovariance(
 }
 
 /**
- * @brief EKF noise [rx, ry, rz, tx, ty, tz] (standard deviations) from a ROS 6x6 covariance (row-major,
- *        [x, y, z, rot_x, rot_y, rot_z]), each 3x3 block rotated as in sigmasFromCovariance.
+ * @brief EKF standard deviations [rx, ry, rz, tx, ty, tz] from a ROS row-major 6x6 covariance
+ *        [x, y, z, rot_x, rot_y, rot_z], each 3x3 block rotated as in sigmasFromCovariance.
  */
 inline gtsam::Vector6 sigmasFromRosCovariance(
   const std::array<double, 36> & cov, const Eigen::Matrix3d & R, const gtsam::Vector6 & fallback)
@@ -335,7 +332,7 @@ inline gtsam::Vector6 sigmasFromRosCovariance(
 }
 
 /**
- * @brief Positive semi-definite part of a symmetric matrix (negative eigenvalues clamped to zero).
+ * @brief Positive semi-definite part of a symmetric matrix: negative eigenvalues clamped to zero.
  *
  * The growth of the EKF's pose covariance in one predict step can have negative directions, when the pose and velocity
  * errors are anti-correlated after an update.
@@ -352,9 +349,9 @@ inline gtsam::Matrix6 psdPart(const gtsam::Matrix6 & m)
  * @brief Convert the covariance of a pose given as a left perturbation, pose_true = Exp(xi) * pose with
  *        xi = [rot, trans] in the parent frame (GTSAM order), to the geometry_msgs/PoseWithCovariance convention.
  *
- * ROS: position error dp and rotation error dtheta about the fixed parent axes (R_true = Exp(dtheta) * R,
- * p_true = p + dp), row-major 6x6 in the order [x, y, z, rot_x, rot_y, rot_z]. Since Exp(xi) moves the pose's
- * position p by v + w x p: dtheta = w, dp = v - [p]x w.
+ * ROS: position error dp and rotation error dtheta about the fixed parent axes, R_true = Exp(dtheta) * R and
+ * p_true = p + dp, row-major 6x6 in the order [x, y, z, rot_x, rot_y, rot_z]. Exp(xi) moves the pose's position p by
+ * v + w x p, so dtheta = w and dp = v - [p]x w.
  */
 inline std::array<double, 36> leftCovarianceToRos(const gtsam::Matrix6 & left_cov, const gtsam::Pose3 & pose)
 {
@@ -378,9 +375,8 @@ struct VelocitySample
 };
 
 /**
- * @brief Velocity at time t, linearly interpolated from samples ordered by time (anything with .time and
- *        .velocity: VelocitySample, StateSnapshot).
- * @return false if t is outside the samples (nothing written).
+ * @brief Velocity at time t, linearly interpolated from samples ordered by time, anything with .time and .velocity.
+ * @return false, with nothing written, if t is outside the samples.
  */
 template <class Samples>
 bool interpolateVelocity(const Samples & samples, double t, gtsam::Vector6 & out)
@@ -401,11 +397,11 @@ bool interpolateVelocity(const Samples & samples, double t, gtsam::Vector6 & out
 
 /**
  * @brief Change of a velocity-like quantity from time t to now: now_value minus its value at t interpolated from
- *        samples ordered by time (anything with .time and .velocity).
+ *        samples ordered by time.
  *
- * @param max_linear_change Bound on the linear part (m/s): a larger change is a velocity reset or hold in between,
+ * @param max_linear_change Bound on the linear part (m/s). A larger change is a velocity reset or hold in between,
  *        not motion.
- * @return false (nothing written) if t is outside the samples or the change exceeds the bound.
+ * @return false, with nothing written, if t is outside the samples or the change exceeds the bound.
  */
 template <class Samples>
 bool motionChange(
