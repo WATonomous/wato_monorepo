@@ -373,8 +373,10 @@ private:
 
   std::atomic<bool> active_{false};
 
+  // Written by the LiDAR callback, read by the worker's pyramid build: both under lidar_tf_lock_.
   Eigen::Isometry3d T_base_lidar_ = Eigen::Isometry3d::Identity();
   bool has_lidar_tf_ = false;
+  std::mutex lidar_tf_lock_;
   Eigen::Matrix3d R_base_imu_ = Eigen::Matrix3d::Identity();
   Eigen::Matrix3d R_base_heading_ = Eigen::Matrix3d::Identity();  // base_link <- imu_heading_frame_
   bool has_imu_tf_ = false;

@@ -667,18 +667,27 @@ void BnbVoxelRelocalization::lidarCallback(const sensor_msgs::msg::PointCloud2::
     return;
   }
 
-  if (!has_lidar_tf_) {
+  bool has_lidar_tf = false;
+  Eigen::Isometry3d T_base_lidar = Eigen::Isometry3d::Identity();
+  {
+    std::lock_guard<std::mutex> lock(lidar_tf_lock_);
+    has_lidar_tf = has_lidar_tf_;
+    T_base_lidar = T_base_lidar_;
+  }
+  if (!has_lidar_tf) {
     try {
       auto tf_msg = tf_->lookupTransform(base_link_frame_, lidar_frame_, tf2::TimePointZero);
       const auto & t = tf_msg.transform.translation;
       const auto & r = tf_msg.transform.rotation;
-      T_base_lidar_ = Eigen::Isometry3d::Identity();
-      T_base_lidar_.translation() = Eigen::Vector3d(t.x, t.y, t.z);
-      T_base_lidar_.linear() = Eigen::Quaterniond(r.w, r.x, r.y, r.z).toRotationMatrix();
-      has_lidar_tf_ = true;
+      T_base_lidar = Eigen::Isometry3d::Identity();
+      T_base_lidar.translation() = Eigen::Vector3d(t.x, t.y, t.z);
+      T_base_lidar.linear() = Eigen::Quaterniond(r.w, r.x, r.y, r.z).toRotationMatrix();
     } catch (const tf2::TransformException &) {
       return;
     }
+    std::lock_guard<std::mutex> lock(lidar_tf_lock_);
+    T_base_lidar_ = T_base_lidar;
+    has_lidar_tf_ = true;
   }
 
   std::string cloud_error;
@@ -696,7 +705,7 @@ void BnbVoxelRelocalization::lidarCallback(const sensor_msgs::msg::PointCloud2::
 
   for (size_t i = 0; i < raw->size(); i++) {
     Eigen::Vector4d & pt = raw->point(i);
-    pt.head<3>() = T_base_lidar_ * pt.head<3>();
+    pt.head<3>() = T_base_lidar * pt.head<3>();
   }
 
   // Downsample only: one scan per search is used, and gicpPolish() computes the covariances. Few threads,
@@ -1017,9 +1026,15 @@ bool BnbVoxelRelocalization::buildPyramid()
   pyramid_.beginInsert(cfg);
 
   // Free-space rays start at the LiDAR, or at free_ray_origin_height_ before its TF has resolved.
-  const bool origin_from_tf = has_lidar_tf_;
+  bool origin_from_tf = false;
+  Eigen::Vector3d lidar_offset_body = Eigen::Vector3d::Zero();
+  {
+    std::lock_guard<std::mutex> lock(lidar_tf_lock_);
+    origin_from_tf = has_lidar_tf_;
+    lidar_offset_body = T_base_lidar_.translation();
+  }
   const Eigen::Vector3d sensor_offset_body =
-    origin_from_tf ? T_base_lidar_.translation() : Eigen::Vector3d(0.0, 0.0, free_ray_origin_height_);
+    origin_from_tf ? lidar_offset_body : Eigen::Vector3d(0.0, 0.0, free_ray_origin_height_);
   if (build_free_space_this_run_) {
     RCLCPP_INFO(
       node_->get_logger(),
