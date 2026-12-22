@@ -32,8 +32,6 @@ namespace eidos
 namespace
 {
 
-// ---- UTM projection ----
-
 TEST(Utm, MeridianArcReference)
 {
   // On the central meridian the northing is k0 * meridian arc; the WGS84 arc to 45 deg is
@@ -149,8 +147,6 @@ TEST(Utm, GridConvergenceMatchesProjection)
   EXPECT_DOUBLE_EQ(utmGridConvergence(10.0, -81.0, 17), 0.0);  // on the central meridian
 }
 
-// ---- utm->map anchoring ----
-
 // Synthetic world: the map frame is the x0 frame, whose x axis points at ENU heading theta0. The
 // UTM of a map point p is Rz(theta0) p + t0.
 struct SyntheticWorld
@@ -243,8 +239,6 @@ TEST(GpsUtils, UtmToMapIgnoresNaNAltitude)
   EXPECT_FALSE(std::isfinite(p.z()));
 }
 
-// ---- lever arm ----
-
 TEST(GpsUtils, LeverArmFactorJacobianMatchesNumerical)
 {
   auto model = gtsam::noiseModel::Isotropic::Sigma(3, 1.0);
@@ -292,8 +286,6 @@ TEST(GpsUtils, LeverArmOutAndBackHasNoResidual)
   }
 }
 
-// ---- innovation gate ----
-
 TEST(GpsUtils, InnovationGateSeparatesJumpFromDrift)
 {
   const double gate = 13.8;  // chi2, 2 DOF, 99.9 %
@@ -322,8 +314,6 @@ TEST(GpsUtils, ImuHeadingSeedRecoversMapHeading)
     EXPECT_NEAR(wrapAngle(wrapAngle(w.enuHeading(x) - anchor.yaw) - map_heading), 0.0, 1e-9);
   }
 }
-
-// ---- relocalization candidates ----
 
 TEST(GpsUtils, CandidatesIgnoreGpsAltitude)
 {

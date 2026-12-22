@@ -48,20 +48,18 @@ namespace eidos
 class GpsFactorTest;
 
 /**
- * @brief GPS factor plugin (latching, unary GPSFactor).
+ * @brief GPS factor plugin: unary GPS factors on states created by other plugins.
  *
  * Each NavSatFix is converted to the anchor's local frame (gps_utils.hpp: the UTM grid, or a tangent
  * plane in true metres), mapped into the map frame through the anchor, and matched to a new state in
- * latchFactor().
+ * latchFactor(). GPS never creates states.
  *
  * Publishes utm->map on a transient-local topic whenever the anchor is set; eidos_transform puts it
  * on TF.
  *
- * GPS never creates its own states in the graph.
- *
  * Optional tracking-consistency check (consistency.pose_topic, for localization, where no GPS factor
- * enters the graph): the tracked pose is compared with the fixes; trackingLost() reports a lasting
- * disagreement and the node relocalizes.
+ * enters the graph): trackingLost() reports a lasting disagreement between the tracked pose and the
+ * fixes, and the node relocalizes.
  */
 class GpsFactor : public FactorPlugin
 {
@@ -69,7 +67,6 @@ public:
   GpsFactor() = default;
   ~GpsFactor() override = default;
 
-  /// @brief Declare ROS parameters, create GPS/IMU subscriptions and UTM publisher.
   void onInitialize() override;
 
   /// @brief Enable processing and publish the utm->map offset if the map already has one.
@@ -78,7 +75,7 @@ public:
   /// @brief Stop processing and forget the session's offset, fixes and pending factors.
   void deactivate() override;
 
-  /// @brief Release the GPS and IMU subscriptions before EidosNode destroys the plugin.
+  /// @brief Release the subscriptions before EidosNode destroys the plugin.
   void onCleanup() override;
 
   /**
@@ -92,8 +89,8 @@ public:
   /**
    * @brief Match a buffered GPS fix to a newly created state.
    *
-   * Only validates and records the fix. The factor is built in onOptimizationComplete(), from the
-   * state's optimized pose, and delivered by produceFactor() on the next tick.
+   * Only validates and records the fix. onOptimizationComplete() builds the factor from the state's
+   * optimized pose, and produceFactor() delivers it on the next tick.
    *
    * @param ctx Key and timestamp of the new state, and the variance of its link if that is loose.
    * @return Always empty.
@@ -107,8 +104,8 @@ public:
   void onOptimizationComplete(const gtsam::Values & values, bool graph_corrected) override;
 
   /**
-   * @brief Deliver GPS factors built after the previous optimization (timestamp-less, correction).
-   * @return Factors on existing states, or empty.
+   * @brief Deliver the GPS factors built after the previous optimization.
+   * @return Correction factors on existing states, without a timestamp, or empty.
    */
   StampedFactorResult produceFactor(gtsam::Key key, double timestamp) override;
 
@@ -121,26 +118,18 @@ public:
    */
   bool readyForLatch(double timestamp) const override;
 
-  /// @brief The consistency check's verdict: a reason once the tracked pose has disagreed with GPS over
-  ///        consistency.lost_distance of driving.
+  /// @brief A reason once the tracked pose has disagreed with GPS over consistency.lost_distance of
+  ///        driving.
   std::optional<std::string> trackingLost() const override;
 
 private:
-  friend class GpsFactorTest;  // the tests drive the callbacks directly
+  friend class GpsFactorTest;
 
   static constexpr double kGpsTimeWindow = 0.2;  ///< max |fix stamp - state or pose stamp| of a match (s)
-  static constexpr double kRefineOutlierChi2 = 13.8;  ///< 2-DOF 99.9 %: used when innovation_gate is off
+  static constexpr double kRefineOutlierChi2 = 13.8;  ///< 2-DOF 99.9 %, when innovation_gate is off
 
-  /**
-   * @brief Buffer incoming GPS fixes for later consumption by latchFactor().
-   * @param msg Incoming NavSatFix message.
-   */
   void gpsCallback(const sensor_msgs::msg::NavSatFix::SharedPtr msg);
 
-  /**
-   * @brief Track IMU heading for initial GPS-to-map orientation alignment.
-   * @param msg Incoming IMU message.
-   */
   void imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg);
 
   /**
@@ -151,12 +140,12 @@ private:
    */
   bool imuYawAt(double timestamp, double & yaw);
 
-  /// @brief Publish the utm->map transform (utm_anchor_) on a topic for eidos_transform to consume.
+  /// @brief Publish utm_anchor_ as utm->map for eidos_transform.
   void publishUtmToMap();
 
   /**
-   * @brief Publish the marker "no utm->map" (child_frame_id empty, NaN transform) if an earlier
-   *        transform may still be latched, so that eidos_transform drops it. Caller holds gps_lock_.
+   * @brief If an earlier utm->map may still be latched, publish the marker "no utm->map"
+   *        (child_frame_id empty, NaN transform) so that eidos_transform drops it. Caller holds gps_lock_.
    */
   void invalidateUtmToMap();
 
@@ -167,10 +156,9 @@ private:
   void consistencyPoseCallback(const nav_msgs::msg::Odometry::SharedPtr msg);
 
   /**
-   * @brief Learn or clear the GPS bias from one consistency check (see gps_bias_).
-   * @param offset This check's offset (fix minus tracked antenna, map frame).
-   * @param raw_disagrees The check disagrees with GPS itself.
-   * @note Caller must hold gps_lock_.
+   * @brief Learn or clear the GPS bias from one consistency check (see gps_bias_). Caller holds gps_lock_.
+   * @param offset Fix minus tracked antenna (map frame).
+   * @param raw_disagrees The check disagrees with the raw fix.
    */
   void learnGpsBias(const Eigen::Vector2d & offset, bool raw_disagrees);
 
@@ -180,16 +168,12 @@ private:
   /// @brief Clear queued fixes, pending factors, the gate state and the offset. Caller holds gps_lock_.
   void resetSession();
 
-  /**
-   * @brief Load the prior map's anchor (storedGpsAnchor()).
-   * @return False if there is no finite stored anchor. Caller holds gps_lock_.
-   */
+  /// @brief Load the prior map's anchor. False if it has no finite one. Caller holds gps_lock_.
   bool loadStoredOffset();
 
   /**
    * @brief Take the queued fix nearest to a state's time, and drop it and the older ones from the queue.
-   * @return std::nullopt if there is none within kGpsTimeWindow.
-   * @note Caller must hold gps_lock_.
+   * @return std::nullopt if there is none within kGpsTimeWindow. Caller holds gps_lock_.
    */
   std::optional<sensor_msgs::msg::NavSatFix> takeFixFor(double timestamp);
 
@@ -215,7 +199,7 @@ private:
     double loose_link_variance = 0.0;  ///< LatchContext::loose_link_variance
   };
 
-  /// @brief A fix expressed against its state: everything needed to add its factor later.
+  /// @brief A fix expressed against its state, with everything needed to add its factor.
   struct GpsMeasurement
   {
     gtsam::Key key = 0;
@@ -232,35 +216,27 @@ private:
    * @param fix_frame The NavSatFix header.frame_id (used when gps_frame is empty).
    * @return Zero if the frame is empty or base_link; the TF translation once it resolves. Without
    *         the TF: std::nullopt when gps_frame is set (the fix must not be used yet), zero when
-   *         the frame came from the message (warns, retries next fix).
-   * @note Caller must hold gps_lock_.
+   *         the frame came from the message (warns, retries next fix). Caller holds gps_lock_.
    */
   std::optional<Eigen::Vector3d> leverArm(const std::string & fix_frame);
 
-  /**
-   * @brief Throttled WARN with the reasons if fixes arrive but many states in a row got no usable one.
-   * @note Caller must hold gps_lock_.
-   */
+  /// @brief Throttled WARN with the reasons if many states in a row got no usable fix. Caller holds gps_lock_.
   void warnUnusableFixes();
 
-  /**
-   * @brief Add the factor and the stored data of a fix that passed the gates, and restart the gate.
-   * @note Caller must hold gps_lock_.
-   */
+  /// @brief Add the factor and stored data of a fix that passed the gates. Caller holds gps_lock_.
   void acceptFix(const GpsMeasurement & m);
 
   /**
    * @brief Record a fix the innovation gate rejected. Re-acquire GPS once the streak of rejected fixes
    *        covers innovation_reacquire_distance and agrees with the odometry up to a rigid motion.
-   * @note Caller must hold gps_lock_.
+   *        Caller holds gps_lock_.
    */
   void onGateRejected(const GpsMeasurement & m, double innovation, double chi2);
 
   /**
-   * @brief End the rejection streak if the car drove a long way without a fix (an outage): the old
-   *        rejected fixes are dropped and the held drift allowance grows by the gap.
+   * @brief After an outage (a long drive without a fix), drop the rejected fixes and grow the held drift
+   *        allowance by the gap. Caller holds gps_lock_.
    * @param gap Path driven since the previous usable fix, including those min_radius skipped (m).
-   * @note Caller must hold gps_lock_.
    */
   void endRejectionStreakAfterGap(double gap);
 
@@ -271,9 +247,8 @@ private:
    * @brief Whether this fix confirms the states after a loose link (a state placed at a guess).
    *
    * True once kLooseLinkFixes fixes in a row pass the innovation gate, widened by the links' variance,
-   * and agree on one offset. That fix is then used whatever min_radius says. Must be called for every
-   * fix, because it also updates last_fix_passed_.
-   * @note Caller must hold gps_lock_.
+   * and agree on one offset. That fix is then used whatever min_radius says. Call it for every fix: it
+   * also updates last_fix_passed_. Caller holds gps_lock_.
    */
   bool confirmsLooseLink(const GpsMeasurement & m);
 
@@ -281,15 +256,14 @@ private:
    * @brief Record an accepted fix whose height the height gate dropped.
    * @return True once the streak of such fixes covers innovation_reacquire_distance and their height
    *         offsets agree: the height is then used, and later ones up to that offset too, until one
-   *         passes the gate again.
-   * @note Caller must hold gps_lock_.
+   *         passes the gate again. Caller holds gps_lock_.
    */
   bool onHeightGated(const GpsMeasurement & m, double dz, double variance);
 
   /**
-   * @brief Build the GPS factor for a fix at the state's optimized pose (anchoring first if needed).
+   * @brief Build the GPS factor for a fix at the state's optimized pose, anchoring first if needed.
+   *        Caller holds gps_lock_.
    * @param values Optimized values (all states), for the anchor fit.
-   * @note Caller must hold gps_lock_.
    */
   void processFix(const PendingFix & fix, const gtsam::Pose3 & T_map_base, const gtsam::Values & values);
 
@@ -299,14 +273,13 @@ private:
    *        states' optimized track.
    * @param local_pos The fix in the anchor's local frame (east, north, up).
    * @param values Optimized values, for the states' current positions.
-   * @return True once the anchor is final, false while still collecting.
-   * @note Caller must hold gps_lock_.
+   * @return True once the anchor is final, false while still collecting. Caller holds gps_lock_.
    */
   bool refineAnchor(const PendingFix & fix, const Eigen::Vector3d & local_pos, const gtsam::Values & values);
 
   /**
-   * @brief The graph agrees with GPS here (a fix was accepted, or an anchor made): the path, the
-   *        rejection streak and the loose links start over. Caller must hold gps_lock_.
+   * @brief Restart the path, the rejection streak and the loose links after an accepted fix or a new
+   *        anchor. Caller holds gps_lock_.
    */
   void restartGate();
 
@@ -319,32 +292,22 @@ private:
   /// @brief The UTM-grid anchor matching an ENU anchor at its origin (anchor_frame_, utm_zone_ set).
   GpsAnchor utmApproximationOf(const GpsAnchor & enu_anchor) const;
 
-  /**
-   * @brief Make the anchor that maps this fix onto the given state.
-   * @return False if the anchor is not finite.
-   * @note Caller must hold gps_lock_.
-   */
+  /// @brief Make the anchor that maps this fix onto the given state. False if it is not finite. Caller holds gps_lock_.
   bool anchorAt(const PendingFix & fix, const UtmCoordinate & utm, const gtsam::Pose3 & T_map_base);
 
-  /**
-   * @brief A fix in the anchor's local frame (ENU, or the UTM grid: then @p utm itself).
-   * @note Caller must hold gps_lock_; the anchor frame must be set.
-   */
+  /// @brief A fix in the anchor's local frame (ENU, or @p utm itself for the UTM grid). Caller holds
+  ///        gps_lock_; the anchor frame must be set.
   Eigen::Vector3d localPosition(const PendingFix & fix, const UtmCoordinate & utm) const;
 
-  /**
-   * @brief Project a fix to UTM, in the map's zone and hemisphere once those are known.
-   * @note Caller must hold gps_lock_.
-   */
+  /// @brief Project a fix to UTM, in the map's zone and hemisphere once those are known. Caller holds gps_lock_.
   UtmCoordinate projectFix(double lat_deg, double lon_deg, double alt);
 
-  // Subscriptions + publishers
   rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr gps_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp_lifecycle::LifecyclePublisher<geometry_msgs::msg::PoseStamped>::SharedPtr utm_pub_;
   rclcpp_lifecycle::LifecyclePublisher<geometry_msgs::msg::TransformStamped>::SharedPtr utm_to_map_pub_;
 
-  // GPS queue (bounded by time: kGpsQueueSeconds behind the newest fix)
+  // kGpsQueueSeconds behind the newest fix
   std::deque<sensor_msgs::msg::NavSatFix> gps_queue_;
   double queue_trimmed_until_ = 0.0;  ///< stamp of the newest fix the time bound dropped unused
   bool queue_trimmed_ = false;
@@ -352,11 +315,11 @@ private:
   double last_fix_stamp_ = 0.0;  ///< header stamp of the newest fix received (readyForLatch), under gps_lock_
   bool has_fix_stamp_ = false;
 
-  // States latched since the last optimization, and factors for the next tick (under gps_lock_)
+  // Under gps_lock_.
   std::vector<LatchedState> latched_;
   std::vector<gtsam::NonlinearFactor::shared_ptr> ready_factors_;
 
-  // States since the last usable fix whose queued fixes were refused, by reason (under gps_lock_)
+  // States since the last usable fix whose fixes were refused, by reason. Under gps_lock_.
   struct UnusableFixes
   {
     size_t no_match = 0;  ///< no fix within kGpsTimeWindow of the state, with fixes queued
@@ -368,20 +331,19 @@ private:
 
   UnusableFixes unusable_;
 
-  // Innovation gate and min_radius (under gps_lock_): whether a fix was accepted (or a provisional anchor
-  // made) this session, the path driven since, and the current streak of rejected fixes
-  bool has_last_gps_ = false;
+  // Innovation gate and min_radius, under gps_lock_.
+  bool has_last_gps_ = false;  ///< a fix was accepted or a provisional anchor made this session
   Eigen::Vector2d path_pos_ = Eigen::Vector2d::Zero();
   bool has_path_pos_ = false;
   double path_since_accept_ = 0.0;
   std::deque<GpsMeasurement> rejected_;
   // While the gate rejects, its drift allowance is held at the path of the streak's first fix, so that a
   // long burst of consistent outliers cannot open the gate by the driving it lasts. Grows by the length
-  // of an outage, follows the re-acquisition window when that slides, cleared by an accepted fix.
+  // of an outage, follows the re-acquisition window when that slides; an accepted fix clears it.
   std::optional<double> gate_path_hold_;
 
   // Loose links since the last accepted fix: their summed translation variance (m^2), and the fixes in a
-  // row that pass the gate widened by it (under gps_lock_)
+  // row that pass the gate widened by it. Under gps_lock_.
   struct LooseLinkFix
   {
     Eigen::Vector2d innovation = Eigen::Vector2d::Zero();
@@ -390,12 +352,11 @@ private:
 
   double loose_variance_ = 0.0;
   std::deque<LooseLinkFix> loose_fixes_;
-  // The last usable fix passed the (widened) gate, or an outage followed it. If not, GPS was already off
-  // when the next loose link comes.
+  // The last usable fix passed the widened gate, or an outage followed it.
   bool last_fix_passed_ = true;
 
-  // Height gate (under gps_lock_): the path of the states this session, the streak of accepted fixes whose
-  // height was dropped, and the height offset re-acquired from such a streak
+  // Height gate, under gps_lock_: the path of the states this session, the streak of accepted fixes whose
+  // height was dropped, and the height offset re-acquired from such a streak.
   struct HeightGated
   {
     double odometer = 0.0;  ///< odometer_ at the fix (m)
@@ -408,11 +369,11 @@ private:
   std::deque<HeightGated> height_gated_;
   std::optional<double> height_offset_;
   std::atomic<bool> active_{false};
-  /// Subscribers may hold a utm->map from before this session, possibly from an earlier instance of the
-  /// plugin (hence initially true). Under gps_lock_.
+  /// Subscribers may hold a utm->map from before this session, also from an earlier instance of the
+  /// plugin. Under gps_lock_.
   bool utm_to_map_may_be_latched_ = true;
 
-  // Tracking-consistency check (consistency.*), under gps_lock_
+  // Tracking-consistency check (consistency.*), under gps_lock_.
   struct ConsistencyFix
   {
     double stamp = 0.0;
@@ -436,10 +397,10 @@ private:
   GpsDisagreementStreak disagreement_;
   double last_deviation_ = 0.0;  ///< horizontal distance of the latest check (m)
   double last_deviation_chi2_ = 0.0;
-  // GPS bias: a lost report keeps the streak's mean offset (tracked antenna -> fix). If the first checks
+  // GPS bias: a lost report keeps the streak's mean offset (tracked antenna to fix). If the first checks
   // after the relocalization show the same offset, the prior map confirmed the tracked pose, so GPS is
-  // off: later checks disagree only when off both from GPS and from GPS minus that bias. Kept by
-  // resetSession() (a relocalization is a new session), cleared by activate() and deactivate().
+  // off: later checks disagree only when off both from GPS and from GPS minus that bias. resetSession()
+  // keeps it (a relocalization is a new session); activate() and deactivate() clear it.
   Eigen::Vector2d streak_offset_sum_ = Eigen::Vector2d::Zero();  ///< sum of the streak's offsets
   size_t streak_offset_n_ = 0;
   std::optional<Eigen::Vector2d> reported_offset_;  ///< mean offset when this session reported lost
@@ -449,7 +410,6 @@ private:
   std::optional<Eigen::Vector2d> gps_bias_;  ///< learned GPS bias (map frame, m)
   std::optional<double> bias_agree_since_;  ///< path where checks started agreeing with raw GPS again
 
-  // IMU heading
   std::mutex imu_orientation_lock_;
   double latest_imu_yaw_ = 0.0;
   std::deque<std::pair<double, double>> imu_yaw_history_;  ///< (header stamp, base yaw in ENU)
@@ -457,22 +417,22 @@ private:
   Eigen::Matrix3d R_base_imu_ = Eigen::Matrix3d::Identity();
   bool has_imu_tf_ = false;
 
-  // Anchor: fix (local frame) -> map, under gps_lock_
+  // Anchor, under gps_lock_.
   bool offset_initialized_ = false;
   bool anchor_has_elevation_ = true;  ///< false: a loaded anchor whose map z is not tied to GPS altitude
   GpsAnchorFrame anchor_frame_;  ///< local frame of the fixes (ENU at the anchoring fix, or the UTM grid)
   GpsAnchor anchor_;  ///< local frame -> map: the GPS factors' measurements
   /// UTM grid -> map (gps_factor/utm_to_map, the utm->map TF): anchor_ itself for the UTM grid, its
-  /// approximation at the origin (utmApproximation()) for ENU
+  /// approximation at the origin (utmApproximationOf()) for ENU
   GpsAnchor utm_anchor_;
   /// Lever arm the anchor was made with (gps_factor/anchor_lever; zero if the map stores none). Every fix
-  /// is applied with it, so that the factors agree with the anchor.
+  /// uses it, so that the factors agree with the anchor.
   Eigen::Vector3d anchor_lever_ = Eigen::Vector3d::Zero();
   bool lever_mismatch_warned_ = false;
   int utm_zone_ = 0;
   bool utm_is_north_ = true;
 
-  // Anchor fit to the GPS track (anchor_refine_distance), under gps_lock_
+  // Anchor fit (anchor_refine_distance), under gps_lock_.
   struct RefineSample
   {
     gtsam::Key key = 0;
@@ -484,19 +444,17 @@ private:
   bool refine_pending_ = false;  ///< the anchor is provisional (first fix, IMU heading): not fitted yet
   std::deque<RefineSample> refine_samples_;
 
-  // Frame names
   std::string map_frame_ = "map";
   std::string utm_frame_ = "utm";
   std::string base_link_frame_ = "base_link";
   std::string imu_frame_ = "imu_link";
   std::string gps_frame_;  ///< Frame of the fix position; empty = NavSatFix header.frame_id
 
-  // GPS antenna lever arm (base_link -> gps frame translation), resolved once per frame
+  // base_link -> gps frame translation, resolved once per frame
   Eigen::Vector3d lever_ = Eigen::Vector3d::Zero();
   std::string lever_frame_;
   bool has_lever_ = false;
 
-  // Parameters
   double max_cov_ = 2.0;
   double min_radius_ = 5.0;  ///< Path driven between two GPS factors (m)
   bool use_elevation_ = false;

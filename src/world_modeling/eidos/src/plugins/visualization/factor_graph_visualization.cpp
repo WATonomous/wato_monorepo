@@ -141,7 +141,6 @@ visualization_msgs::msg::MarkerArray FactorGraphVisualization::buildMarkers(
     }
   }
 
-  // States drawn this render: all of them, or those within the window around the newest state.
   std::unordered_set<gtsam::Key> drawn;
   if (params.windowed && have_newest) {
     const gtsam::Point3 center = positions.at(newest);
@@ -184,7 +183,6 @@ visualization_msgs::msg::MarkerArray FactorGraphVisualization::buildMarkers(
   visualization_msgs::msg::MarkerArray markers;
   std::vector<visualization_msgs::msg::Marker> labels;
 
-  // State spheres, colored by owner plugin.
   std::vector<gtsam::Key> drawn_sorted(drawn.begin(), drawn.end());
   std::sort(drawn_sorted.begin(), drawn_sorted.end());
   for (std::size_t first = 0; first < drawn_sorted.size();) {
@@ -218,7 +216,6 @@ visualization_msgs::msg::MarkerArray FactorGraphVisualization::buildMarkers(
     markers.markers.push_back(std::move(states));
   }
 
-  // GPS-constrained states: larger magenta spheres, in lists of chunk_size.
   std::vector<gtsam::Key> gps_drawn;
   for (gtsam::Key key : gps_keys) {
     if (drawn.count(key)) gps_drawn.push_back(key);
@@ -332,7 +329,6 @@ visualization_msgs::msg::MarkerArray FactorGraphVisualization::MarkerDiff::updat
   std::map<std::pair<std::string, int32_t>, visualization_msgs::msg::Marker> now;
 
   if (refresh) {
-    // Clears whatever the viewer still shows.
     visualization_msgs::msg::Marker delete_all;
     delete_all.action = visualization_msgs::msg::Marker::DELETEALL;
     out.markers.push_back(delete_all);
@@ -374,8 +370,8 @@ void FactorGraphVisualization::render(const gtsam::Values & optimized_values)
     last_subscription_count_ = 0;
   }
 
-  // Nothing to do without subscribers. A subscriber that joins gets the whole graph: the refresh stays
-  // pending until a publish, so a throttled render does not lose it.
+  // A subscriber that joins gets the whole graph: the refresh stays pending until a publish, so a throttled
+  // render does not lose it.
   const std::size_t subscriptions = pub_->get_subscription_count();
   if (subscriptions > last_subscription_count_) refresh_pending_ = true;
   last_subscription_count_ = subscriptions;

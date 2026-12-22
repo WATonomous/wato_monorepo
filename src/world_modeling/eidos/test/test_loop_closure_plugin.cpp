@@ -495,10 +495,6 @@ TEST_F(LoopClosurePluginTest, ParametersSurviveRecreationAndNoiseIsValidated)
     plugin.initialize(kName, bad, nullptr, nullptr, &map_manager, &estimator_pose, &state), std::invalid_argument);
 }
 
-// ---------------------------------------------------------------------------
-// Flat 2D-scan clouds go through scan-pair verification
-// ---------------------------------------------------------------------------
-
 namespace
 {
 

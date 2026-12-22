@@ -91,10 +91,9 @@ struct CandidateStats
  * that drives forward has to turn. If its headings stayed within an arc of width w, the
  * displacement is at least path x cos(w / 2), so a return to within search_radius after
  * 2 x search_radius of travel needs w >= 120 deg (180 deg for long loops). A "return" whose
- * headings span less than min_heading_span_deg is the odometry sliding back along a corridor while
- * the vehicle drove straight on, and GICP would confirm it because the corridor looks the same.
+ * headings span less than min_heading_span_deg is the odometry sliding back along a corridor.
  * Platforms that come back by reversing or moving sideways set it to 0.
- * @param stats Optional: counts per gate (for the log).
+ * @param stats Optional: counts per gate, for the log.
  * @return Index into entries, or -1 if no keyframe qualifies. Ties go to the lower index.
  */
 inline int selectCandidate(
@@ -153,10 +152,8 @@ inline int selectCandidate(
 /**
  * @brief Rate limit of accepted loop closures along the travelled path.
  *
- * Consecutive keyframes of a revisit see almost the same scene and are matched against almost the
- * same candidate submap, so their closures are strongly correlated; adding one per keyframe
- * over-counts the lap-to-lap information and lets a consistent misalignment pile up. A source
- * closer than min_spacing (path) to the source of the last accepted closure is not registered.
+ * Closures of consecutive keyframes of a revisit are strongly correlated. A source closer than
+ * min_spacing (path) to the source of the last accepted closure is not registered.
  */
 class ClosureSpacing
 {
@@ -270,9 +267,8 @@ struct TargetGates
  *
  * Walks outward from the candidate in creation order, alternating forward and backward, and ends
  * a direction at the first keyframe that is further than submap_radius from the candidate, or
- * within search_time_diff or search_path_diff of the source, or is the source. A walk over the
- * graph's edges could cross an earlier loop closure into the source's own lap; the target would then
- * contain keyframes placed by the drifted estimate that the closure is meant to correct.
+ * within search_time_diff or search_path_diff of the source, or is the source. Not a walk over the
+ * graph's edges: that could cross an earlier loop closure into the source's own lap.
  * @return Indices into entries, candidate first; empty if the candidate itself fails the gates.
  */
 inline std::vector<size_t> collectTarget(
@@ -403,9 +399,9 @@ inline double weakestTranslationInformation(const Eigen::Matrix<double, 6, 6> & 
  * @brief Information of the weakest translation direction in fully facing points.
  *
  * weakestTranslationEigenvalue() / kFacingPointInformation: how many points whose surface faces
- * the weakest direction head-on would give the same information. Unlike the per-inlier value it
- * does not shrink the requirement on sparse scans, where one stray point facing a corridor's axis
- * (a door edge, a leg) lifts the per-inlier value above any useful threshold.
+ * the weakest direction head-on would give the same information. On sparse scans one stray point
+ * facing a corridor's axis (a door edge, a leg) lifts the per-inlier value above any useful
+ * threshold; this count does not shrink with the scan size.
  */
 inline double constrainingPoints(const Eigen::Matrix<double, 6, 6> & H)
 {
@@ -455,15 +451,12 @@ inline const char * rejectReason(const AcceptanceMetrics & m, const AcceptanceGa
   return nullptr;
 }
 
-// ---------------------------------------------------------------------------
-// Scan-pair verification (flat 2D-scan clouds)
-//
-// Against a submap of many keyframes, almost every source point finds a neighbour anywhere along a
-// corridor, so GICP confirms a guess that is metres off. One scan overlaps one other scan tightly only
-// when both were taken from nearly the same pose. So the source is registered against every target
-// keyframe alone, from the odometry guess and from "the source is at this keyframe". The closure goes
-// to the keyframe with the highest tight overlap, unless a keyframe far from it matches about as well.
-// ---------------------------------------------------------------------------
+// Scan-pair verification of flat 2D-scan clouds. Against a submap of many keyframes, almost every source
+// point finds a neighbour anywhere along a corridor, so GICP confirms a guess that is metres off. One scan
+// overlaps one other scan tightly only when both were taken from nearly the same pose. So the source is
+// registered against every target keyframe alone, from the odometry guess and from "the source is at this
+// keyframe". The closure goes to the keyframe with the highest tight overlap, unless a keyframe far from it
+// matches about as well.
 
 /// Settings of one scan-pair registration.
 struct ScanPairSettings
@@ -606,12 +599,12 @@ inline const char * scanPairRejectReason(
  * @brief Translation covariance of a closure, inflated along directions few points constrain.
  *
  * The eigen-directions of translationInformation(H) (source frame) with f facing points
- * (eigenvalue / kFacingPointInformation) get variance x min(max_scale, max(1, reference_points / f)):
- * sigma grows by sqrt(reference_points / f) where the scans constrain the closure weakly (along a
- * corridor) instead of the closure being dropped. Returned in the factor's frame, the target keyframe
- * (directions turned by R_target_source; a translation-only perturbation of T_target_source maps to the
- * BetweenFactor error without rotation coupling). Equals diag(base_variances) when every direction has
- * reference_points or more, or reference_points <= 0.
+ * (eigenvalue / kFacingPointInformation) get variance x min(max_scale, max(1, reference_points / f)),
+ * so a closure weakly constrained along a corridor gets a wider sigma instead of being dropped.
+ * Returned in the factor's frame, the target keyframe (directions turned by R_target_source; a
+ * translation-only perturbation of T_target_source maps to the BetweenFactor error without rotation
+ * coupling). Equals diag(base_variances) when every direction has reference_points or more, or
+ * reference_points <= 0.
  * @param base_variances Configured translation variances (x, y, z) in the factor frame.
  * @param scales Optional: the variance factor of each eigen-direction, weakest first.
  */
@@ -710,7 +703,7 @@ public:
   Outcome offer(const PairRecord & record, Payload payload, bool alone, const PoseLookup & graph)
   {
     Outcome out;
-    // Records that cannot pair with this source or any later one.
+    // Drop records that cannot pair with this source or any later one.
     while (!recent_.empty() && (recent_.front().record.epoch != record.epoch ||
                                 recent_.front().record.source_index + window_ < record.source_index))
     {

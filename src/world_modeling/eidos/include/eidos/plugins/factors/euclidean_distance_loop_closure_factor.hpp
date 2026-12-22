@@ -42,7 +42,7 @@ namespace eidos
 {
 
 /**
- * @brief Loop closure via euclidean-distance candidate search + GICP.
+ * @brief Loop closure by euclidean-distance candidate search and GICP.
  *
  * - Search (SLAM thread, onOptimizationComplete): every keyframe latched in this tick is tested against
  *   the keyframes of the current graph. A hit becomes a job that holds the keys, poses and initial guess,
@@ -68,7 +68,6 @@ public:
   /// @brief Stop and join the background worker.
   ~EuclideanDistanceLoopClosureFactor() override;
 
-  /// @brief Declare ROS parameters for search radius, GICP settings, etc.
   void onInitialize() override;
 
   /// @brief Enable loop closure detection and start the worker.
@@ -77,7 +76,7 @@ public:
   /// @brief Disable loop closure detection, join the worker and drop queued work and results.
   void deactivate() override;
 
-  /// @brief Join the worker and drop queued work (before the plugin is destroyed).
+  /// @brief Join the worker and drop queued work before the plugin is destroyed.
   void onCleanup() override;
 
   /**
@@ -279,7 +278,6 @@ private:
   std::thread worker_;
   std::atomic<bool> active_{false};
 
-  // Parameters
   double search_radius_ = 15.0;
   double search_time_diff_ = 30.0;
   double search_path_diff_ = -1.0;  ///< min travelled path source-candidate (m); < 0: 2 x search_radius
@@ -312,7 +310,6 @@ private:
   bool deterministic_ = false;  ///< register inline on the SLAM thread, single-threaded
   double flush_timeout_ = 5.0;  ///< longest wait of flush() (s); 0 = no wait
   std::string covariance_model_ = "auto";  ///< auto | 3d | planar point covariances for GICP
-  // Scan-pair verification (flat clouds)
   std::string scan_pair_verification_ = "auto";  ///< auto (flat clouds) | on | off
   double min_scan_overlap_ = 0.85;  ///< min tight overlap with the chosen keyframe scan
   double confirmed_scan_overlap_ = 0.90;  ///< below: needs an agreeing neighbour; <= min_scan_overlap: never

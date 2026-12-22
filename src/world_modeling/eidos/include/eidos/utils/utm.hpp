@@ -163,7 +163,6 @@ inline UtmCoordinate latLonToUtm(double lat_deg, double lon_deg, double alt, int
   constexpr double deg2rad = M_PI / 180.0;
 
   double lat_rad = lat_deg * deg2rad;
-  // Longitude relative to the zone's central meridian, wrapped to [-180, 180)
   double dlon_rad = normalizeLongitude(lon_deg - utmCentralMeridian(zone)) * deg2rad;
 
   double sin_lat = std::sin(lat_rad);
@@ -205,7 +204,7 @@ inline UtmCoordinate latLonToUtm(double lat_deg, double lon_deg, double alt, int
  * @brief Convert WGS84 lat/lon/alt to UTM coordinates.
  *
  * Standard Transverse Mercator projection using WGS84 ellipsoid constants.
- * Zone is auto-determined from longitude and the hemisphere from the latitude sign, so two
+ * The zone follows from the longitude and the hemisphere from the latitude sign, so two
  * fixes on either side of a zone border or the equator land in different frames. Code that
  * keeps a map frame should use the overload with an explicit zone and hemisphere.
  *

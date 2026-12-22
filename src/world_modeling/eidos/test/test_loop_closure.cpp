@@ -33,10 +33,6 @@ namespace lc = eidos::loop_closure;
 namespace
 {
 
-// ---------------------------------------------------------------------------
-// Synthetic flat (2D-scan) worlds
-// ---------------------------------------------------------------------------
-
 struct Segment
 {
   Eigen::Vector2d a, b;
@@ -113,10 +109,6 @@ small_gicp::RegistrationResult align(const Prepared & target, const Prepared & s
 }
 
 }  // namespace
-
-// ---------------------------------------------------------------------------
-// Covariance model for flat scans
-// ---------------------------------------------------------------------------
 
 TEST(LoopClosurePlanar, OutOfPlaneRmsSeparatesFlatFrom3D)
 {
@@ -216,10 +208,6 @@ TEST(LoopClosurePlanar, CorridorShiftIsRecoveredOnlyWithLineCovariances)
     EXPECT_LT(line_model, 1.15) << cfg.name;
   }
 }
-
-// ---------------------------------------------------------------------------
-// Acceptance test at the registered pose
-// ---------------------------------------------------------------------------
 
 TEST(LoopClosureAcceptance, CorridorDegeneracyIsVisibleOnlyWithPlanarCovariances)
 {
@@ -338,10 +326,6 @@ TEST(LoopClosureAcceptance, RejectReasonOrderAndDisabledGates)
   m.inlier_ratio = 0.2;
   EXPECT_STREQ(lc::rejectReason(m, gates), "inlier_ratio");
 }
-
-// ---------------------------------------------------------------------------
-// Candidate search gates
-// ---------------------------------------------------------------------------
 
 namespace
 {
@@ -520,10 +504,6 @@ TEST(LoopClosureCandidates, HeadingGateRejectsOdometrySlideKeepsRevisits)
   EXPECT_EQ(lc::selectCandidate(back, source, gates), -1);
 }
 
-// ---------------------------------------------------------------------------
-// The candidate submap never contains the source's own stretch of trajectory
-// ---------------------------------------------------------------------------
-
 TEST(LoopClosureTarget, MembersAreTheCandidatesStretchOnly)
 {
   // Three laps of a 100 m circle (radius 15.9 m), 5 m keyframes at 5 m/s. Every keyframe of laps 2
@@ -584,10 +564,6 @@ TEST(LoopClosureTarget, WalkStopsAtRadiusAndAtTheSourceWindow)
   EXPECT_EQ(members, (std::vector<size_t>{30, 31, 29}));
 }
 
-// ---------------------------------------------------------------------------
-// One closure per stretch of a revisit
-// ---------------------------------------------------------------------------
-
 TEST(LoopClosureSpacing, OneClosurePerSpacingAlongARevisit)
 {
   // A 200 m revisit with 5 m keyframes in which every registration would be accepted.
@@ -618,10 +594,6 @@ TEST(LoopClosureSpacing, RejectedRegistrationsDoNotCountAndResetClears)
   spacing.reset();
   EXPECT_TRUE(spacing.allows(110.0));
 }
-
-// ---------------------------------------------------------------------------
-// Correlated closures (opt-in variance inflation)
-// ---------------------------------------------------------------------------
 
 TEST(LoopClosureCorrelation, SharedTargetKeyframesGiveTheCorrelation)
 {
@@ -668,10 +640,6 @@ TEST(LoopClosureCorrelation, ALaterPassOverTheSameTargetStartsANewChain)
   EXPECT_DOUBLE_EQ(unlimited.accept(t1, 0.0), 0.0);
   EXPECT_NEAR(unlimited.accept(t2, 1.0e6), 10.0 / 11.0, 1e-12);
 }
-
-// ---------------------------------------------------------------------------
-// Scan-pair verification of flat-scan closures
-// ---------------------------------------------------------------------------
 
 namespace
 {

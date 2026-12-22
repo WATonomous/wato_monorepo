@@ -56,7 +56,6 @@ void GpsFactor::processFix(const PendingFix & fix, const gtsam::Pose3 & T_map_ba
   if (refine_pending_ && !refineAnchor(fix, local_pos, values)) return;
 
   const bool fix_uses_elevation = use_elevation_ && anchor_has_elevation_ && fix.has_altitude;
-  // Use the lever arm the anchor was made with, so that the factors agree with the anchor.
   const Eigen::Vector3d & lever = anchor_lever_;
   if (!lever_mismatch_warned_ && (fix.lever - lever).norm() > 0.01) {
     lever_mismatch_warned_ = true;
@@ -138,9 +137,8 @@ void GpsFactor::processFix(const PendingFix & fix, const gtsam::Pose3 & T_map_ba
   }
 
   // Innovation gate: reject a fix too far from the state's predicted antenna position, given the fix variance and the
-  // drift allowed for the path driven since the last accepted fix. While it rejects a streak, the allowance is held at
-  // the streak's first fix; otherwise a long GPS jump would pass once the path had grown enough, pull the graph onto
-  // the jump and make every true fix after it fail. A lasting offset is re-acquired in onGateRejected().
+  // drift allowed for the path since the last accepted fix (held by gate_path_hold_ during a streak).
+  // onGateRejected() re-acquires a lasting offset.
   if (!confirms_loose_link && innovation_gate_ > 0.0) {
     const Eigen::Vector2d innovation = m.measurement.head<2>() - m.antenna_xy;
     const double gate_path = gate_path_hold_ ? std::min(m.path, *gate_path_hold_) : m.path;

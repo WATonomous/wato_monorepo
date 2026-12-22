@@ -21,8 +21,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
-#include <fstream>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -35,21 +33,19 @@
 #include <pluginlib/class_list_macros.hpp>
 
 #include "eidos/map/map_manager.hpp"
-#include "eidos/utils/conversions.hpp"
 #include "eidos/utils/gps_utils.hpp"
 
 namespace eidos
 {
 
 constexpr double kQuatLength2Min = 0.01;
-constexpr double kImuHistorySec = 5.0;  // IMU yaw history kept for time-matched heading lookups
-constexpr size_t kMaxLatchedStates = 64;  // states latched between two optimizations
-constexpr size_t kMinUnusableFixes = 20;  // states in a row with no usable fix (while fixes arrive) before the WARN
+constexpr double kImuHistorySec = 5.0;
+constexpr size_t kMaxLatchedStates = 64;
+constexpr size_t kMinUnusableFixes = 20;  // states in a row without a usable fix before the WARN
 constexpr double kGpsSilentAfter = 2.0;  // s without a fix before readyForLatch() stops waiting for one
 constexpr size_t kReliableGpsDepth = 500;  // gps_qos reliable: fixes queued while the callback group is busy
 constexpr size_t kReliableImuDepth = 1000;  // imu_qos reliable: 5 s of a 200 Hz IMU
-// Fixes kept for latchFactor(). Bounded by time, so that a state latched seconds after its scan still finds its fix
-// at any receiver rate; the count only bounds memory.
+// Bounded by time so that a state latched seconds late still finds its fix; the count only bounds memory.
 constexpr double kGpsQueueSeconds = 10.0;
 constexpr size_t kMaxQueuedFixes = 1000;
 
@@ -65,15 +61,10 @@ rclcpp::QoS subscriptionQos(const std::string & name, const std::string & value,
 }
 }  // namespace
 
-// ==========================================================================
-// Lifecycle
-// ==========================================================================
-
 void GpsFactor::onInitialize()
 {
   std::string prefix = name_;
 
-  // declareParameterOnce: the node keeps its parameters when EidosNode re-creates the plugins on configure.
   const std::string gps_topic = declareParameterOnce(node_, prefix + ".gps_topic", "gps/fix");
   const std::string imu_topic = declareParameterOnce(node_, prefix + ".imu_topic", "imu/data");
   imu_frame_ = declareParameterOnce(node_, prefix + ".imu_frame", imu_frame_);
@@ -157,7 +148,6 @@ void GpsFactor::onInitialize()
   utm_to_map_pub_ = node_->create_publisher<geometry_msgs::msg::TransformStamped>(
     name_ + "/utm_to_map_tf", rclcpp::QoS(1).transient_local());
 
-  // Register data formats with MapManager for persistence
   map_manager_->registerGlobalFormat("gps_factor/utm_to_map", "raw_double5");
   map_manager_->registerGlobalFormat("gps_factor/anchor_lever", "raw_double3");
   map_manager_->registerGlobalFormat("gps_factor/enu_to_map", "raw_double5");
@@ -170,7 +160,6 @@ void GpsFactor::onInitialize()
 
 void GpsFactor::onCleanup()
 {
-  // EidosNode destroys the plugin after this returns, so no callback may start from here on.
   gps_sub_.reset();
   imu_sub_.reset();
   consistency_sub_.reset();
@@ -181,7 +170,7 @@ void GpsFactor::activate()
   utm_pub_->on_activate();
   utm_to_map_pub_->on_activate();
   {
-    // Without a prior map, an offset in MapManager is from an earlier session whose map frame no longer exists.
+    // Without a prior map, a stored offset belongs to an earlier session's map frame.
     std::lock_guard<std::mutex> lock(gps_lock_);
     resetSession();
     lost_offset_.reset();
@@ -208,7 +197,7 @@ void GpsFactor::deactivate()
   }
   {
     // The next session may be on another time line (bag seek). Not in resetSession(): a tracking start anchors with
-    // the headings received while waiting for it.
+    // the headings received before it.
     std::lock_guard<std::mutex> lock(imu_orientation_lock_);
     imu_yaw_history_.clear();
     has_imu_orientation_.store(false, std::memory_order_relaxed);
@@ -271,10 +260,6 @@ void GpsFactor::resetSession()
   confirm_n_ = 0;
   bias_agree_since_.reset();
 }
-
-// ==========================================================================
-// latchFactor — attach unary GPSFactor to an existing state
-// ==========================================================================
 
 StampedFactorResult GpsFactor::latchFactor(const LatchContext & ctx)
 {
@@ -375,7 +360,6 @@ StampedFactorResult GpsFactor::latchFactor(const LatchContext & ctx)
     pending.has_enu_heading = true;
   }
 
-  // The factor is built in onOptimizationComplete(), once this state has an optimized pose.
   latched.fix = pending;
   return result;
 }
@@ -461,8 +445,6 @@ bool GpsFactor::readyForLatch(double timestamp) const
   return last_fix_stamp_ >= timestamp || last_fix_stamp_ < timestamp - kGpsSilentAfter;
 }
 
-// ---- Anchor, and build factors at the optimized states ----
-
 void GpsFactor::onOptimizationComplete(const gtsam::Values & values, bool /*graph_corrected*/)
 {
   std::lock_guard<std::mutex> lock(gps_lock_);
@@ -506,13 +488,10 @@ StampedFactorResult GpsFactor::produceFactor(gtsam::Key /*key*/, double /*timest
 
   std::lock_guard<std::mutex> lock(gps_lock_);
   if (ready_factors_.empty()) return result;
-  // No timestamp: the factors are on existing states, no new one is created.
   result.factors.swap(ready_factors_);
   result.correction = true;
   return result;
 }
-
-// ---- Sensor callbacks ----
 
 void GpsFactor::acceptFix(const GpsMeasurement & m)
 {
@@ -552,10 +531,6 @@ void GpsFactor::acceptFix(const GpsMeasurement & m)
     m.noise.z());
 }
 
-// ==========================================================================
-// TF + Callbacks
-// ==========================================================================
-
 void GpsFactor::publishUtmToMap()
 {
   if (!utm_to_map_pub_ || !utm_to_map_pub_->is_activated()) return;
@@ -589,9 +564,8 @@ void GpsFactor::publishUtmToMap()
 
 void GpsFactor::invalidateUtmToMap()
 {
-  // An earlier instance of the plugin may have published an anchor that eidos_transform still has on /tf_static, so a
-  // new instance also sends the marker once. The topic is transient-local: the marker replaces the stale transform for
-  // late subscribers.
+  // eidos_transform may still hold an earlier instance's anchor on /tf_static. On the transient-local topic the
+  // marker also replaces it for late subscribers.
   if (!utm_to_map_may_be_latched_ || !utm_to_map_pub_ || !utm_to_map_pub_->is_activated()) return;
   const double nan = std::numeric_limits<double>::quiet_NaN();
   geometry_msgs::msg::TransformStamped tf;
@@ -643,8 +617,8 @@ void GpsFactor::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
     }
   }
 
-  // REP-145: orientation_covariance[0] == -1 means "orientation not provided". Many such IMUs publish identity, which
-  // would be taken for a heading of 0.
+  // REP-145: orientation_covariance[0] == -1 means "orientation not provided". Many such IMUs publish identity, a
+  // heading of 0.
   if (msg->orientation_covariance[0] < 0.0 && !trust_flagged_orientation_) {
     RCLCPP_WARN_THROTTLE(
       node_->get_logger(),
@@ -708,7 +682,6 @@ bool GpsFactor::imuYawAt(double timestamp, double & yaw)
 
 std::optional<Eigen::Vector3d> GpsFactor::leverArm(const std::string & fix_frame)
 {
-  // gps_frame overrides the message's frame_id; empty or base_link means no lever arm.
   const std::string & frame = gps_frame_.empty() ? fix_frame : gps_frame_;
   if (frame.empty() || frame == base_link_frame_) return Eigen::Vector3d::Zero();
   if (has_lever_ && frame == lever_frame_) return lever_;

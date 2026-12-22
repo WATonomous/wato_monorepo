@@ -35,7 +35,7 @@ namespace eidos
 {
 
 /**
- * @brief Publishes accumulated or windowed keyframe point cloud map.
+ * @brief Publishes the accumulated or windowed keyframe point cloud map.
  *
  * Each keyframe's cloud is downsampled once and cached with its map-frame copy, which is recomputed only when
  * the pose moves. The map is re-published only when it changed or a subscriber joined.
@@ -46,7 +46,6 @@ public:
   KeyframeMapVisualization() = default;
   ~KeyframeMapVisualization() override = default;
 
-  /// @brief Declare ROS parameters (mode, voxel size, etc.) and create the point cloud publisher.
   void onInitialize() override;
 
   /**
@@ -64,13 +63,10 @@ protected:
   void onDeactivate() override;
 
   /**
-   * @brief Render accumulated or windowed keyframe point cloud map.
+   * @brief Publish the map if it changed and anyone subscribes.
    *
-   * In "accumulate" mode, renders every Nth keyframe. In "windowed" mode,
-   * assembles clouds from keyframes within a spatial radius of the latest pose.
-   * Publishes only if the map changed and anyone subscribes.
-   *
-   * @param optimized_values Latest optimized GTSAM Values (used for pose lookups in SLAM mode).
+   * "accumulate" mode renders every Nth keyframe; "windowed" mode the keyframes within window_radius of
+   * the latest pose.
    */
   void render(const gtsam::Values & optimized_values) override;
 
@@ -85,7 +81,7 @@ private:
     bool has_world = false;
   };
 
-  /// Bring the cache entry of key up to date. Returns true if its map-frame cloud changed.
+  /// Bring the cache entry of key up to date. True if its map-frame cloud changed.
   bool updateCachedCloud(gtsam::Key key, const PoseType & pose);
 
   /// Drop the key sets and the cache, and rebuild the map at the next unthrottled render.
@@ -102,8 +98,8 @@ private:
   double window_radius_;
   rclcpp::Time last_publish_time_{0, 0, RCL_ROS_TIME};
 
-  std::set<gtsam::Key> seen_keys_;  ///< All keys we've evaluated (skip logic)
-  std::set<gtsam::Key> accepted_keys_;  ///< Keys whose clouds we actually render
+  std::set<gtsam::Key> seen_keys_;  ///< keys the skip_factor logic has evaluated
+  std::set<gtsam::Key> accepted_keys_;  ///< keys whose clouds are rendered
   int skip_counter_ = 0;
 
   std::map<gtsam::Key, CachedCloud> cache_;

@@ -257,8 +257,6 @@ TEST(FactorGraphVisualization, EmptyGraphOnlyClears)
   EXPECT_TRUE(diff.update(out, false, 0.01).markers.empty());
 }
 
-// ---- FactorGraphVisualization::MarkerDiff ----
-
 namespace
 {
 
@@ -557,8 +555,6 @@ TEST(FactorGraphMarkerDiff, MinuteOfDrivingStaysBelow10kBPerSecond)
   // With a 1 cm tolerance the same minute is over the target.
   EXPECT_GT(run(0.01, nullptr), 15000.0);
 }
-
-// ---- KeyframeMapVisualization::voxelDownsample ----
 
 using eidos::KeyframeMapVisualization;
 using eidos::PointType;

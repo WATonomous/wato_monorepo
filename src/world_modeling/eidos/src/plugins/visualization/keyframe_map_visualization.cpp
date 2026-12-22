@@ -159,8 +159,8 @@ void KeyframeMapVisualization::render(const gtsam::Values & optimized_values)
     last_generation_ = generation;
   }
 
-  // Nothing to do without subscribers. A subscriber that joins gets the current map: the re-send stays
-  // pending until a publish, so a throttled render does not lose it.
+  // A subscriber that joins gets the current map: the re-send stays pending until a publish, so a throttled
+  // render does not lose it.
   const size_t subscriptions = pub_->get_subscription_count();
   if (subscriptions > last_subscription_count_) resend_pending_ = true;
   last_subscription_count_ = subscriptions;
@@ -195,11 +195,10 @@ void KeyframeMapVisualization::render(const gtsam::Values & optimized_values)
 
       if (!accepted_keys_.empty()) {
         skip_counter_++;
-        if (skip_counter_ < skip_factor_) continue;  // skip this key
+        if (skip_counter_ < skip_factor_) continue;
         skip_counter_ = 0;
       }
 
-      // Check cloud exists before accepting
       if (!map_manager_->hasKeyframeData(k, pointcloud_from_)) continue;
       accepted_keys_.insert(k);
     }
@@ -207,7 +206,6 @@ void KeyframeMapVisualization::render(const gtsam::Values & optimized_values)
       if (index.count(k)) render_keys.push_back(k);
     }
   } else {
-    // Window around the newest keyframe.
     if (snap.keys.empty()) return;
     gtsam::Key latest_key = snap.keys.back();
     if (!optimized_values.exists(latest_key)) return;
@@ -224,7 +222,6 @@ void KeyframeMapVisualization::render(const gtsam::Values & optimized_values)
     }
   }
 
-  // Update the cache and drop entries that are no longer rendered.
   const bool keys_changed = (render_keys != last_render_keys_);
   bool changed = keys_changed || force_rebuild_;
   for (gtsam::Key k : render_keys) {
@@ -248,14 +245,14 @@ void KeyframeMapVisualization::render(const gtsam::Values & optimized_values)
     }
     last_render_keys_ = render_keys;
     force_rebuild_ = false;
-    if (output.empty() && !has_msg_) return;  // nothing shown and nothing to show
+    if (output.empty() && !has_msg_) return;
 
     // An empty cloud replaces a map whose keyframes are gone (store cleared or replaced).
     pcl::toROSMsg(output, last_msg_);
     last_msg_.header.frame_id = map_frame_;
     has_msg_ = !output.empty();
   } else if (!resend_pending_) {
-    return;  // unchanged map and nobody new to send it to
+    return;
   }
 
   last_msg_.header.stamp = now;

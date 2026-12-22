@@ -250,7 +250,7 @@ inline std::optional<StoredGpsAnchor> storedGpsAnchor(
  * @brief Keyframes within a horizontal radius of a point, nearest first.
  *
  * z is ignored: GPS altitude is unrelated to map z when the map was built without elevation, and GPS
- * vertical error is large anyway.
+ * vertical error is large.
  *
  * @param xy Keyframe positions (x, y), indexed like the map's keyframe arrays.
  * @param query Point to search around (x, y).
@@ -436,12 +436,10 @@ inline std::vector<double> relocalizationYawSeeds(
  *
  * The map's keyframe yaws (LiDAR odometry) can sit a degree or two off the IMU heading, and from a seed
  * on the wrong side of such an offset GICP can stop in a local minimum. Each spread seed costs a GICP,
- * so they run only when
- *  - the heading seed's own result is accepted but scores above @p spread_error: it may sit in a local
- *    minimum next to the right pose, or
- *  - nothing is accepted so far and @p on_reject is set: a fix metres off can leave the heading seed in a
- *    wrong basin that a neighbouring seed escapes. Not on every attempt, because GICP from a heading that
- *    contradicts the scan is slow.
+ * so they run only when:
+ *  - the heading seed's own result is accepted but scores above @p spread_error, or
+ *  - nothing is accepted so far and @p on_reject is set (GICP from a heading that contradicts the scan
+ *    is slow).
  * If a sweep seed's result is accepted, the heading is wrong and its neighbours cannot help.
  *
  * @param have_best Some seed so far converged.
