@@ -192,6 +192,9 @@ Attempt build(
       a.graph.add(gtsam::make_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
         *origin, s.key, origin_pose.between(s.initial), policy.bridge_noise));
       a.owners.push_back("bridge");
+      // An origin already in the graph is grounded even if no factor of this tick names it, so the bridge
+      // grounds every new state tied to s.
+      if (optimizer.hasKey(*origin)) sets.ground(*origin);
       sets.unite(*origin, s.key);
     } else {
       // Nothing to link to: this state anchors the graph.
