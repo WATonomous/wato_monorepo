@@ -151,7 +151,7 @@
     control_rate_hz: 20.0
     wheelbase_fallback: 2.5667
     idle_timeout_sec: 2.0
-    invert_steering: false
+    invert_steering: true
     disable_standby: true
 
 # =============================================================================
