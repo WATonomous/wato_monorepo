@@ -44,19 +44,59 @@ struct ActiveTrafficControlContext
   }
 };
 
+inline bool hasOwnTrafficControlElement(const lanelet_msgs::msg::Lanelet & lanelet)
+{
+  for (const auto & reg_elem : lanelet.regulatory_elements) {
+    // Exclude right_of_way because getTrafficControlElementType() maps it to YIELD,
+    // and intersection box lanelets may carry right_of_way without being a new stop.
+    if (reg_elem.subtype == "right_of_way") {
+      continue;
+    }
+    if (utils::lanelet::getTrafficControlElementType(reg_elem).has_value()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 inline bool hasPassedActiveTrafficControlElement(
-  int64_t active_lanelet_id, const lanelet_msgs::msg::CurrentLaneContext & lane_ctx)
+  int64_t active_lanelet_id,
+  const lanelet_msgs::msg::CurrentLaneContext & lane_ctx,
+  bool has_entered_active_lanelet = false)
 {
   if (lane_ctx.current_lanelet.id == active_lanelet_id) {
     return false;
+  }
+
+  // Ego moved onto a different lanelet with its own traffic-control element.
+  // Reset the previous latch even if is_intersection stayed true or the old
+  // lanelet reappears ahead on a loop.
+  if (hasOwnTrafficControlElement(lane_ctx.current_lanelet)) {
+    return true;
   }
 
   if (lane_ctx.current_lanelet.is_intersection) {
     return false;
   }
 
-  for (const auto & upcoming_id : lane_ctx.upcoming_lanelet_ids) {
-    if (upcoming_id == active_lanelet_id) {
+  // Once ego has visited the active lanelet and exited both it and the
+  // intersection, do not keep the old latch alive if a loop puts it ahead again.
+  if (has_entered_active_lanelet) {
+    return true;
+  }
+
+  const auto & ids = lane_ctx.upcoming_lanelet_ids;
+  const auto & dists = lane_ctx.upcoming_lanelet_distances_m;
+  const bool current_in_route = std::find(ids.begin(), ids.end(), lane_ctx.current_lanelet.id) != ids.end();
+  const bool can_use_distances = dists.size() == ids.size() && current_in_route;
+
+  for (std::size_t i = 0; i < ids.size(); ++i) {
+    if (ids[i] != active_lanelet_id) {
+      continue;
+    }
+    // When on-route distances are populated, negative entries are current/past.
+    // Otherwise fail safe and keep treating the active lanelet as upcoming.
+    if (!can_use_distances || dists[i] >= 0.0) {
       return false;
     }
   }

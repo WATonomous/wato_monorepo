@@ -79,11 +79,27 @@ public:
     }
 
     const int64_t active_id = *active_lanelet_id;
-    if (!utils::intersection::hasPassedActiveTrafficControlElement(active_id, *lane_ctx)) {
+    if (active_id != tracked_active_lanelet_id_) {
+      tracked_active_lanelet_id_ = active_id;
+      has_entered_active_lanelet_ = false;
+    }
+
+    if (lane_ctx->current_lanelet.id == active_id) {
+      has_entered_active_lanelet_ = true;
+    }
+
+    if (!utils::intersection::hasPassedActiveTrafficControlElement(active_id, *lane_ctx, has_entered_active_lanelet_)) {
       return BT::NodeStatus::FAILURE;
     }
+
+    tracked_active_lanelet_id_ = ports::null_id;
+    has_entered_active_lanelet_ = false;
     return BT::NodeStatus::SUCCESS;
   }
+
+private:
+  int64_t tracked_active_lanelet_id_{ports::null_id};
+  bool has_entered_active_lanelet_{false};
 };
 
 }  // namespace behaviour

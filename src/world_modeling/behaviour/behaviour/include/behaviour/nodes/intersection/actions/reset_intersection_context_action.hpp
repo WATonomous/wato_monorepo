@@ -75,18 +75,14 @@ public:
 
     int32_t active_wall_id = 0;
 
-    // clear the wall corresponding to the regulatory element subtype, and record the active wall ID for despawning
+    // Clear the wall_id matching the active regulatory element subtype and record
+    // it for despawning without orphaning another subtype's wall.
     if (reg_elem) {
       const auto normalized_type = utils::lanelet::getTrafficControlElementType(*reg_elem);
       if (normalized_type && *normalized_type == types::TrafficControlElementType::STOP_SIGN) {
         auto wid = ports::tryGet<int32_t>(*this, "stop_sign_wall_id");
         if (wid) active_wall_id = *wid;
         setOutput("out_stop_sign_wall_id", ports::null_id);
-        setOutput("out_stop_sign_priority_car_ids", std::vector<std::string>{});
-        setOutput("out_stop_sign_priority_pedestrian_ids", std::vector<std::string>{});
-        setOutput("out_stop_sign_priority_latched", false);
-        setOutput("out_stop_sign_priority_pedestrian_latched", false);
-        setOutput("out_stop_sign_ego_priority", false);
       } else if (normalized_type && *normalized_type == types::TrafficControlElementType::TRAFFIC_LIGHT) {
         auto wid = ports::tryGet<int32_t>(*this, "traffic_light_wall_id");
         if (wid) active_wall_id = *wid;
@@ -95,7 +91,6 @@ public:
         auto wid = ports::tryGet<int32_t>(*this, "yield_wall_id");
         if (wid) active_wall_id = *wid;
         setOutput("out_yield_wall_id", ports::null_id);
-        setOutput("out_yield_ego_priority", false);
       }
       RCLCPP_DEBUG_STREAM(
         logger(),
@@ -106,7 +101,15 @@ public:
       RCLCPP_DEBUG_STREAM(logger(), "no_active_element=true");
     }
 
+    // Always clear subtype priority/actor latches on reset so none remain stranded
+    // across element-type changes or null elements.
+    setOutput("out_stop_sign_priority_car_ids", std::vector<std::string>{});
+    setOutput("out_stop_sign_priority_pedestrian_ids", std::vector<std::string>{});
+    setOutput("out_stop_sign_priority_latched", false);
+    setOutput("out_stop_sign_priority_pedestrian_latched", false);
+    setOutput("out_stop_sign_ego_priority", false);
     setOutput("out_traffic_light_right_turn_latch", false);
+    setOutput("out_yield_ego_priority", false);
 
     // wall id to despawn
     setOutput("out_active_wall_id", active_wall_id);
