@@ -261,7 +261,7 @@ public:
   std::unordered_map<gtsam::Key, std::vector<gtsam::Key>> getAdjacency() const;
 
   /**
-   * @brief Get the plugin name that owns the edge between two keys.
+   * @brief Get the plugin name that owns the newest edge between two keys.
    * @param key_a First key of the edge.
    * @param key_b Second key of the edge.
    * @return The owner plugin name, or an empty string if not found.
@@ -273,8 +273,10 @@ public:
   /**
    * @brief Save all keyframes, data, and adjacency to a SQLite .map file.
    *
-   * Creates or overwrites the file at the given path. Uses registered
-   * format serializers for keyframe and global data blobs.
+   * Creates or replaces the file at the given path. Uses registered
+   * format serializers for keyframe and global data blobs. The map is
+   * written to `<path>.tmp` first, so a failed save leaves an existing
+   * file as it was.
    * @param path Filesystem path for the .map file.
    * @return True on success, false on failure.
    */
@@ -302,6 +304,9 @@ public:
   bool isPriorMapKey(gtsam::Key key) const;
 
 private:
+  /// @brief Write a complete map to a new file. Throws on any SQLite error. Requires mtx_.
+  void writeMapFile(const std::string & path) const;
+
   pcl::PointCloud<PointType>::Ptr key_poses_3d_;
   pcl::PointCloud<PoseType>::Ptr key_poses_6d_;
 
@@ -312,7 +317,8 @@ private:
   std::map<gtsam::Key, std::unordered_map<std::string, std::any>> keyframe_data_;
   std::unordered_map<std::string, std::any> global_data_;
   std::unordered_map<gtsam::Key, std::vector<gtsam::Key>> adjacency_;
-  std::map<std::pair<gtsam::Key, gtsam::Key>, std::string> edge_owners_;
+  /// One owner per factor on the pair, oldest first.
+  std::map<std::pair<gtsam::Key, gtsam::Key>, std::vector<std::string>> edge_owners_;
 
   pcl::KdTreeFLANN<PointType>::Ptr kdtree_;
   bool kdtree_dirty_ = true;

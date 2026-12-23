@@ -48,7 +48,7 @@ Supports `pcl_pcd_binary` and `small_gicp_binary` point cloud formats. If `--key
 
 ### `eidos graph <map_file>`
 
-Print factor graph edges as CSV to stdout.
+Print factor graph edges as CSV to stdout, one line per factor. Two keyframes linked by several plugins have several lines.
 
 ```bash
 eidos graph /opt/watonomous/maps/wrestrc.map
