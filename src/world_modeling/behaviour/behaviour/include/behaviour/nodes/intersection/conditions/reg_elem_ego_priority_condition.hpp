@@ -17,6 +17,7 @@
 
 #include <behaviortree_cpp/condition_node.h>
 
+#include <cstdint>
 #include <string>
 
 #include "behaviour/nodes/bt_logger_base.hpp"
@@ -27,6 +28,9 @@ namespace behaviour
 /**
    * @class RegElemEgoPriorityCondition
    * @brief Returns SUCCESS once ego has earned priority for the active regulatory element.
+   *
+   * If both `reg_elem_id` and `ego_priority_id` are provided, priority only counts when it was earned
+   * for this same element, so a latch left over from a previous intersection can never skip a new stop.
    */
 class RegElemEgoPriorityCondition : public BT::ConditionNode, protected BTLoggerBase
 {
@@ -38,13 +42,28 @@ public:
 
   static BT::PortsList providedPorts()
   {
-    return {BT::InputPort<bool>("ego_priority")};
+    return {
+      BT::InputPort<bool>("ego_priority"),
+      BT::InputPort<int64_t>("ego_priority_id", "Element id the priority was earned for"),
+      BT::InputPort<int64_t>("reg_elem_id", "Element id currently being handled"),
+    };
   }
 
   BT::NodeStatus tick() override
   {
     const bool ego_priority = ports::tryGet<bool>(*this, "ego_priority").value_or(false);
-    return ego_priority ? BT::NodeStatus::SUCCESS : BT::NodeStatus::FAILURE;
+    if (!ego_priority) {
+      return BT::NodeStatus::FAILURE;
+    }
+
+    const auto earned_for = ports::tryGet<int64_t>(*this, "ego_priority_id");
+    const auto current = ports::tryGet<int64_t>(*this, "reg_elem_id");
+    if (earned_for && current && *earned_for != *current) {
+      RCLCPP_DEBUG_STREAM(
+        logger(), "stale_ego_priority earned_for=" << *earned_for << " current=" << *current << " -> FAILURE");
+      return BT::NodeStatus::FAILURE;
+    }
+    return BT::NodeStatus::SUCCESS;
   }
 };
 

@@ -4,14 +4,15 @@
     <Fallback name="Handle Stop Sign">
 
       <Sequence name="Stop Sign Ego Priority Latched">
-        <RegElemEgoPriority ego_priority="{stop_sign.ego_priority}" />
+        <RegElemEgoPriority ego_priority="{@stop_sign.ego_priority}" ego_priority_id="{@stop_sign.ego_priority_id}"
+          reg_elem_id="{stop_sign_id}" />
         <Fallback name="DespawnIfNeeded">
           <Inverter>
-            <WallIdExist wall_id="{stop_sign.wall_id}" />
+            <WallIdExist wall_id="{@stop_sign.wall_id}" />
           </Inverter>
           <DespawnWall
-            wall_id="{stop_sign.wall_id}"
-            out_wall_id="{stop_sign.wall_id}"
+            wall_id="{@stop_sign.wall_id}"
+            out_wall_id="{@stop_sign.wall_id}"
             error_message="{stop_sign.despawn_wall_error_msg}"
             service_name="/world_modeling/despawn_wall" />
         </Fallback>
@@ -21,7 +22,7 @@
 
         <!-- compute stop line pose and spawn wall (only if not already spawned) -->
         <Fallback name="SpawnIfNeeded">
-          <WallIdExist wall_id="{stop_sign.wall_id}" />
+          <WallIdExist wall_id="{@stop_sign.wall_id}" />
           <Sequence>
             <Fallback name="GetStopSignWallPose">
               <GetStopLinePose
@@ -42,7 +43,7 @@
               pose_frame="{@map_frame}"
               width="{@bt.intersection_wall_of_doom_width}"
               length="{@bt.intersection_wall_of_doom_length}"
-              wall_id="{stop_sign.wall_id}"
+              wall_id="{@stop_sign.wall_id}"
               error_message="{stop_sign.spawn_wall_error_msg}"
               service_name="/world_modeling/spawn_wall" />
           </Sequence>
@@ -62,8 +63,8 @@
 
         <Fallback name="Latch Priority Actors Once">
           <StopSignPriorityActorsLatched
-            priority_cars_latched="{stop_sign.priority_latched}"
-            priority_pedestrians_latched="{stop_sign.priority_pedestrian_latched}" />
+            priority_cars_latched="{@stop_sign.priority_latched}"
+            priority_pedestrians_latched="{@stop_sign.priority_pedestrian_latched}" />
 
           <Sequence name="Initial Priority Scan">
             <!-- <GetWorldObjects
@@ -87,10 +88,10 @@
 
             <SetStopSignPriorityCars
               current_car_ids="{stop_sign.current_ids}"
-              priority_car_ids="{stop_sign.priority_ids}"
-              priority_latched="{stop_sign.priority_latched}"
-              out_priority_car_ids="{stop_sign.priority_ids}"
-              out_priority_latched="{stop_sign.priority_latched}" />
+              priority_car_ids="{@stop_sign.priority_ids}"
+              priority_latched="{@stop_sign.priority_latched}"
+              out_priority_car_ids="{@stop_sign.priority_ids}"
+              out_priority_latched="{@stop_sign.priority_latched}" />
 
             <GetStopSignPedestrians
               lanelet_ids="{stop_sign.right_of_way_lanelet_ids}"
@@ -100,10 +101,10 @@
 
             <SetStopSignPriorityPedestrians
               current_pedestrian_ids="{stop_sign.current_pedestrian_ids}"
-              priority_pedestrian_ids="{stop_sign.priority_pedestrian_ids}"
-              priority_latched="{stop_sign.priority_pedestrian_latched}"
-              out_priority_pedestrian_ids="{stop_sign.priority_pedestrian_ids}"
-              out_priority_latched="{stop_sign.priority_pedestrian_latched}" />
+              priority_pedestrian_ids="{@stop_sign.priority_pedestrian_ids}"
+              priority_latched="{@stop_sign.priority_pedestrian_latched}"
+              out_priority_pedestrian_ids="{@stop_sign.priority_pedestrian_ids}"
+              out_priority_latched="{@stop_sign.priority_pedestrian_latched}" />
           </Sequence>
         </Fallback>
 
@@ -130,24 +131,25 @@
             out_stop_sign_pedestrian_ids="{stop_sign.current_pedestrian_ids}" />
 
           <StopSignPriorityPedestriansClear
-            priority_ids="{stop_sign.priority_pedestrian_ids}"
+            priority_ids="{@stop_sign.priority_pedestrian_ids}"
             current_ids="{stop_sign.current_pedestrian_ids}" />
 
           <StopSignPriorityCarsClear
-            priority_ids="{stop_sign.priority_ids}"
+            priority_ids="{@stop_sign.priority_ids}"
             current_ids="{stop_sign.current_ids}" />
         </ReactiveSequence>
 
-        <SetRegElemEgoPriority ego_priority="{stop_sign.ego_priority}" />
+        <SetRegElemEgoPriority ego_priority="{@stop_sign.ego_priority}" ego_priority_id="{@stop_sign.ego_priority_id}"
+          reg_elem_id="{stop_sign_id}" />
 
         <!-- despawn wall once ego has earned priority -->
         <Fallback name="DespawnIfNeeded">
           <Inverter>
-            <WallIdExist wall_id="{stop_sign.wall_id}" />
+            <WallIdExist wall_id="{@stop_sign.wall_id}" />
           </Inverter>
           <DespawnWall
-            wall_id="{stop_sign.wall_id}"
-            out_wall_id="{stop_sign.wall_id}"
+            wall_id="{@stop_sign.wall_id}"
+            out_wall_id="{@stop_sign.wall_id}"
             error_message="{stop_sign.despawn_wall_error_msg}"
             service_name="/world_modeling/despawn_wall" />
         </Fallback>

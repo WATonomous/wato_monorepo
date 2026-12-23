@@ -4,14 +4,15 @@
     <Fallback name="Handle Yield">
 
       <Sequence name="Yield Ego Priority Latched">
-        <RegElemEgoPriority ego_priority="{yield.ego_priority}" />
+        <RegElemEgoPriority ego_priority="{@yield.ego_priority}" ego_priority_id="{@yield.ego_priority_id}"
+          reg_elem_id="{yield_sign_id}" />
         <Fallback name="DespawnIfNeeded">
           <Inverter>
-            <WallIdExist wall_id="{yield.wall_id}" />
+            <WallIdExist wall_id="{@yield.wall_id}" />
           </Inverter>
           <DespawnWall
-            wall_id="{yield.wall_id}"
-            out_wall_id="{yield.wall_id}"
+            wall_id="{@yield.wall_id}"
+            out_wall_id="{@yield.wall_id}"
             error_message="{yield.despawn_wall_error_msg}"
             service_name="/world_modeling/despawn_wall" />
         </Fallback>
@@ -21,7 +22,7 @@
 
         <!-- compute stop/yield line pose and spawn wall (only if not already spawned) -->
         <Fallback name="SpawnIfNeeded">
-          <WallIdExist wall_id="{yield.wall_id}" />
+          <WallIdExist wall_id="{@yield.wall_id}" />
           <Sequence>
             <Fallback name="GetYieldWallPose">
               <GetStopLinePose
@@ -42,7 +43,7 @@
               pose_frame="{@map_frame}"
               width="{@bt.intersection_wall_of_doom_width}"
               length="{@bt.intersection_wall_of_doom_length}"
-              wall_id="{yield.wall_id}"
+              wall_id="{@yield.wall_id}"
               error_message="{yield.spawn_wall_error_msg}"
               service_name="/world_modeling/spawn_wall" />
           </Sequence>
@@ -60,16 +61,17 @@
           objects="{yield.objects}"
           hypothesis_index="{@world_objects_hypothesis_index}" />
 
-        <SetRegElemEgoPriority ego_priority="{yield.ego_priority}" />
+        <SetRegElemEgoPriority ego_priority="{@yield.ego_priority}" ego_priority_id="{@yield.ego_priority_id}"
+          reg_elem_id="{yield_sign_id}" />
 
         <!-- despawn wall once ego has earned priority -->
         <Fallback name="DespawnIfNeeded">
           <Inverter>
-            <WallIdExist wall_id="{yield.wall_id}" />
+            <WallIdExist wall_id="{@yield.wall_id}" />
           </Inverter>
           <DespawnWall
-            wall_id="{yield.wall_id}"
-            out_wall_id="{yield.wall_id}"
+            wall_id="{@yield.wall_id}"
+            out_wall_id="{@yield.wall_id}"
             error_message="{yield.despawn_wall_error_msg}"
             service_name="/world_modeling/despawn_wall" />
         </Fallback>

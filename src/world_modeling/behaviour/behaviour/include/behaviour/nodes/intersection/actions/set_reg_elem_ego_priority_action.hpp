@@ -17,6 +17,7 @@
 
 #include <behaviortree_cpp/action_node.h>
 
+#include <cstdint>
 #include <string>
 
 #include "behaviour/nodes/bt_logger_base.hpp"
@@ -38,12 +39,19 @@ public:
 
   static BT::PortsList providedPorts()
   {
-    return {BT::OutputPort<bool>("ego_priority")};
+    return {
+      BT::OutputPort<bool>("ego_priority"),
+      BT::InputPort<int64_t>("reg_elem_id", "Element id ego earned priority for"),
+      BT::OutputPort<int64_t>("ego_priority_id", "Records reg_elem_id alongside the latch"),
+    };
   }
 
   BT::NodeStatus tick() override
   {
     setOutput("ego_priority", true);
+    if (const auto id = ports::tryGet<int64_t>(*this, "reg_elem_id")) {
+      setOutput("ego_priority_id", *id);
+    }
     return BT::NodeStatus::SUCCESS;
   }
 };
