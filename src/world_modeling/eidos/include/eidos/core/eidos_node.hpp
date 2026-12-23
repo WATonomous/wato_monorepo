@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <deque>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -137,6 +138,24 @@ private:
   void handleTracking(double timestamp);
 
   /**
+   * @brief Tie new states whose pose no factor constrains to the latest state, with a loose BetweenFactor.
+   *
+   * Without it such a state, or a group of new states linked only to each other, is free to float and the
+   * optimizer throws. A pose counts as constrained when a chain of factors of full pose rank leads from it
+   * to the graph or to a unary factor; velocity- and bias-only factors and position-only ones (GNSS) do not count.
+   * Adds nothing when every new pose is constrained.
+   * @param new_states The states of this tick.
+   * @param factors Factors of this tick; the ties are appended.
+   * @param owners Owner of each factor, appended to in parallel.
+   * @param values Initial values of this tick; those of tied states are set so that the tie has no residual.
+   */
+  void tieFloatingStates(
+    const std::vector<NewState> & new_states,
+    gtsam::NonlinearFactorGraph & factors,
+    std::vector<std::string> & owners,
+    gtsam::Values & values);
+
+  /**
    * @brief Transition into the TRACKING state with the given initial pose.
    *
    * Resets the GraphOptimizer, sets state to TRACKING, and notifies all factor
@@ -225,6 +244,10 @@ private:
   // ---- States waiting for older ones of other plugins (state_reorder_delay) ----
   std::deque<NewState> waiting_states_;
   double state_reorder_delay_{0.0};
+
+  // ---- States without a pose constraint (tieFloatingStates) ----
+  std::map<double, gtsam::Key> graph_states_;  ///< States in the graph, by sensor time.
+  std::size_t loose_ties_{0};  ///< Ties added since tracking began.
   bool has_prior_{false};  ///< the prior on the first state has been added
 
   // ---- Parameters ----

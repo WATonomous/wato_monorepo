@@ -99,6 +99,8 @@ The following are the base parameters for Eidos. These are no plugin-specific.
 | `relocalization_timeout` | `30.0` | `30.0` | Seconds to wait for relocalization before giving up |
 | `state_reorder_delay` | `0.0` | `0.0` | Seconds a new state waits for an older one from another plugin, so states enter the graph in sensor-time order. Only needed when several plugins create states with different latencies; every state then enters the graph this much later. `0`: only states of the same tick are ordered |
 
+A new state whose pose no factor constrains (for example a camera state that arrives too late for an IMU factor and whose measurement was rejected) is tied to the latest state, as is a group of new states linked only to each other. Otherwise it could move freely and GTSAM would throw `IndeterminantLinearSystemException`. Velocity-only, bias-only and position-only (GNSS) factors do not count as constraints. The tie is loose, 1 rad and 10 m plus 30 m per second between the two states, so it removes the freedom but does not compete with any measurement. The state starts between its neighbours in time, or at its own initial value when it is the newest. Every tie is logged as `[LOOSE TIE] #<count>` with the state's creator and time.
+
 ### ISAM2 Optimizer
 
 | Parameter | SLAM Default | Localization Default | Description |

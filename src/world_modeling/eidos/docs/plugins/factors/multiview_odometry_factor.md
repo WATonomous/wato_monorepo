@@ -91,7 +91,7 @@ On the July 7 2026 drive, see `tools/eidos_regression/README.md` for the configu
 | `keyframe_distance` | double | `5.0` | GPS travel between keyframes (m); in latch mode, between own keyframes. |
 | `keyframe_max_interval` | double | `1.0` | Longest time between keyframes (s), e.g. when stopped; in latch mode, between own keyframes. `0`: none (needs `gps_topic`). |
 | `add_factors` | bool | `true` | `false` = shadow mode: create the states, measure and publish, add no factors. |
-| `create_without_measurement` | bool | `false` | Create the state when its measurement failed or was rejected. Only safe if another plugin constrains every state. |
+| `create_without_measurement` | bool | `false` | Create the state when its measurement failed or was rejected. Another plugin should constrain every state; one that none does gets a loose tie to the latest state (see the eidos README). |
 | `cloud.enabled` | bool | `true` | Ask for and store each keyframe's dense points. |
 | `cloud.voxel` | double | `0.2` | One point per voxel of this size (m). |
 | `cloud.max_range` | double | `40.0` | Drop points farther than this from their camera (m). |

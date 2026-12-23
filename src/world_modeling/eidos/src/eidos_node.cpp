@@ -14,13 +14,19 @@
 
 #include "eidos/core/eidos_node.hpp"
 
+#include <gtsam/base/Lie.h>
 #include <gtsam/inference/Symbol.h>
+#include <gtsam/slam/BetweenFactor.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <functional>
+#include <iterator>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,6 +37,20 @@ namespace eidos
 {
 
 using gtsam::symbol_shorthand::X;
+
+namespace
+{
+
+// Tie of a state that no factor constrains (tieFloatingStates). It only has to remove the freedom, so its
+// sigmas are far above any sensor's (a camera or LiDAR step: below 0.5 m and 0.01 rad) and cover a guess that
+// is wrong by the whole motion since the latest state at road speed.
+constexpr double kTieRotationSigma = 1.0;  // rad
+constexpr double kTieTranslationSigma = 10.0;  // m
+constexpr double kTieTranslationSigmaPerSec = 30.0;  // m per second between the two states
+
+constexpr std::size_t kPoseDim = 6;
+
+}  // namespace
 
 EidosNode::EidosNode(const rclcpp::NodeOptions & options)
 : rclcpp_lifecycle::LifecycleNode("eidos_node", options)
@@ -276,6 +296,8 @@ void EidosNode::beginTracking(const gtsam::Pose3 & initial_pose)
 
   graph_optimizer_.reset();
   waiting_states_.clear();
+  graph_states_.clear();
+  loose_ties_ = 0;
   has_prior_ = false;
   state_.store(SlamState::TRACKING, std::memory_order_release);
 
@@ -403,6 +425,8 @@ void EidosNode::handleTracking(double timestamp)
     }
   }
 
+  tieFloatingStates(new_states, new_factors, new_factor_owners, new_values);
+
   // Update graph adjacency
   map_manager_.addEdges(new_factors, new_factor_owners);
 
@@ -418,6 +442,7 @@ void EidosNode::handleTracking(double timestamp)
     PoseType pose_6d = gtsamPose3ToPoseType(pose, ns.ts);
     pose_6d.intensity = static_cast<float>(map_manager_.numKeyframes());
     map_manager_.addKeyframe(ns.key, pose_6d, ns.owner);
+    graph_states_[ns.ts] = ns.key;
   }
 
   // Notify plugins of optimization result (re-anchor GICP guess, rebuild submap, etc.)
@@ -445,6 +470,116 @@ void EidosNode::handleTracking(double timestamp)
 
   publishPose();
   publishOdometry();
+}
+
+void EidosNode::tieFloatingStates(
+  const std::vector<NewState> & new_states,
+  gtsam::NonlinearFactorGraph & factors,
+  std::vector<std::string> & owners,
+  gtsam::Values & values)
+{
+  if (new_states.empty()) return;
+
+  std::map<gtsam::Key, const NewState *> floating;
+  for (const auto & ns : new_states) floating[ns.key] = &ns;
+
+  // The state keys of every factor that fixes a relative or absolute pose
+  std::vector<gtsam::KeyVector> links;
+  for (const auto & f : factors) {
+    if (!f || f->dim() < kPoseDim) continue;
+    gtsam::KeyVector poses;
+    std::copy_if(f->begin(), f->end(), std::back_inserter(poses), isStateKey);
+    if (!poses.empty()) links.push_back(std::move(poses));
+  }
+
+  // Everything linked to a constrained pose is constrained too
+  const auto isLinked = [&](const gtsam::KeyVector & link) {
+    return link.size() == 1 ||
+           std::any_of(link.begin(), link.end(), [&](gtsam::Key k) { return floating.count(k) == 0; });
+  };
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (const auto & link : links) {
+      if (!isLinked(link)) continue;
+      for (const auto k : link) changed |= floating.erase(k) > 0;
+    }
+  }
+
+  while (!floating.empty()) {
+    // The latest state: the newest in the graph, or in the first tick the newest constrained new one.
+    // new_states is in time order, so the oldest state of each group gets the tie.
+    const NewState & ns = *std::find_if(
+      new_states.begin(), new_states.end(), [&](const NewState & s) { return floating.count(s.key) > 0; });
+    gtsam::Key ref = 0;
+    double ref_ts = 0.0;
+    gtsam::Pose3 ref_pose;
+    if (!graph_states_.empty()) {
+      ref_ts = graph_states_.rbegin()->first;
+      ref = graph_states_.rbegin()->second;
+      ref_pose = graph_optimizer_.getPose(ref);
+    } else {
+      const auto it = std::find_if(
+        new_states.rbegin(), new_states.rend(), [&](const NewState & s) { return floating.count(s.key) == 0; });
+      if (it == new_states.rend()) return;  // no prior yet either: nothing to tie to
+      ref_ts = it->ts;
+      ref = it->key;
+      ref_pose = values.at<gtsam::Pose3>(ref);
+    }
+
+    // Its pose: between the two states around it when it is late (the motion back from the latest state is
+    // then known from the graph), else its initial value (a prediction, or the latest pose).
+    const gtsam::Pose3 before = values.at<gtsam::Pose3>(ns.key);
+    gtsam::Pose3 pose = before;
+    const auto next = graph_states_.lower_bound(ns.ts);
+    const bool interpolated = next != graph_states_.end() && next != graph_states_.begin();
+    if (interpolated) {
+      const auto prev = std::prev(next);
+      pose = gtsam::interpolate<gtsam::Pose3>(
+        graph_optimizer_.getPose(prev->second),
+        graph_optimizer_.getPose(next->second),
+        (ns.ts - prev->first) / (next->first - prev->first));
+    }
+
+    // States linked to it keep their place relative to it
+    std::set<gtsam::Key> group{ns.key};
+    for (bool changed = true; changed;) {
+      changed = false;
+      for (const auto & link : links) {
+        if (std::none_of(link.begin(), link.end(), [&](gtsam::Key k) { return group.count(k) > 0; })) continue;
+        for (const auto k : link) changed |= group.insert(k).second;
+      }
+    }
+    for (const auto k : group) {
+      values.update(k, pose.compose(before.between(values.at<gtsam::Pose3>(k))));
+    }
+
+    const double dt = ns.ts - ref_ts;
+    const double sigma = kTieTranslationSigma + kTieTranslationSigmaPerSec * std::abs(dt);
+    factors.push_back(gtsam::make_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
+      ref,
+      ns.key,
+      ref_pose.between(pose),
+      gtsam::noiseModel::Diagonal::Sigmas(
+        (gtsam::Vector6() << gtsam::Vector3::Constant(kTieRotationSigma), gtsam::Vector3::Constant(sigma))
+          .finished())));
+    owners.push_back("loose_tie");
+    ++loose_ties_;
+    RCLCPP_WARN(
+      get_logger(),
+      "[LOOSE TIE] #%zu: no factor constrains the pose of state %s of %s at %.3f (%zu state(s) linked only to each "
+      "other); tied to the latest state %s (%+.3f s) with %.1f m, %.1f rad, pose %s",
+      loose_ties_,
+      gtsam::DefaultKeyFormatter(ns.key).c_str(),
+      ns.owner.c_str(),
+      ns.ts,
+      group.size(),
+      gtsam::DefaultKeyFormatter(ref).c_str(),
+      dt,
+      sigma,
+      kTieRotationSigma,
+      interpolated ? "interpolated between its neighbours" : "from its initial value");
+    for (const auto k : group) floating.erase(k);
+  }
 }
 
 // ==========================================================================
