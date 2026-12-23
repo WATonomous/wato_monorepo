@@ -171,6 +171,10 @@ if(BUILD_TESTING)
   ament_add_gtest(test_state_creators test/test_state_creators.cpp)
   target_include_directories(test_state_creators PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
   target_link_libraries(test_state_creators eidos_core)
+
+  ament_add_gtest(test_liso_reacquire test/test_liso_reacquire.cpp)
+  target_include_directories(test_liso_reacquire PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
+  target_link_libraries(test_liso_reacquire eidos_plugins)
 endif()
 
 install(FILES

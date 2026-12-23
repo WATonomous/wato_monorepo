@@ -117,7 +117,7 @@ protected:
   CallbackReturn on_shutdown(const rclcpp_lifecycle::State & state) override;
 
 private:
-  friend struct EidosNodeTestPeer;  ///< test/test_state_creators.cpp drives the SLAM loop directly
+  friend struct EidosNodeTestPeer;  ///< the tests that drive the SLAM loop directly
 
   // ---- SLAM loop ----
 

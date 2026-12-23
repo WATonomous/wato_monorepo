@@ -122,6 +122,8 @@ public:
   void onOptimizationComplete(const gtsam::Values & optimized_values, bool graph_corrected) override;
 
 private:
+  friend struct LisoFactorTestPeer;  ///< test/test_liso_reacquire.cpp
+
   /**
    * @brief Process incoming LiDAR scan: downsample, GICP match, cache result.
    * @param msg Incoming PointCloud2 message.
@@ -327,6 +329,7 @@ private:
   std::string odom_frame_ = "odom";
   std::string base_link_frame_ = "base_link";
   double reacquire_gap_ = 1.0;  ///< s without a match before an unmatched scan starts over (0: never)
+  double max_match_gap_ = 0.0;  ///< s without a match after which even a matching scan starts over (0: never)
   std::vector<double> reacquire_sigma_ = {0.02, 1.0};  ///< [rot rad, trans m] of the re-acquired BetweenFactor
   std::vector<double> reacquire_sigma_per_s_ = {0.01, 1.0};  ///< added per s of gap
 };

@@ -34,6 +34,7 @@ LiDAR-Inertial Submap Odometry. Subscribes to LiDAR and IMU, performs GICP scan-
 | `initialization.warmup_samples` | int | `200` | Number of IMU samples required for warmup. |
 | `initialization.stationary_gyr_threshold` | double | `0.005` | Gyroscope RMS threshold for stationary detection during warmup. |
 | `reacquire.gap` | double | `1.0` | Seconds without a match after which a scan that still does not match starts over at the dead-reckoned pose (see Re-acquiring). `0`: never. Only with `submap_source: recent_keyframes` and `add_factors: true`. |
+| `reacquire.max_match_gap` | double | `0.0` | After more seconds than this without a match, a scan starts over even if it matches the old submap (see Re-acquiring). `0`: never. Same conditions as `reacquire.gap`, but independent of it. |
 | `reacquire.sigma` | double[2] | `[0.02, 1.0]` | Sigma of the re-acquired state's `BetweenFactor`: rotation (rad), translation (m). |
 | `reacquire.sigma_per_s` | double[2] | `[0.01, 1.0]` | Added to those per second of gap. |
 
@@ -66,6 +67,8 @@ When a scan fails to match (or is rejected as above) and nothing has matched for
 - Odom-frame odometry does not jump: the next match's odometry step carries the travel during the gap.
 
 A gap that a match can bridge does not re-acquire: after it, the scan matches the old submap from the dead-reckoned guess and the map stays continuous. Re-acquiring is for outages too long for that (on the Nov 24 drive a 10 s, 103 m outage re-acquired, 2-5 s ones matched), and for GICP failing for a second with the lidar present.
+
+**A wrong match after a long gap.** The guess is dead-reckoned by LISO alone, not taken from the graph, so after tens of seconds it can be tens of metres off. GICP can then find a similar looking place next to it. Such a match is within `max_correspondence_distance` of the guess and gets the normal, tight `BetweenFactor`: in replays of 30 s and 60 s outages this put the map about 70 m off, even though a camera had tracked the outage well. With `reacquire.max_match_gap` (try `5.0`) the old submap is no longer trusted after that long and the scan always starts over with the loose factor. The cost is that a correct match after a long gap is given up too, so without GPS, a camera or loop closures the state stays where dead-reckoning put it. The log line `GICP match not used after a long gap` says what the match would have been.
 
 LISO has to keep up with the lidar, so build it optimized. small_gicp is header-only and is compiled with eidos's flags; eidos's `CMakeLists.txt` defaults to `Release` when no `CMAKE_BUILD_TYPE` is given.
 

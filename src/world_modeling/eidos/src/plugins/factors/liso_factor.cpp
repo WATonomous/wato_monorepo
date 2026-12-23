@@ -98,6 +98,7 @@ void LisoFactor::onInitialize()
   node_->declare_parameter(prefix + ".initialization.warmup_samples", imu_warmup_samples_);
   node_->declare_parameter(prefix + ".initialization.stationary_gyr_threshold", imu_stationary_gyr_threshold_);
   node_->declare_parameter(prefix + ".reacquire.gap", reacquire_gap_);
+  node_->declare_parameter(prefix + ".reacquire.max_match_gap", max_match_gap_);
   node_->declare_parameter(prefix + ".reacquire.sigma", reacquire_sigma_);
   node_->declare_parameter(prefix + ".reacquire.sigma_per_s", reacquire_sigma_per_s_);
 
@@ -126,17 +127,20 @@ void LisoFactor::onInitialize()
   node_->get_parameter(prefix + ".initialization.warmup_samples", imu_warmup_samples_);
   node_->get_parameter(prefix + ".initialization.stationary_gyr_threshold", imu_stationary_gyr_threshold_);
   node_->get_parameter(prefix + ".reacquire.gap", reacquire_gap_);
+  node_->get_parameter(prefix + ".reacquire.max_match_gap", max_match_gap_);
   node_->get_parameter(prefix + ".reacquire.sigma", reacquire_sigma_);
   node_->get_parameter(prefix + ".reacquire.sigma_per_s", reacquire_sigma_per_s_);
   if (reacquire_sigma_.size() != 2 || reacquire_sigma_per_s_.size() != 2) {
     throw std::invalid_argument(name_ + ": reacquire.sigma and reacquire.sigma_per_s need [rot, trans]");
   }
-  if (reacquire_gap_ > 0.0 && (submap_source_ != "recent_keyframes" || !add_factors_)) {
+  if ((reacquire_gap_ > 0.0 || max_match_gap_ > 0.0) && (submap_source_ != "recent_keyframes" || !add_factors_)) {
     RCLCPP_INFO(
       node_->get_logger(),
-      "[%s] reacquire.gap only works with submap_source recent_keyframes and add_factors; not re-acquiring",
+      "[%s] reacquire.gap and reacquire.max_match_gap only work with submap_source recent_keyframes and "
+      "add_factors; not re-acquiring",
       name_.c_str());
     reacquire_gap_ = 0.0;
+    max_match_gap_ = 0.0;
   }
 
   node_->get_parameter("frames.map", map_frame_);
@@ -560,19 +564,24 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
   const double guess_offset = (matched_pose.translation() - predicted.translation()).norm();
   const bool slid = has_forward_speed_ && guess_offset > max_correspondence_distance_;
 
-  if (!result.converged || static_cast<int>(result.num_inliers) < min_inliers_ || slid) {
+  // After a long gap the guess can be tens of metres off, and a match close to it is then a similar
+  // looking place, not the scan's.
+  const bool gap_too_long = max_match_gap_ > 0.0 && since_match > max_match_gap_;
+
+  if (!result.converged || static_cast<int>(result.num_inliers) < min_inliers_ || slid || gap_too_long) {
     RCLCPP_WARN(
       node_->get_logger(),
-      "[%s] GICP failed: converged=%d inliers=%zu (min=%d) moved %.2f m from the guess (max %.2f), "
+      "[%s] GICP %s: converged=%d inliers=%zu (min=%d) moved %.2f m from the guess (max %.2f), "
       "%.2f s since the last match",
       name_.c_str(),
+      gap_too_long ? "match not used after a long gap" : "failed",
       result.converged,
       result.num_inliers,
       min_inliers_,
       guess_offset,
       max_correspondence_distance_,
       since_match);
-    if (reacquire_gap_ > 0.0 && since_match >= reacquire_gap_) {
+    if (gap_too_long || (reacquire_gap_ > 0.0 && since_match >= reacquire_gap_)) {
       reacquire(scan, pcl_cloud, scan_time, predicted, motion.speed, since_match);
     }
     return;
