@@ -53,7 +53,7 @@ With `add_factors: false` (shadow mode) every keyframe becomes a state without a
 - **Another plugin creates states too** (e.g. `LisoFactor`): that plugin tracks alone, and the camera joins when the service is up.
 - **The service disappears later:** states go on without measurements if `create_without_measurement` or shadow mode allows it, otherwise no camera states are made meanwhile. Measuring starts again when it is back.
 
-**Create mode next to another creating plugin is not safe yet.** Keyframes of two plugins reach the graph out of time order, and the camera's first one has no factor of its own; eidos can then stop with an `IndeterminantLinearSystemException`. Use latch mode next to `LisoFactor`.
+**Create mode next to another creating plugin** (e.g. `LisoFactor`) needs `ImuFactor`, `state_reorder_delay` above the usual time from an image to its measured keyframe, so that states enter the graph in time order, and `imu_factor.min_position_sigma: 0.001`, because states of two plugins can be less than a millisecond apart. A state that still comes too late and has no measurement, such as the camera's first one, gets a loose tie to the latest state (see the eidos README).
 
 An answer that is not a finite pose counts as failed.
 

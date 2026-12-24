@@ -239,7 +239,8 @@ Outcome run(
   double slow_first = 0.13,
   const std::set<int> & rejected = {},
   const std::string & solver = "cholesky",
-  bool gnss = false)
+  bool gnss = false,
+  bool first_on_time = true)
 {
   rclcpp::NodeOptions options;
   options.append_parameter_override("state_reorder_delay", reorder_delay);
@@ -251,7 +252,7 @@ Outcome run(
   auto slow = std::make_shared<Producer>("slow", slow_first, 0.35, slow_latency, 4.0);
   slow->reject = rejected;
   // Its first state on time: the chain must link that one, nothing else does
-  if (slow_latency > 0.5) slow->first_latency = 0.05;
+  if (slow_latency > 0.5 && first_on_time) slow->first_latency = 0.05;
   auto chain = std::make_shared<Chain>();
   if (swapped)
     peer.plugins() = {slow, chain, fast};
@@ -521,6 +522,42 @@ TEST_F(StateCreators, StatesNewInTheSameTickAreTiedAsAGroup)
   for (int i = 0; i < 60; ++i) peer.tick(0.1 * i);
   EXPECT_EQ(peer.looseTies(), 1u);
   peer.plugins().clear();
+}
+
+TEST_F(StateCreators, AProducerMayJoinLongAfterTheOther)
+{
+  // As the camera does when its model service comes up while LISO is tracking already.
+  constexpr double kJoin = 12.13;
+  // Largest distance of the other producer's states from where they are without the one that joins
+  const auto moved = [](const Outcome & a, const Outcome & alone, double until) {
+    double worst = 0.0;
+    for (const auto & [id, pose] : alone.poses) {
+      if (id.first < until) worst = std::max(worst, (pose.translation() - a.poses.at(id).translation()).norm());
+    }
+    return worst;
+  };
+  for (const std::string solver : {"cholesky", "qr"}) {
+    const auto alone = run(false, 0.5, 0.05, 1000.0, {}, solver);
+    for (const bool swapped : {false, true}) {
+      // The chain links its first state when that is on time; the producer itself has no factor for it.
+      // Later the runs drift apart: every link of the chain has an error of its own.
+      const auto on_time = run(swapped, 0.5, 0.05, kJoin, {}, solver);
+      EXPECT_GT(on_time.slow_links.size(), 40u);
+      EXPECT_EQ(on_time.late, 0);
+      EXPECT_EQ(on_time.ties, 0u);
+      EXPECT_LT(moved(on_time, alone, kJoin + 1.0), 0.5);
+
+      // Late, so the chain does not link it either
+      const auto late = run(swapped, 0.0, 0.8, kJoin, {}, solver, false, false);
+      EXPECT_GT(late.late, 40);
+      EXPECT_EQ(late.ties, 1u);
+      EXPECT_LT(moved(late, alone, 1000.0), 0.01);
+      EXPECT_LT(maxError(late), maxError(alone) + 0.5);
+      std::cout << solver << (swapped ? " swapped" : "") << ": other producer's states moved by "
+                << moved(on_time, alone, kJoin + 1.0) << " m in the first second when on time, "
+                << moved(late, alone, 1000.0) << " m overall when late\n";
+    }
+  }
 }
 
 TEST_F(StateCreators, NormalRunsGetNoTie)
