@@ -33,6 +33,12 @@ namespace
 
 /// Neighbouring keyframes further apart in time than this are not used to estimate the velocity.
 constexpr double kMaxNeighbourGapSec = 10.0;
+/// A camera that sent nothing for this long (wall s) is reported.
+constexpr double kSilentCameraSec = 5.0;
+/// A service that is gone for this long (wall s) is not waited for any longer.
+constexpr double kServiceGoneSec = 1.0;
+/// Interval at which a waiting thread checks whether to stop waiting.
+constexpr std::chrono::milliseconds kWaitStep{20};
 
 double toSec(const builtin_interfaces::msg::Time & t)
 {
@@ -74,6 +80,7 @@ VisualKeyframes::VisualKeyframes(
     RCLCPP_ERROR(node_->get_logger(), "[%s] no cameras configured; the plugin will do nothing", name_.c_str());
   }
   buffer_.emplace(cameras_.size(), buffer_duration);
+  last_arrival_.assign(cameras_.size(), std::chrono::steady_clock::now());
 
   rclcpp::SubscriptionOptions sub_opts;
   sub_opts.callback_group = callback_group;
@@ -96,6 +103,8 @@ VisualKeyframes::VisualKeyframes(
     node_->create_client<eidos_msgs::srv::EstimateRelativePose>(pose_service, rclcpp::ServicesQoS(), client_group_);
   descriptor_client_ = node_->create_client<eidos_msgs::srv::ComputePlaceDescriptors>(
     descriptor_service, rclcpp::ServicesQoS(), client_group_);
+  camera_timer_ = node_->create_wall_timer(
+    std::chrono::duration<double>(kSilentCameraSec), [this] { warnSilentCameras(); }, client_group_);
 
   RCLCPP_INFO(
     node_->get_logger(),
@@ -109,12 +118,20 @@ VisualKeyframes::VisualKeyframes(
 
 void VisualKeyframes::activate()
 {
+  cancelled_ = false;
   std::lock_guard<std::mutex> lock(mtx_);
   active_ = true;
+  last_arrival_.assign(cameras_.size(), std::chrono::steady_clock::now());
+}
+
+void VisualKeyframes::cancel()
+{
+  cancelled_ = true;
 }
 
 void VisualKeyframes::deactivate()
 {
+  cancel();
   std::lock_guard<std::mutex> lock(mtx_);
   active_ = false;
   buffer_->clear();
@@ -131,10 +148,33 @@ void VisualKeyframes::imageCallback(std::size_t camera, const sensor_msgs::msg::
 
   std::lock_guard<std::mutex> lock(mtx_);
   if (!active_) return;
-  // A stamp far behind the newest means the clock restarted (a bag was replayed).
-  const auto newest = buffer_->newest();
+  last_arrival_[camera] = std::chrono::steady_clock::now();
+  // A stamp far behind this camera's newest means the clock restarted (a bag was replayed). The other
+  // cameras' stamps say nothing about that: this camera may just run behind them.
+  const auto newest = buffer_->newest(camera);
   if (newest && frame->stamp < *newest - 1.0) buffer_->clear();
   buffer_->push(camera, std::move(frame));
+}
+
+void VisualKeyframes::warnSilentCameras()
+{
+  std::string silent;
+  {
+    std::lock_guard<std::mutex> lock(mtx_);
+    if (!active_) return;
+    const auto now = std::chrono::steady_clock::now();
+    for (std::size_t i = 0; i < cameras_.size(); ++i) {
+      if (std::chrono::duration<double>(now - last_arrival_[i]).count() < kSilentCameraSec) continue;
+      silent += (silent.empty() ? "" : ", ") + cameras_[i];
+    }
+  }
+  if (silent.empty()) return;
+  RCLCPP_WARN(
+    node_->get_logger(),
+    "[%s] no images from %s for %.0f s: nothing is measured while a configured camera is missing",
+    name_.c_str(),
+    silent.c_str(),
+    kSilentCameraSec);
 }
 
 bool VisualKeyframes::covers(double t)
@@ -166,6 +206,45 @@ std::optional<VisualFrameSet> VisualKeyframes::latestFrames()
 bool VisualKeyframes::servicesReady(bool need_descriptors) const
 {
   return pose_client_->service_is_ready() && (!need_descriptors || descriptor_client_->service_is_ready());
+}
+
+std::string VisualKeyframes::missingServices(bool need_descriptors) const
+{
+  if (!pose_client_->service_is_ready()) {
+    return std::string("waiting for the pose service ") + pose_client_->get_service_name();
+  }
+  if (need_descriptors && !descriptor_client_->service_is_ready()) {
+    return std::string("the pose service is up, but the place descriptor service ") +
+           descriptor_client_->get_service_name() +
+           " is not: the C++ map_anything node does not have one. Start the Python server "
+           "(map_anything.launch.yaml server:=python)";
+  }
+  return "";
+}
+
+template <typename Client>
+typename Client::SharedResponse VisualKeyframes::call(
+  Client & client, typename Client::SharedRequest request, const std::string & what, std::string & error)
+{
+  auto future = client.async_send_request(request);
+  const auto start = std::chrono::steady_clock::now();
+  auto last_ready = start;
+  while (future.wait_for(kWaitStep) != std::future_status::ready) {
+    const auto now = std::chrono::steady_clock::now();
+    if (client.service_is_ready()) last_ready = now;
+    if (cancelled_) {
+      error = "cancelled";
+    } else if (std::chrono::duration<double>(now - start).count() > service_timeout_) {
+      error = what + " service timed out";
+    } else if (std::chrono::duration<double>(now - last_ready).count() > kServiceGoneSec) {
+      error = what + " service disappeared";
+    } else {
+      continue;
+    }
+    client.remove_pending_request(future);
+    return nullptr;
+  }
+  return future.get();
 }
 
 void VisualKeyframes::fill(
@@ -211,30 +290,28 @@ std::optional<VisualPoseEstimate> VisualKeyframes::estimateRelativePose(
   request->cloud_max_range = cloud.max_range;
 
   const auto start = std::chrono::steady_clock::now();
-  auto send = [&]() -> eidos_msgs::srv::EstimateRelativePose::Response::SharedPtr {
-    auto future = pose_client_->async_send_request(request);
-    if (future.wait_for(std::chrono::duration<double>(service_timeout_)) != std::future_status::ready) {
-      pose_client_->remove_pending_request(future);
-      return nullptr;
-    }
-    return future.get();
-  };
-  auto response = send();
+  auto response = call(*pose_client_, request, "pose", error);
   if (response && !response->success && response->need_images && send_image_refs_) {
     fill(request->images_a, a, true);
     fill(request->images_b, b, true);
-    response = send();
+    response = call(*pose_client_, request, "pose", error);
   }
-  if (!response) {
-    error = "pose service timed out";
-    return std::nullopt;
-  }
+  if (!response) return std::nullopt;
   if (!response->success) {
     error = response->message;
     return std::nullopt;
   }
   const auto & p = response->relative_pose.position;
   const auto & q = response->relative_pose.orientation;
+  // One NaN in a factor destroys the whole graph, and NaN passes every "spread > limit" check.
+  const double q_norm = std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
+  if (
+    !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || !(std::abs(q_norm - 1.0) < 1e-2) ||
+    !std::isfinite(response->trans_spread) || !std::isfinite(response->rot_spread))
+  {
+    error = "the answer is not a finite pose";
+    return std::nullopt;
+  }
   VisualPoseEstimate estimate;
   estimate.a_from_b = gtsam::Pose3(gtsam::Rot3::Quaternion(q.w, q.x, q.y, q.z), gtsam::Point3(p.x, p.y, p.z));
   estimate.trans_spread = response->trans_spread;
@@ -242,6 +319,16 @@ std::optional<VisualPoseEstimate> VisualKeyframes::estimateRelativePose(
   estimate.confidence = response->confidence;
   estimate.cameras = response->cameras;
   estimate.duration = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  if (cloud.enabled && response->cloud.width == 0) {
+    RCLCPP_WARN_THROTTLE(
+      node_->get_logger(),
+      *node_->get_clock(),
+      30000,
+      "[%s] the pose service returned no dense points. The C++ map_anything node has none: set %s.cloud.enabled to "
+      "false, or start the Python server (map_anything.launch.yaml server:=python)",
+      name_.c_str(),
+      name_.c_str());
+  }
   if (cloud.enabled) {
     estimate.cloud = std::make_shared<const sensor_msgs::msg::PointCloud2>(std::move(response->cloud));
   }
@@ -257,13 +344,8 @@ std::optional<std::vector<float>> VisualKeyframes::describe(
   }
   auto request = std::make_shared<eidos_msgs::srv::ComputePlaceDescriptors::Request>();
   fill(request->images, set, true);
-  auto future = descriptor_client_->async_send_request(request);
-  if (future.wait_for(std::chrono::duration<double>(service_timeout_)) != std::future_status::ready) {
-    descriptor_client_->remove_pending_request(future);
-    error = "descriptor service timed out";
-    return std::nullopt;
-  }
-  const auto response = future.get();
+  const auto response = call(*descriptor_client_, request, "descriptor", error);
+  if (!response) return std::nullopt;
   if (!response->success || response->dim == 0) {
     error = response->success ? "empty descriptors" : response->message;
     return std::nullopt;

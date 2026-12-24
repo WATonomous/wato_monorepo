@@ -17,6 +17,8 @@
 #include <gtsam/geometry/Pose3.h>
 #include <gtsam/inference/Key.h>
 
+#include <atomic>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -94,6 +96,10 @@ public:
   /// @brief Start keeping images.
   void activate();
 
+  /// @brief Make a running and any later service call return at once, until the next activate().
+  /// Call it before joining a thread that may be waiting for the service.
+  void cancel();
+
   /// @brief Stop keeping images and drop the history.
   void deactivate();
 
@@ -112,8 +118,12 @@ public:
   /// @brief Whether the pose service (and, if asked, the descriptor service) is available.
   bool servicesReady(bool need_descriptors) const;
 
+  /// @brief What is missing while servicesReady() is false, for the plugins' log messages.
+  std::string missingServices(bool need_descriptors) const;
+
   /**
-   * @brief Rig motion between two frame sets, from the pose service. Blocks up to service_timeout.
+   * @brief Rig motion between two frame sets, from the pose service. Blocks up to service_timeout, less
+   * if the service disappears. An answer that is not a finite pose is an error.
    * @param a Frame set of the first instant.
    * @param b Frame set of the second instant.
    * @param error Set to the reason when nullopt is returned.
@@ -150,6 +160,15 @@ public:
 private:
   void imageCallback(std::size_t camera, const sensor_msgs::msg::CompressedImage::SharedPtr msg);
 
+  /// @brief Warn about cameras that send nothing: frame sets need every camera.
+  void warnSilentCameras();
+
+  /// @brief Wait for a response until service_timeout, cancel() or the service disappearing.
+  /// @return The response, or nullptr with error set.
+  template <typename Client>
+  typename Client::SharedResponse call(
+    Client & client, typename Client::SharedRequest request, const std::string & what, std::string & error);
+
   /// @param with_data false: header only, which refers to the server's own copy of the image
   static void fill(std::vector<sensor_msgs::msg::CompressedImage> & out, const VisualFrameSet & set, bool with_data);
 
@@ -164,6 +183,9 @@ private:
   std::mutex mtx_;
   std::optional<VisualFrameBuffer> buffer_;
   bool active_ = false;
+  std::vector<std::chrono::steady_clock::time_point> last_arrival_;  ///< per camera (guarded by mtx_)
+  std::atomic<bool> cancelled_{false};
+  rclcpp::TimerBase::SharedPtr camera_timer_;
 
   std::vector<rclcpp::Subscription<sensor_msgs::msg::CompressedImage>::SharedPtr> subs_;
   rclcpp::CallbackGroup::SharedPtr client_group_;

@@ -100,6 +100,14 @@ public:
   /// @brief Stop the worker and drop pending keyframes.
   void deactivate() override;
 
+  /**
+   * @brief Create mode: whether the pose service is up and every camera has sent images.
+   *
+   * Tracking does not start before, so its start pose is not old when the first keyframe is made.
+   * Latch mode never holds tracking back: the other plugins track without it.
+   */
+  bool isReady() const override;
+
   /// @brief Create the next measured keyframe as a state, if one is ready (create mode, and
   /// fallback keyframes in latch mode).
   StampedFactorResult produceFactor(gtsam::Key key, double timestamp) override;

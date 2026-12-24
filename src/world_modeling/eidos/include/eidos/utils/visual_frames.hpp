@@ -91,6 +91,14 @@ public:
     return out;
   }
 
+  /// @brief Newest stamp of one camera, or nullopt if it has no frame.
+  std::optional<double> newest(std::size_t camera) const
+  {
+    const auto & buf = buffers_.at(camera);
+    if (buf.empty()) return std::nullopt;
+    return buf.back()->stamp;
+  }
+
   /// @brief Newest stamp that every camera has reached, or nullopt if a camera has no frame.
   std::optional<double> newestCommon() const
   {

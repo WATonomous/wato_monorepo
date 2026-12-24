@@ -888,8 +888,10 @@ void LisoFactor::reacquire(
     has_cached_result_ = true;
     cached_reacquire_ = true;
     reacquire_noise_ = noise;
+    // Set together with the result: if the SLAM thread optimized the new state first, nothing would
+    // clear it again and every later scan would be skipped.
+    reacquire_pending_ = true;
   }
-  reacquire_pending_ = true;
 
   const gtsam::Point3 from = last_matched_pose_.translation();
   last_matched_pose_ = pose;
