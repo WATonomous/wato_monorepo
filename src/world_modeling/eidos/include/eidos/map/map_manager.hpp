@@ -261,7 +261,7 @@ public:
   std::unordered_map<gtsam::Key, std::vector<gtsam::Key>> getAdjacency() const;
 
   /**
-   * @brief Get the plugin name that owns the edge between two keys.
+   * @brief Get the plugin name that owns the newest edge between two keys.
    * @param key_a First key of the edge.
    * @param key_b Second key of the edge.
    * @return The owner plugin name, or an empty string if not found.
@@ -273,12 +273,15 @@ public:
   /**
    * @brief Save all keyframes, data, and adjacency to a SQLite .map file.
    *
-   * Creates or overwrites the file at the given path. Uses registered
-   * format serializers for keyframe and global data blobs.
+   * Creates or replaces the file at the given path. Uses registered
+   * format serializers for keyframe and global data blobs. The map is
+   * written to `<path>.tmp` first, so a failed save leaves an existing
+   * file as it was. A map without keyframes never replaces an existing file.
    * @param path Filesystem path for the .map file.
+   * @param error If not null, receives the reason when the save fails.
    * @return True on success, false on failure.
    */
-  bool saveMap(const std::string & path);
+  bool saveMap(const std::string & path, std::string * error = nullptr);
 
   /**
    * @brief Load keyframes and data from a SQLite .map file.
@@ -302,6 +305,9 @@ public:
   bool isPriorMapKey(gtsam::Key key) const;
 
 private:
+  /// @brief Write a complete map to a new file. Throws on any SQLite error. Requires mtx_.
+  void writeMapFile(const std::string & path) const;
+
   pcl::PointCloud<PointType>::Ptr key_poses_3d_;
   pcl::PointCloud<PoseType>::Ptr key_poses_6d_;
 
@@ -312,7 +318,8 @@ private:
   std::map<gtsam::Key, std::unordered_map<std::string, std::any>> keyframe_data_;
   std::unordered_map<std::string, std::any> global_data_;
   std::unordered_map<gtsam::Key, std::vector<gtsam::Key>> adjacency_;
-  std::map<std::pair<gtsam::Key, gtsam::Key>, std::string> edge_owners_;
+  /// One owner per factor on the pair, oldest first.
+  std::map<std::pair<gtsam::Key, gtsam::Key>, std::vector<std::string>> edge_owners_;
 
   pcl::KdTreeFLANN<PointType>::Ptr kdtree_;
   bool kdtree_dirty_ = true;
@@ -323,6 +330,8 @@ private:
   // ---- Format registration ----
   std::unordered_map<std::string, std::string> keyframe_formats_;  ///< data_key → format name
   std::unordered_map<std::string, std::string> global_formats_;  ///< data_key → format name
+  std::unordered_map<std::string, std::string> loaded_keyframe_formats_;  ///< Formats named by the loaded map
+  std::unordered_map<std::string, std::string> loaded_global_formats_;  ///< Formats named by the loaded map
 
   // ---- SQLite handle for lazy loading ----
   sqlite3 * load_db_ = nullptr;

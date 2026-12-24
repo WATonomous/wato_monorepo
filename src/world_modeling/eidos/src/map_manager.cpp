@@ -16,11 +16,14 @@
 
 #include <gtsam/inference/Symbol.h>
 #include <sqlite3.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -193,7 +196,7 @@ void MapManager::addEdges(
         adjacency_[keys[a]].push_back(keys[b]);
         adjacency_[keys[b]].push_back(keys[a]);
         auto edge_key = std::make_pair(std::min(keys[a], keys[b]), std::max(keys[a], keys[b]));
-        if (!owner.empty()) edge_owners_[edge_key] = owner;
+        if (!owner.empty()) edge_owners_[edge_key].push_back(owner);
       }
     }
   }
@@ -210,84 +213,204 @@ std::string MapManager::getEdgeOwner(gtsam::Key key_a, gtsam::Key key_b) const
   std::lock_guard<std::mutex> lock(mtx_);
   auto edge_key = std::make_pair(std::min(key_a, key_b), std::max(key_a, key_b));
   auto it = edge_owners_.find(edge_key);
-  return (it != edge_owners_.end()) ? it->second : "";
+  return (it != edge_owners_.end()) ? it->second.back() : "";
 }
 
 // ==========================================================================
 // SQLite Persistence
 // ==========================================================================
 
-static bool execSql(sqlite3 * db, const char * sql)
+namespace
 {
-  char * err = nullptr;
-  int rc = sqlite3_exec(db, sql, nullptr, nullptr, &err);
-  if (err) sqlite3_free(err);
-  return rc == SQLITE_OK;
+
+struct SqliteCloser
+{
+  void operator()(sqlite3 * db) const
+  {
+    sqlite3_close(db);
+  }
+
+  void operator()(sqlite3_stmt * stmt) const
+  {
+    sqlite3_finalize(stmt);
+  }
+};
+
+using Database = std::unique_ptr<sqlite3, SqliteCloser>;
+using Statement = std::unique_ptr<sqlite3_stmt, SqliteCloser>;
+
+/// Throws with SQLite's message unless `rc` is the expected result code.
+void check(sqlite3 * db, int rc, int expected = SQLITE_OK)
+{
+  if (rc != expected) throw std::runtime_error(db ? sqlite3_errmsg(db) : sqlite3_errstr(rc));
 }
 
-bool MapManager::saveMap(const std::string & path)
+Database openForWriting(const std::string & path)
+{
+  sqlite3 * raw = nullptr;
+  int rc = sqlite3_open(path.c_str(), &raw);
+  Database db(raw);
+  check(db.get(), rc);
+  return db;
+}
+
+void execSql(sqlite3 * db, const char * sql)
+{
+  check(db, sqlite3_exec(db, sql, nullptr, nullptr, nullptr));
+}
+
+Statement prepare(sqlite3 * db, const char * sql)
+{
+  sqlite3_stmt * raw = nullptr;
+  check(db, sqlite3_prepare_v2(db, sql, -1, &raw, nullptr));
+  return Statement(raw);
+}
+
+void bindValue(sqlite3_stmt * stmt, int column, int64_t value)
+{
+  check(sqlite3_db_handle(stmt), sqlite3_bind_int64(stmt, column, value));
+}
+
+void bindValue(sqlite3_stmt * stmt, int column, double value)
+{
+  check(sqlite3_db_handle(stmt), sqlite3_bind_double(stmt, column, value));
+}
+
+void bindValue(sqlite3_stmt * stmt, int column, const std::string & text)
+{
+  check(sqlite3_db_handle(stmt), sqlite3_bind_text(stmt, column, text.c_str(), -1, SQLITE_TRANSIENT));
+}
+
+void bindValue(sqlite3_stmt * stmt, int column, const std::vector<uint8_t> & bytes)
+{
+  check(sqlite3_db_handle(stmt), sqlite3_bind_blob64(stmt, column, bytes.data(), bytes.size(), SQLITE_TRANSIENT));
+}
+
+void insertRow(sqlite3_stmt * stmt)
+{
+  check(sqlite3_db_handle(stmt), sqlite3_step(stmt), SQLITE_DONE);
+  check(sqlite3_db_handle(stmt), sqlite3_reset(stmt));
+}
+
+/// SQLite applies these files to whatever database has the matching name, so they must not outlive theirs.
+void removeSidecars(const std::string & path)
+{
+  for (const char * suffix : {"-journal", "-wal", "-shm"}) std::filesystem::remove(path + suffix);
+}
+
+/// Move what a crashed writer or a reader left next to the map into the map itself, then remove those files.
+/// The map stays complete if the save fails afterwards.
+void foldSidecars(const std::string & path)
+{
+  namespace fs = std::filesystem;
+  if (fs::exists(path) && (fs::exists(path + "-wal") || fs::exists(path + "-journal"))) {
+    execSql(openForWriting(path).get(), "PRAGMA journal_mode=DELETE; SELECT COUNT(*) FROM sqlite_master;");
+    if (fs::exists(path + "-wal")) throw std::runtime_error("the existing map is in use");
+  }
+  removeSidecars(path);
+}
+
+}  // namespace
+
+bool MapManager::saveMap(const std::string & path, std::string * error)
 {
   std::lock_guard<std::mutex> lock(mtx_);
   namespace fs = std::filesystem;
 
-  // Ensure parent directory exists
-  fs::create_directories(fs::path(path).parent_path());
+  std::string temp_path;
+  try {
+    // E.g. a save request right after startup, before anything was mapped or loaded
+    if (key_list_.empty() && fs::exists(path)) {
+      throw std::runtime_error("there are no keyframes to save, so the existing file was kept");
+    }
 
-  sqlite3 * db = nullptr;
-  if (sqlite3_open(path.c_str(), &db) != SQLITE_OK) {
-    RCLCPP_ERROR(logger_, "\033[33m[MapManager]\033[0m Failed to open map file for writing: %s", path.c_str());
+    // Write through a symlink instead of replacing it
+    const std::string target = fs::exists(path) ? fs::canonical(path).string() : path;
+    if (fs::exists(target) && access(target.c_str(), W_OK) != 0) throw std::runtime_error("file is write-protected");
+
+    // Ensure parent directory exists
+    if (const auto parent = fs::path(target).parent_path(); !parent.empty()) fs::create_directories(parent);
+
+    // The previous map is only replaced once the new one is complete on disk
+    temp_path = target + ".tmp";
+    fs::remove(temp_path);
+    removeSidecars(temp_path);
+    writeMapFile(temp_path);
+    foldSidecars(target);
+    fs::rename(temp_path, target);
+  } catch (const std::exception & e) {
+    RCLCPP_ERROR(logger_, "\033[33m[MapManager]\033[0m Failed to save map %s: %s", path.c_str(), e.what());
+    if (error) *error = e.what();
+    if (!temp_path.empty()) {
+      std::error_code ignored;
+      fs::remove(temp_path, ignored);
+      fs::remove(temp_path + "-journal", ignored);
+    }
     return false;
   }
 
+  size_t num_edges = 0;
+  for (const auto & [edge, owners] : edge_owners_) num_edges += owners.size();
+  RCLCPP_INFO(
+    logger_,
+    "\033[33m[MapManager]\033[0m Saved map: %s (%zu keyframes, %zu edges)",
+    path.c_str(),
+    key_list_.size(),
+    num_edges);
+  return true;
+}
+
+void MapManager::writeMapFile(const std::string & path) const
+{
+  const Database database = openForWriting(path);
+  sqlite3 * db = database.get();
+
   // Create tables
-  execSql(db, "PRAGMA journal_mode=WAL;");
   execSql(db, "BEGIN TRANSACTION;");
 
-  execSql(db, "CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT);");
+  execSql(db, "CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT);");
   execSql(
     db,
-    "CREATE TABLE IF NOT EXISTS keyframes ("
+    "CREATE TABLE keyframes ("
     "id INTEGER PRIMARY KEY, gtsam_key INTEGER UNIQUE, "
     "x REAL, y REAL, z REAL, roll REAL, pitch REAL, yaw REAL, "
     "time REAL, owner TEXT);");
   execSql(
     db,
-    "CREATE TABLE IF NOT EXISTS keyframe_data ("
+    "CREATE TABLE keyframe_data ("
     "gtsam_key INTEGER, data_key TEXT, data BLOB, "
     "PRIMARY KEY (gtsam_key, data_key));");
   execSql(
     db,
-    "CREATE TABLE IF NOT EXISTS global_data ("
+    "CREATE TABLE global_data ("
     "data_key TEXT PRIMARY KEY, data BLOB);");
+  // One row per factor: several plugins, or one plugin several times, can link the same pair
   execSql(
     db,
-    "CREATE TABLE IF NOT EXISTS edges ("
-    "key_a INTEGER, key_b INTEGER, owner TEXT, "
-    "PRIMARY KEY (key_a, key_b));");
+    "CREATE TABLE edges ("
+    "key_a INTEGER, key_b INTEGER, owner TEXT);");
   execSql(
     db,
-    "CREATE TABLE IF NOT EXISTS data_formats ("
+    "CREATE TABLE data_formats ("
     "data_key TEXT PRIMARY KEY, format TEXT, scope TEXT);");
 
   // Metadata
   {
-    sqlite3_stmt * stmt;
-    sqlite3_prepare_v2(db, "INSERT INTO metadata VALUES(?,?)", -1, &stmt, nullptr);
-    auto insert = [&](const char * k, const std::string & v) {
-      sqlite3_bind_text(stmt, 1, k, -1, SQLITE_STATIC);
-      sqlite3_bind_text(stmt, 2, v.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_step(stmt);
-      sqlite3_reset(stmt);
+    const Statement statement = prepare(db, "INSERT INTO metadata VALUES(?,?)");
+    sqlite3_stmt * stmt = statement.get();
+    auto insert = [&](const std::string & k, const std::string & v) {
+      bindValue(stmt, 1, k);
+      bindValue(stmt, 2, v);
+      insertRow(stmt);
     };
     insert("version", "4");
     insert("num_states", std::to_string(key_list_.size()));
-    sqlite3_finalize(stmt);
   }
 
   // Keyframe poses
   {
-    sqlite3_stmt * stmt;
-    sqlite3_prepare_v2(db, "INSERT INTO keyframes VALUES(?,?,?,?,?,?,?,?,?,?)", -1, &stmt, nullptr);
+    const Statement statement = prepare(db, "INSERT INTO keyframes VALUES(?,?,?,?,?,?,?,?,?,?)");
+    sqlite3_stmt * stmt = statement.get();
     for (size_t i = 0; i < key_list_.size(); i++) {
       auto k = key_list_[i];
       auto & p = key_poses_6d_->points[i];
@@ -295,33 +418,40 @@ bool MapManager::saveMap(const std::string & path)
       auto oit = key_owner_plugin_.find(k);
       if (oit != key_owner_plugin_.end()) owner = oit->second;
 
-      sqlite3_bind_int(stmt, 1, static_cast<int>(i));
-      sqlite3_bind_int64(stmt, 2, static_cast<int64_t>(k));
-      sqlite3_bind_double(stmt, 3, p.x);
-      sqlite3_bind_double(stmt, 4, p.y);
-      sqlite3_bind_double(stmt, 5, p.z);
-      sqlite3_bind_double(stmt, 6, p.roll);
-      sqlite3_bind_double(stmt, 7, p.pitch);
-      sqlite3_bind_double(stmt, 8, p.yaw);
-      sqlite3_bind_double(stmt, 9, p.time);
-      sqlite3_bind_text(stmt, 10, owner.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_step(stmt);
-      sqlite3_reset(stmt);
+      bindValue(stmt, 1, static_cast<int64_t>(i));
+      bindValue(stmt, 2, static_cast<int64_t>(k));
+      bindValue(stmt, 3, static_cast<double>(p.x));
+      bindValue(stmt, 4, static_cast<double>(p.y));
+      bindValue(stmt, 5, static_cast<double>(p.z));
+      bindValue(stmt, 6, static_cast<double>(p.roll));
+      bindValue(stmt, 7, static_cast<double>(p.pitch));
+      bindValue(stmt, 8, static_cast<double>(p.yaw));
+      bindValue(stmt, 9, p.time);
+      bindValue(stmt, 10, owner);
+      insertRow(stmt);
     }
-    sqlite3_finalize(stmt);
   }
 
   const auto & fmt_reg = formats::registry();
 
+  // Loaded data that no running plugin registered is saved in the format it was loaded in
+  auto keyframe_formats = keyframe_formats_;
+  keyframe_formats.insert(loaded_keyframe_formats_.begin(), loaded_keyframe_formats_.end());
+  auto global_formats = global_formats_;
+  global_formats.insert(loaded_global_formats_.begin(), loaded_global_formats_.end());
+
+  // Data in a format this build does not know is held as the bytes it was loaded from
+  auto serialize = [&](const std::string & format_name, const std::any & data) {
+    auto fit = fmt_reg.find(format_name);
+    return fit != fmt_reg.end() ? fit->second->serialize(data) : std::any_cast<std::vector<uint8_t>>(data);
+  };
+
   // Keyframe data blobs
   {
-    sqlite3_stmt * stmt;
-    sqlite3_prepare_v2(db, "INSERT INTO keyframe_data VALUES(?,?,?)", -1, &stmt, nullptr);
+    const Statement statement = prepare(db, "INSERT INTO keyframe_data VALUES(?,?,?)");
+    sqlite3_stmt * stmt = statement.get();
 
-    for (const auto & [data_key, format_name] : keyframe_formats_) {
-      auto fit = fmt_reg.find(format_name);
-      if (fit == fmt_reg.end()) continue;
-
+    for (const auto & [data_key, format_name] : keyframe_formats) {
       for (size_t i = 0; i < key_list_.size(); i++) {
         auto kit = keyframe_data_.find(key_list_[i]);
         if (kit == keyframe_data_.end()) continue;
@@ -329,91 +459,74 @@ bool MapManager::saveMap(const std::string & path)
         if (dit == kit->second.end()) continue;
 
         try {
-          auto bytes = fit->second->serialize(dit->second);
+          auto bytes = serialize(format_name, dit->second);
           if (bytes.empty()) continue;
 
-          sqlite3_bind_int64(stmt, 1, static_cast<int64_t>(key_list_[i]));
-          sqlite3_bind_text(stmt, 2, data_key.c_str(), -1, SQLITE_TRANSIENT);
-          sqlite3_bind_blob(stmt, 3, bytes.data(), static_cast<int>(bytes.size()), SQLITE_TRANSIENT);
-          sqlite3_step(stmt);
-          sqlite3_reset(stmt);
+          bindValue(stmt, 1, static_cast<int64_t>(key_list_[i]));
+          bindValue(stmt, 2, data_key);
+          bindValue(stmt, 3, bytes);
+          insertRow(stmt);
         } catch (const std::bad_any_cast & e) {
           // Type contract violation — log and skip
         }
       }
     }
-    sqlite3_finalize(stmt);
   }
 
   // Global data blobs
   {
-    sqlite3_stmt * stmt;
-    sqlite3_prepare_v2(db, "INSERT INTO global_data VALUES(?,?)", -1, &stmt, nullptr);
+    const Statement statement = prepare(db, "INSERT INTO global_data VALUES(?,?)");
+    sqlite3_stmt * stmt = statement.get();
 
-    for (const auto & [data_key, format_name] : global_formats_) {
-      auto fit = fmt_reg.find(format_name);
-      if (fit == fmt_reg.end()) continue;
+    for (const auto & [data_key, format_name] : global_formats) {
       auto dit = global_data_.find(data_key);
       if (dit == global_data_.end()) continue;
 
       try {
-        auto bytes = fit->second->serialize(dit->second);
+        auto bytes = serialize(format_name, dit->second);
         if (bytes.empty()) continue;
 
-        sqlite3_bind_text(stmt, 1, data_key.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_blob(stmt, 2, bytes.data(), static_cast<int>(bytes.size()), SQLITE_TRANSIENT);
-        sqlite3_step(stmt);
-        sqlite3_reset(stmt);
+        bindValue(stmt, 1, data_key);
+        bindValue(stmt, 2, bytes);
+        insertRow(stmt);
       } catch (const std::bad_any_cast &) {
       }
     }
-    sqlite3_finalize(stmt);
   }
 
   // Edges
   {
-    sqlite3_stmt * stmt;
-    sqlite3_prepare_v2(db, "INSERT INTO edges VALUES(?,?,?)", -1, &stmt, nullptr);
-    for (const auto & [edge, owner] : edge_owners_) {
-      sqlite3_bind_int64(stmt, 1, static_cast<int64_t>(edge.first));
-      sqlite3_bind_int64(stmt, 2, static_cast<int64_t>(edge.second));
-      sqlite3_bind_text(stmt, 3, owner.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_step(stmt);
-      sqlite3_reset(stmt);
+    const Statement statement = prepare(db, "INSERT INTO edges VALUES(?,?,?)");
+    sqlite3_stmt * stmt = statement.get();
+    for (const auto & [edge, owners] : edge_owners_) {
+      for (const auto & owner : owners) {
+        bindValue(stmt, 1, static_cast<int64_t>(edge.first));
+        bindValue(stmt, 2, static_cast<int64_t>(edge.second));
+        bindValue(stmt, 3, owner);
+        insertRow(stmt);
+      }
     }
-    sqlite3_finalize(stmt);
   }
 
   // Data formats (self-describing)
   {
-    sqlite3_stmt * stmt;
-    sqlite3_prepare_v2(db, "INSERT INTO data_formats VALUES(?,?,?)", -1, &stmt, nullptr);
-    for (const auto & [dk, fmt] : keyframe_formats_) {
-      sqlite3_bind_text(stmt, 1, dk.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(stmt, 2, fmt.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(stmt, 3, "keyframe", -1, SQLITE_STATIC);
-      sqlite3_step(stmt);
-      sqlite3_reset(stmt);
+    const Statement statement = prepare(db, "INSERT INTO data_formats VALUES(?,?,?)");
+    sqlite3_stmt * stmt = statement.get();
+    for (const auto & [dk, fmt] : keyframe_formats) {
+      bindValue(stmt, 1, dk);
+      bindValue(stmt, 2, fmt);
+      bindValue(stmt, 3, std::string("keyframe"));
+      insertRow(stmt);
     }
-    for (const auto & [dk, fmt] : global_formats_) {
-      sqlite3_bind_text(stmt, 1, dk.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(stmt, 2, fmt.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(stmt, 3, "global", -1, SQLITE_STATIC);
-      sqlite3_step(stmt);
-      sqlite3_reset(stmt);
+    for (const auto & [dk, fmt] : global_formats) {
+      bindValue(stmt, 1, dk);
+      bindValue(stmt, 2, fmt);
+      bindValue(stmt, 3, std::string("global"));
+      insertRow(stmt);
     }
-    sqlite3_finalize(stmt);
   }
 
   execSql(db, "COMMIT;");
-  sqlite3_close(db);
-  RCLCPP_INFO(
-    logger_,
-    "\033[33m[MapManager]\033[0m Saved map: %s (%zu keyframes, %zu edges)",
-    path.c_str(),
-    key_list_.size(),
-    edge_owners_.size());
-  return true;
 }
 
 bool MapManager::loadMap(const std::string & path)
@@ -439,6 +552,8 @@ bool MapManager::loadMap(const std::string & path)
   key_list_.clear();
   key_owner_plugin_.clear();
   global_data_.clear();
+  loaded_keyframe_formats_.clear();
+  loaded_global_formats_.clear();
   adjacency_.clear();
   edge_owners_.clear();
 
@@ -489,7 +604,6 @@ bool MapManager::loadMap(const std::string & path)
 
   // Load data formats
   std::unordered_map<std::string, std::string> loaded_formats;  // data_key → format
-  std::unordered_map<std::string, std::string> loaded_scopes;  // data_key → scope
   {
     sqlite3_stmt * stmt;
     sqlite3_prepare_v2(db, "SELECT data_key, format, scope FROM data_formats", -1, &stmt, nullptr);
@@ -498,7 +612,7 @@ bool MapManager::loadMap(const std::string & path)
       std::string fmt(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1)));
       std::string scope(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2)));
       loaded_formats[dk] = fmt;
-      loaded_scopes[dk] = scope;
+      (scope == "global" ? loaded_global_formats_ : loaded_keyframe_formats_)[dk] = fmt;
     }
     sqlite3_finalize(stmt);
   }
@@ -517,13 +631,16 @@ bool MapManager::loadMap(const std::string & path)
       auto fmt_it = loaded_formats.find(data_key);
       if (fmt_it == loaded_formats.end()) continue;
       auto reg_it = fmt_reg.find(fmt_it->second);
-      if (reg_it == fmt_reg.end()) continue;
 
       const void * blob = sqlite3_column_blob(stmt, 2);
       int blob_size = sqlite3_column_bytes(stmt, 2);
       if (!blob || blob_size <= 0) continue;
 
       std::vector<uint8_t> bytes(static_cast<const uint8_t *>(blob), static_cast<const uint8_t *>(blob) + blob_size);
+      if (reg_it == fmt_reg.end()) {
+        keyframe_data_[gtsam_key][data_key] = std::any(std::move(bytes));
+        continue;
+      }
       try {
         auto data = reg_it->second->deserialize(bytes);
         if (data.has_value()) {
@@ -546,13 +663,16 @@ bool MapManager::loadMap(const std::string & path)
       auto fmt_it = loaded_formats.find(data_key);
       if (fmt_it == loaded_formats.end()) continue;
       auto reg_it = fmt_reg.find(fmt_it->second);
-      if (reg_it == fmt_reg.end()) continue;
 
       const void * blob = sqlite3_column_blob(stmt, 1);
       int blob_size = sqlite3_column_bytes(stmt, 1);
       if (!blob || blob_size <= 0) continue;
 
       std::vector<uint8_t> bytes(static_cast<const uint8_t *>(blob), static_cast<const uint8_t *>(blob) + blob_size);
+      if (reg_it == fmt_reg.end()) {
+        global_data_[data_key] = std::any(std::move(bytes));
+        continue;
+      }
       try {
         auto data = reg_it->second->deserialize(bytes);
         if (data.has_value()) {
@@ -565,9 +685,10 @@ bool MapManager::loadMap(const std::string & path)
   }
 
   // Load edges
+  size_t num_edges = 0;
   {
     sqlite3_stmt * stmt;
-    sqlite3_prepare_v2(db, "SELECT key_a, key_b, owner FROM edges", -1, &stmt, nullptr);
+    sqlite3_prepare_v2(db, "SELECT key_a, key_b, owner FROM edges ORDER BY rowid", -1, &stmt, nullptr);
 
     while (sqlite3_step(stmt) == SQLITE_ROW) {
       auto ka = static_cast<gtsam::Key>(sqlite3_column_int64(stmt, 0));
@@ -578,7 +699,8 @@ bool MapManager::loadMap(const std::string & path)
       adjacency_[ka].push_back(kb);
       adjacency_[kb].push_back(ka);
       if (!owner.empty()) {
-        edge_owners_[std::make_pair(std::min(ka, kb), std::max(ka, kb))] = owner;
+        edge_owners_[std::make_pair(std::min(ka, kb), std::max(ka, kb))].push_back(owner);
+        num_edges++;
       }
     }
     sqlite3_finalize(stmt);
@@ -597,7 +719,7 @@ bool MapManager::loadMap(const std::string & path)
     "\033[33m[MapManager]\033[0m Loaded map: %s (%zu keyframes, %zu edges)",
     path.c_str(),
     key_list_.size(),
-    edge_owners_.size());
+    num_edges);
   return true;
 }
 

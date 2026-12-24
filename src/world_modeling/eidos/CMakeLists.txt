@@ -138,6 +138,13 @@ install(FILES
   DESTINATION share/${PROJECT_NAME}
 )
 
+# ---- Tests ----
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_map_persistence test/test_map_persistence.cpp)
+  target_link_libraries(test_map_persistence eidos_core)
+endif()
+
 # ---- Export ----
 ament_export_include_directories(include)
 ament_export_libraries(eidos_core eidos_plugins)

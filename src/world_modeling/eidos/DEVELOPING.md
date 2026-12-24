@@ -290,12 +290,13 @@ CREATE TABLE global_data (
   data     BLOB
 );
 
--- Factor graph edges between keyframes
+-- Factor graph edges between keyframes, one row per factor. The same pair can repeat, with
+-- different owners or the same one. Older maps have PRIMARY KEY (key_a, key_b) here and
+-- hold only the newest owner of each pair; they still load.
 CREATE TABLE edges (
   key_a INTEGER,
   key_b INTEGER,
-  owner TEXT,
-  PRIMARY KEY (key_a, key_b)
+  owner TEXT
 );
 
 -- Self-describing format registry (maps data keys to format handlers)
@@ -417,13 +418,17 @@ future reader can deserialize without knowing about your plugin.
 
 ### Save / Load Flow
 
-- **Save** (`saveMap(path)`): Opens a new SQLite file. Writes metadata, keyframe poses,
-  serialized keyframe data blobs, global data blobs, edges, and format mappings in a
-  single transaction. Uses WAL journal mode.
+- **Save** (`saveMap(path)`): Writes metadata, keyframe poses, serialized keyframe data
+  blobs, global data blobs, edges, and format mappings to a new SQLite file `<path>.tmp` in a
+  single transaction, then renames it to `path`. An existing map is replaced as a whole. If
+  anything fails, `saveMap()` logs the reason, returns false and leaves the existing map as it
+  was. A map without keyframes never replaces an existing file. The disk needs room for both files during the save.
 - **Load** (`loadMap(path)`): Opens the SQLite file read-only. Clears existing state.
   Loads keyframe poses immediately. Reads the `data_formats` table to discover which
   format handles each data key, then deserializes all keyframe and global data blobs
-  using the format registry. Loaded keyframes are tracked as prior map keys
+  using the format registry. Data in a format this build does not know is kept as raw bytes.
+  A later save writes back all loaded data, also that of plugins that are not running.
+  Loaded keyframes are tracked as prior map keys
   (`prior_map_keys_`) so the system can distinguish them from newly created keyframes.
 
 ## 7. Replaying Old Bags Without EIDOS Topics
