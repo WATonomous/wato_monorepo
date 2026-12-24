@@ -294,8 +294,8 @@ if [[ "$SAVE_MAP" == "1" ]]; then
   echo "==> Saving the map -> $OUT_HOST/map.map"
   # `ros2 service call` succeeds whatever the answer is: read the answer.
   SAVE_REPLY="$(wm_exec "timeout 300 ros2 service call /world_modeling/slam/save_map eidos_msgs/srv/SaveMap \
-    \"{filepath: '$OUT_WM/map.map'}\"" 2>&1 | tail -1)" || true
-  echo "    $SAVE_REPLY"
+    \"{filepath: '$OUT_WM/map.map'}\"" 2>&1 | grep -E "success=|rror|imed out" | tail -1)" || true
+  echo "    ${SAVE_REPLY:-no answer from save_map}"
   if [[ "$SAVE_REPLY" != *"success=True"* || ! -s "$OUT_HOST/map.map" ]]; then
     echo "==> The map was NOT saved"
     SAVE_FAILED=1
