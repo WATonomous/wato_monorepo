@@ -48,6 +48,12 @@ A measurement that failed or was rejected adds no factor:
 
 With `add_factors: false` (shadow mode) every keyframe becomes a state without a visual factor, so other plugins can be scored on the same keyframes, and the measurements are still published.
 
+**The model service.** In create mode tracking starts once the pose service is up and every camera has sent images (`isReady()`). When the service disappears later, states go on without measurements if `create_without_measurement` or shadow mode allows it, and measuring starts again when it is back; otherwise no states are created meanwhile. An answer that is not a finite pose counts as failed. Latch mode never holds tracking back.
+
+**Cameras.** Every configured camera is needed: while one sends nothing, nothing is measured and a warning names it. `min_cameras` is about the cameras the service could use, not about missing images. Remove a dead camera from `cameras`.
+
+**Dense points.** `cloud.enabled` needs the Python server (`server:=python`). The C++ node returns none, and the plugin warns.
+
 States are created about one pose-service call after their time. `GpsFactor` and `ImuFactor` match states by their timestamp, so this delay does not change what they attach.
 
 ## Latch mode

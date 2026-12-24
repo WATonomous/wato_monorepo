@@ -195,6 +195,21 @@ void OdometryFactor::odometryCallback(const nav_msgs::msg::Odometry::SharedPtr m
     return;
   }
   const double t = toSec(msg->header.stamp) + time_offset_;
+  const auto & p = msg->pose.pose.position;
+  const auto & q = msg->pose.pose.orientation;
+  const double q_norm = std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
+  if (
+    !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || !(std::abs(q_norm - 1.0) < 1e-2) ||
+    !std::isfinite(t))
+  {
+    RCLCPP_WARN_THROTTLE(
+      node_->get_logger(),
+      *node_->get_clock(),
+      5000,
+      "[%s] ignoring odometry that is not a finite pose",
+      name_.c_str());
+    return;
+  }
   const gtsam::Pose3 pose = toPose3(msg->pose.pose);
   if (!buffer_->push(t, pose) && buffer_->newest() - t > kBackwardsResetSec) {
     buffer_->clear();  // time jumped backwards (bag loop / clock reset)

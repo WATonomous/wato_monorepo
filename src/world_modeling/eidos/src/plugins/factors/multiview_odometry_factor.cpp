@@ -92,6 +92,7 @@ gtsam::Key MultiViewOdometryFactor::biasKey(gtsam::Key state)
 MultiViewOdometryFactor::~MultiViewOdometryFactor()
 {
   running_ = false;
+  if (keyframes_) keyframes_->cancel();
   if (worker_.joinable()) worker_.join();
 }
 
@@ -168,6 +169,14 @@ void MultiViewOdometryFactor::onInitialize()
   node_->get_parameter(prefix + ".bias.enabled", bias_enabled_);
   node_->get_parameter(prefix + ".bias.prior_sigma", bias_prior_sigma_);
   node_->get_parameter(prefix + ".bias.random_walk", bias_random_walk_);
+  if (robust_kernel_ != "none" && robust_kernel_ != "huber" && robust_kernel_ != "cauchy") {
+    RCLCPP_WARN(
+      node_->get_logger(),
+      "[%s] unknown robust_kernel '%s' (none|huber|cauchy); using huber",
+      name_.c_str(),
+      robust_kernel_.c_str());
+    robust_kernel_ = "huber";
+  }
   if (bias_prior_sigma_.size() != 3 || bias_random_walk_.size() != 3) {
     throw std::invalid_argument(name_ + ": bias.prior_sigma and bias.random_walk need three values");
   }
@@ -267,6 +276,7 @@ void MultiViewOdometryFactor::deactivate()
 {
   if (!running_.exchange(false)) return;
   tracking_ = false;
+  keyframes_->cancel();
   if (worker_.joinable()) worker_.join();
   keyframes_->deactivate();
   if (depth_) depth_->setActive(false);
@@ -281,6 +291,12 @@ void MultiViewOdometryFactor::deactivate()
   }
   pending_.clear();
   RCLCPP_INFO(node_->get_logger(), "[%s] deactivated", name_.c_str());
+}
+
+bool MultiViewOdometryFactor::isReady() const
+{
+  if (mode_ != Mode::kCreate) return true;
+  return running_ && keyframes_->servicesReady(false) && keyframes_->latestFrames().has_value();
 }
 
 void MultiViewOdometryFactor::onTrackingBegin(const gtsam::Pose3 & /*pose*/)
@@ -447,8 +463,11 @@ void MultiViewOdometryFactor::workLoop()
     if (!keyframes_->servicesReady(false)) {
       RCLCPP_WARN_THROTTLE(
         node_->get_logger(), *node_->get_clock(), 10000, "[%s] waiting for the pose service", name_.c_str());
-      sleepMs(200);
-      continue;
+      // Keyframes that do not need a measurement go on without the service, so the graph does not stop.
+      if (!anchor_ || (add_factors_ && !create_without_measurement_)) {
+        sleepMs(200);
+        continue;
+      }
     }
     {
       std::lock_guard<std::mutex> lock(ready_mtx_);

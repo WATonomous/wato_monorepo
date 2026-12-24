@@ -28,6 +28,8 @@ With `shadow_odometry: true` the plugin also measures every consecutive keyframe
 
 The pose service takes roughly 0.3 s for two sets of three images on an RTX 4090. If keyframes arrive faster than they can be measured, the oldest waiting ones are skipped (`max_queue`); their images are still recorded.
 
+Place descriptors (`candidate_mode` `place_recognition` or `both`, the default) come from the Python `map_anything` server only. With the C++ node, set `candidate_mode: distance`; otherwise nothing is measured, and a warning says so.
+
 ## Parameters
 
 | Parameter | Type | Default | Description |

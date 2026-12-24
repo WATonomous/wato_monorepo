@@ -27,6 +27,7 @@ The services appear once the models are loaded, so clients can use service avail
 """
 
 import os
+import sys
 import threading
 import time
 from typing import Dict, List, Optional
@@ -37,7 +38,7 @@ import rclpy
 from ament_index_python.packages import get_package_share_directory
 from eidos_msgs.srv import ComputePlaceDescriptors, EstimateRelativePose
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
@@ -130,10 +131,24 @@ class MapAnythingServer(Node):
         os.environ.setdefault("TORCH_HOME", os.path.join(self.cache_dir, "torch"))
         self.model = None
         self.place = None
-        self._loader = threading.Thread(target=self._load, daemon=True)
+        self.load_failed = False
+        self._loader = threading.Thread(target=self._load_or_stop, daemon=True)
         self._loader.start()
 
     # ---- startup --------------------------------------------------------------------------------
+
+    def _load_or_stop(self) -> None:
+        """Load the models; without them the node has no service, so it ends with an error instead of
+        running on silently."""
+        try:
+            self._load()
+        except Exception as error:  # noqa: BLE001 - whatever it is, the server cannot work
+            self.load_failed = True
+            self.get_logger().fatal(
+                f"cannot load {self.checkpoint} on {self.device} (cache {self.cache_dir}): {error!r}. "
+                "The weights are downloaded on the first start, which needs a network connection. Stopping"
+            )
+            rclpy.try_shutdown()
 
     def _load(self) -> None:
         from map_anything.model import MapAnythingModel  # imports torch
@@ -144,15 +159,7 @@ class MapAnythingServer(Node):
         )
         self.model = MapAnythingModel(self.checkpoint, self.device)
         if self.place_recognition:
-            from map_anything.place import PlaceDescriptor
-
-            self.place = PlaceDescriptor(self.device)
-            self.create_service(
-                ComputePlaceDescriptors,
-                "~/compute_place_descriptors",
-                self._on_descriptors,
-                callback_group=self._gpu_group,
-            )
+            self._load_place_recognition()
         self.create_service(
             EstimateRelativePose,
             "~/estimate_relative_pose",
@@ -163,6 +170,23 @@ class MapAnythingServer(Node):
             f"ready after {time.perf_counter() - start:.0f} s: fit={self.fit}, "
             f"crop_bottom={self.crop_bottom}, extrinsics="
             f"{'TF + ' + ', '.join(self.overrides) if self.overrides else 'TF'}"
+        )
+
+    def _load_place_recognition(self) -> None:
+        try:
+            from map_anything.place import PlaceDescriptor
+
+            self.place = PlaceDescriptor(self.device)
+        except Exception as error:  # noqa: BLE001 - poses do not need it
+            self.get_logger().error(
+                f"cannot load MegaLoc: {error!r}. There is no place descriptor service; poses are served"
+            )
+            return
+        self.create_service(
+            ComputePlaceDescriptors,
+            "~/compute_place_descriptors",
+            self._on_descriptors,
+            callback_group=self._gpu_group,
         )
 
     def _watch(self, camera: str) -> None:
@@ -299,6 +323,8 @@ class MapAnythingServer(Node):
                 estimate = relative_rig_pose(
                     poses_a, extrinsics_a, poses_b, extrinsics_b
                 )
+            if not np.all(np.isfinite(estimate.rig_a_from_rig_b)):
+                raise RequestError("the model gave a pose that is not finite")
         except RequestError as error:
             response.success = False
             response.message = str(error)
@@ -346,19 +372,20 @@ class MapAnythingServer(Node):
         return response
 
 
-def main(args: Optional[List[str]] = None) -> None:
+def main(args: Optional[List[str]] = None) -> int:
     rclpy.init(args=args)
     node = MapAnythingServer()
     executor = MultiThreadedExecutor(num_threads=4)
     executor.add_node(node)
     try:
         executor.spin()
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()
         rclpy.try_shutdown()
+    return 1 if node.load_failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

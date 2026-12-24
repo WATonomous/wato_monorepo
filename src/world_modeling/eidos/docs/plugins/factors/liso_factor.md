@@ -56,6 +56,8 @@ The guess has to be within `max_correspondence_distance` of the true pose. Holdi
 
 Once the forward speed is known, a match that ends up more than `max_correspondence_distance` from the guess is rejected like a failed one. GICP does not land that far from a good guess; it gets there by sliding, typically along a straight road, and locking on there would offset everything after it. Before the speed is known (the first scans) the guess assumes standing still and this check is off.
 
+With `submap_source: prior_map` (localization) LISO never re-acquires. Its guess is dead-reckoned there too, and a match far from the guess is rejected, so after a lidar outage long enough for dead-reckoning to be off by more than `max_correspondence_distance` it does not find the map again: on the July 7 2026 drive, 20 % of 20 s outages while moving, none of 10 s.
+
 The IMU subscription has its own callback group, so samples keep arriving while a scan is being matched.
 
 ## Re-acquiring

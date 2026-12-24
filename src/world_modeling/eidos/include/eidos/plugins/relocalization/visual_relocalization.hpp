@@ -104,7 +104,7 @@ private:
   std::atomic<bool> attempt_running_{false};
   std::mutex result_mtx_;
   std::optional<Estimate> result_;
-  bool active_ = false;
+  std::atomic<bool> active_{false};
 
   // ---- Parameters ----
   std::string keyframes_from_ = "visual_loop_closure_factor";

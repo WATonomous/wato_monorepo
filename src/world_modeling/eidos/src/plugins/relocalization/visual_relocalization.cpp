@@ -33,6 +33,8 @@ namespace eidos
 
 VisualRelocalization::~VisualRelocalization()
 {
+  active_ = false;
+  if (keyframes_) keyframes_->cancel();
   if (thread_.joinable()) thread_.join();
 }
 
@@ -83,6 +85,7 @@ void VisualRelocalization::activate()
 void VisualRelocalization::deactivate()
 {
   active_ = false;
+  if (keyframes_) keyframes_->cancel();
   if (thread_.joinable()) thread_.join();
   keyframes_->deactivate();
   estimate_pub_->on_deactivate();
@@ -170,12 +173,13 @@ std::optional<gtsam::Pose3> VisualRelocalization::locate(
 void VisualRelocalization::attempt()
 {
   if (!keyframes_->servicesReady(true)) {
-    RCLCPP_INFO_THROTTLE(
+    RCLCPP_WARN_THROTTLE(
       node_->get_logger(),
       *node_->get_clock(),
       5000,
-      "[%s] waiting for the pose and descriptor services",
-      name_.c_str());
+      "[%s] cannot relocalize: %s",
+      name_.c_str(),
+      keyframes_->missingServices(true).c_str());
     return;
   }
   const auto first = keyframes_->latestFrames();

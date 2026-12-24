@@ -116,6 +116,8 @@ void KeyframeMapVisualization::render(const gtsam::Values & optimized_values)
 
       Eigen::Vector3f pos(poses_6d->points[idx].x, poses_6d->points[idx].y, poses_6d->points[idx].z);
       if ((pos - current_pos).norm() > window_radius_) continue;
+      // Not every keyframe has a cloud (e.g. MultiViewOdometryFactor's cloud.every_n)
+      if (!map_manager_->hasKeyframeData(key_list[i], pointcloud_from_)) continue;
       keys.push_back(key_list[i]);
     }
   }

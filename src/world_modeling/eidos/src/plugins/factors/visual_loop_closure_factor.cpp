@@ -170,6 +170,7 @@ void VisualLoopClosureFactor::deactivate()
   if (!running_.exchange(false)) return;
   active_ = false;
   queue_cv_.notify_all();
+  keyframes_->cancel();
   if (record_thread_.joinable()) record_thread_.join();
   if (measure_thread_.joinable()) measure_thread_.join();
   keyframes_->deactivate();
@@ -180,6 +181,7 @@ void VisualLoopClosureFactor::deactivate()
     recorded_.clear();
     results_.clear();
   }
+  last_processed_.reset();
   RCLCPP_INFO(node_->get_logger(), "[%s] deactivated", name_.c_str());
 }
 
@@ -290,9 +292,10 @@ void VisualLoopClosureFactor::measureLoop()
         node_->get_logger(),
         *node_->get_clock(),
         10000,
-        "[%s] waiting for the pose%s service; keyframes are being recorded",
+        "[%s] no loop closures yet: %s%s. Keyframes are being recorded",
         name_.c_str(),
-        need_descriptors ? " and descriptor" : "");
+        keyframes_->missingServices(need_descriptors).c_str(),
+        need_descriptors ? ", or set candidate_mode to distance, which needs only the pose service" : "");
       std::this_thread::sleep_for(std::chrono::milliseconds(200));
       continue;
     }

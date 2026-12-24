@@ -31,7 +31,7 @@
 # - Single-tenant: waits while another eidos_visual_eval.sh runs, or while a file PAUSE exists in
 #   SUITE_DIR (so another session can take a turn), or while the CPU is loaded (a loaded CPU slows
 #   the pose service, and camera keyframes then thin out).
-# - Frees stale Zenoh shared memory between runs when /dev/shm fills up (SHM_CLEANUP script).
+# - SHM_CLEANUP=<script>: run between runs when /dev/shm fills up, to free stale Zenoh shared memory.
 # - When the map_anything server never becomes ready, kills it and retries once.
 set -u
 MONO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -41,7 +41,7 @@ BAG="$MONO/bags/jul7_2026_07_07/sensors_2026_07_07-23_01_24_2_with_eidos.mcap"
 TF="${TF_STATIC:-$MONO/tools/eidos_regression/tf/jul7_fixed.yaml}"
 CHECKPOINT="${CHECKPOINT:-facebook/map-anything}"
 MAX_LOAD="${MAX_LOAD:-14}"
-SHM_CLEANUP="${SHM_CLEANUP:-/mnt/data/bags/ma_work/shm_cleanup.sh}"
+SHM_CLEANUP="${SHM_CLEANUP:-}"
 ALL_CAMS="camera_pano_nn camera_pano_ne camera_pano_ee camera_pano_se camera_pano_ss camera_pano_sw camera_pano_ww camera_pano_nw"
 [[ -f "$SUITE_DIR/runs.tsv" ]] || { echo "no $SUITE_DIR/runs.tsv: run tools/eidos_regression/suite.py write"; exit 1; }
 set -a
@@ -69,7 +69,7 @@ while IFS=$'\t' read -r name cams rate gps_outage lidar_outage; do
   if [[ -f "$out/map.map" ]]; then log "skip $run: done"; continue; fi
   if [[ -e "$out/out" ]]; then log "skip $run: an earlier attempt left $out (inspect, remove, rerun)"; continue; fi
   while busy; do sleep 20; done
-  if [[ -x "$SHM_CLEANUP" || -f "$SHM_CLEANUP" ]] && (( $(df --output=used /dev/shm | tail -1) > 6000000 )); then
+  if [[ -f "$SHM_CLEANUP" ]] && (( $(df --output=used /dev/shm | tail -1) > 6000000 )); then
     log "shm cleanup"
     bash "$SHM_CLEANUP" 2>&1 | tail -1 | tee -a "$SUITE_DIR/suite.log"
   fi

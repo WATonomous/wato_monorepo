@@ -292,8 +292,14 @@ echo "==> Playback done; letting pending measurements finish"
 sleep 10
 if [[ "$SAVE_MAP" == "1" ]]; then
   echo "==> Saving the map -> $OUT_HOST/map.map"
-  wm_exec "ros2 service call /world_modeling/slam/save_map eidos_msgs/srv/SaveMap \"{filepath: '$OUT_WM/map.map'}\"" \
-    | tail -1 | sed 's/^/    /'
+  # `ros2 service call` succeeds whatever the answer is: read the answer.
+  SAVE_REPLY="$(wm_exec "timeout 300 ros2 service call /world_modeling/slam/save_map eidos_msgs/srv/SaveMap \
+    \"{filepath: '$OUT_WM/map.map'}\"" 2>&1 | grep -E "success=|rror|imed out" | tail -1)" || true
+  echo "    ${SAVE_REPLY:-no answer from save_map}"
+  if [[ "$SAVE_REPLY" != *"success=True"* || ! -s "$OUT_HOST/map.map" ]]; then
+    echo "==> The map was NOT saved"
+    SAVE_FAILED=1
+  fi
 fi
 docker exec "$WM" pkill -INT -f "bag record -o $OUT_WM/out" || true
 wait "$REC_PID" || true
@@ -304,3 +310,4 @@ grep -E "\[(visual_loop_closure_factor|euclidean_distance_loop_closure_factor)\]
   "$OUT_HOST/eidos.log" | tail -3 | sed 's/^.*\]: /    /' || true
 grep -E "\[multiview_odometry_factor\] keyframes" "$OUT_HOST/eidos.log" | tail -1 | sed 's/^.*\]: /    /' || true
 echo "==> Done: $OUT_HOST"
+[[ "${SAVE_FAILED:-0}" == "0" ]] || exit 1
