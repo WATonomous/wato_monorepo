@@ -10,7 +10,7 @@ error(A + plugin) <= error(A) + tolerance
 
 The tolerance is the run-to-run noise. Two runs of the same configuration differ because the pose service's timing changes which keyframes get measured. In Nov 2026 two such runs differed by 0.15–0.2 m in live median, so the default tolerance is 0.2 m.
 
-It grew out of the Nov 2026 factor ablation (`/mnt/data/bags/ma_work/ablation`, write-up: https://claude.ai/artifact/FnHd5y7QjtcDUUgmkHWdNt). The ablation measured the configurations; this suite turns that into a pass/fail rule.
+It grew out of the Nov 2026 factor ablation. The ablation measured the configurations; this suite turns that into a pass/fail rule.
 
 ## Files
 
@@ -192,7 +192,7 @@ The 0.2 m tolerance rests on one pair of runs and on `live_median` only. Before 
 
 **Adding a second drive:**
 
-The May 30 two-lap bag (`/mnt/data/bags/recording_20260530_144049`, 3 front cameras) has same-direction revisits for loop closure. MapAnything's bias also has the opposite sign there (+3.8 % long, against −3.7 % short on July 7). Without it, the suite cannot catch a plugin that only works on one bag. Adding it needs `suite.py` to take the bag and camera set per configuration.
+The May 30 two-lap bag (`recording_20260530_144049`, 3 front cameras) has same-direction revisits for loop closure. MapAnything's bias also has the opposite sign there (+3.8 % long, against −3.7 % short on July 7). Without it, the suite cannot catch a plugin that only works on one bag. Adding it needs `suite.py` to take the bag and camera set per configuration.
 
 ## Known failures
 

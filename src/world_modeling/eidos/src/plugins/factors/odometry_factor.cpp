@@ -203,7 +203,11 @@ void OdometryFactor::odometryCallback(const nav_msgs::msg::Odometry::SharedPtr m
     !std::isfinite(t))
   {
     RCLCPP_WARN_THROTTLE(
-      node_->get_logger(), *node_->get_clock(), 5000, "[%s] ignoring odometry that is not a finite pose", name_.c_str());
+      node_->get_logger(),
+      *node_->get_clock(),
+      5000,
+      "[%s] ignoring odometry that is not a finite pose",
+      name_.c_str());
     return;
   }
   const gtsam::Pose3 pose = toPose3(msg->pose.pose);

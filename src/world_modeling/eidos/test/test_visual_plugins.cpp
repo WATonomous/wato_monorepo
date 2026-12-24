@@ -18,6 +18,8 @@
 #include <gtest/gtest.h>
 #include <gtsam/inference/Symbol.h>
 #include <gtsam/slam/BetweenFactor.h>
+#include <rcutils/logging.h>
+#include <tf2_ros/buffer.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -41,9 +43,7 @@
 #include <nav_msgs/msg/odometry.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
-#include <rcutils/logging.h>
 #include <sensor_msgs/msg/compressed_image.hpp>
-#include <tf2_ros/buffer.h>
 
 #include "eidos/map/map_manager.hpp"
 #include "eidos/plugins/factors/multiview_odometry_factor.hpp"
@@ -332,8 +332,7 @@ TEST_F(VisualPlugins, MultiviewCreateIsReadyOnlyWithServiceAndEveryCamera)
 
 TEST_F(VisualPlugins, MultiviewLatchNeverHoldsTrackingBack)
 {
-  auto plugin =
-    makeFactor<eidos::MultiViewOdometryFactor>("mv", multiviewParams({{"mv.mode", std::string("latch")}}));
+  auto plugin = makeFactor<eidos::MultiViewOdometryFactor>("mv", multiviewParams({{"mv.mode", std::string("latch")}}));
   plugin->activate();
   EXPECT_TRUE(plugin->isReady());
   plugin->deactivate();
@@ -363,8 +362,8 @@ TEST_F(VisualPlugins, MultiviewCreatesMeasuredStates)
 
 TEST_F(VisualPlugins, MultiviewRejectsAnswersThatAreNotFinite)
 {
-  auto plugin = makeFactor<eidos::MultiViewOdometryFactor>(
-    "mv", multiviewParams({{"mv.create_without_measurement", true}}));
+  auto plugin =
+    makeFactor<eidos::MultiViewOdometryFactor>("mv", multiviewParams({{"mv.create_without_measurement", true}}));
   startModel();
   model_->set([](auto & r) { r.relative_pose.position.x = kNaN; });
   plugin->activate();
@@ -396,8 +395,8 @@ TEST_F(VisualPlugins, MultiviewRejectsAnswersThatAreNotFinite)
 
 TEST_F(VisualPlugins, MultiviewKeepsCreatingStatesWithoutTheServiceWhenAllowed)
 {
-  auto plugin = makeFactor<eidos::MultiViewOdometryFactor>(
-    "mv", multiviewParams({{"mv.create_without_measurement", true}}));
+  auto plugin =
+    makeFactor<eidos::MultiViewOdometryFactor>("mv", multiviewParams({{"mv.create_without_measurement", true}}));
   startModel();
   plugin->activate();
   startImages();
@@ -501,8 +500,7 @@ TEST_F(VisualPlugins, SaysThatTheServiceReturnsNoDensePoints)
 
 TEST_F(VisualPlugins, MultiviewLatchMeasuresOtherPluginsStates)
 {
-  auto plugin =
-    makeFactor<eidos::MultiViewOdometryFactor>("mv", multiviewParams({{"mv.mode", std::string("latch")}}));
+  auto plugin = makeFactor<eidos::MultiViewOdometryFactor>("mv", multiviewParams({{"mv.mode", std::string("latch")}}));
   startModel();
   plugin->activate();
   startImages();
@@ -533,7 +531,8 @@ TEST_F(VisualPlugins, ACameraFarBehindTheOthersDoesNotClearThem)
   makeNode("vis", {{"vis.buffer_duration", 10.0}});
   eidos::VisualKeyframes keyframes(node_, "vis", group_);
   keyframes.activate();
-  ASSERT_TRUE(waitUntil([&] { return image_pubs_[0]->get_subscription_count() > 0 && image_pubs_[1]->get_subscription_count() > 0; }));
+  ASSERT_TRUE(waitUntil(
+    [&] { return image_pubs_[0]->get_subscription_count() > 0 && image_pubs_[1]->get_subscription_count() > 0; }));
   auto send = [&](std::size_t camera, double stamp) {
     publishImage(camera, stamp);
     std::this_thread::sleep_for(20ms);
@@ -564,7 +563,8 @@ class LoopClosure : public VisualPlugins
 protected:
   void drive(eidos::VisualLoopClosureFactor & plugin, std::vector<gtsam::NonlinearFactor::shared_ptr> & factors)
   {
-    ASSERT_TRUE(waitUntil([&] { return image_pubs_[0]->get_subscription_count() > 0 && image_pubs_[1]->get_subscription_count() > 0; }));
+    ASSERT_TRUE(waitUntil(
+      [&] { return image_pubs_[0]->get_subscription_count() > 0 && image_pubs_[1]->get_subscription_count() > 0; }));
     const std::vector<std::pair<double, double>> keyframes{{0.0, 100.0}, {50.0, 110.0}, {1.0, 200.0}};
     for (uint64_t i = 0; i < keyframes.size(); ++i) {
       const auto [position, stamp] = keyframes[i];

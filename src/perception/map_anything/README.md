@@ -49,7 +49,7 @@ ros2 launch map_anything map_anything.launch.yaml server:=python   # old Python 
 ```
 
 - **C++ node.** It reads `rays.onnx`, `encoder.onnx`, `core.onnx` and `export.json` from `model_dir`. On first start on a GPU it builds TensorRT engines from them into `engine_cache_dir`, about 90 s on a 4090, and loads them in about 6 s after that. An engine file's name holds the GPU, the TensorRT version and a hash of the graphs, so a re-export or another GPU builds new ones. The service appears once the engines are loaded.
-- **Python server weights.** About 4.6 GB per checkpoint, plus MegaLoc. They download on first start into `cache_dir`, which defaults to the mounted `/opt/watonomous/models/map_anything`. The services appear once the models are loaded, about 30 s with a warm cache.
+- **Python server weights.** About 4.6 GB per checkpoint, plus MegaLoc. They download on first start into `cache_dir`, which defaults to the mounted `/opt/watonomous/models/map_anything`. The services appear once the models are loaded, about 30 s with a warm cache. If MapAnything cannot be loaded, the server ends with an error.
 - **Enabling the plugins.** Add `visual_loop_closure_factor` to `factor_plugins` in `eidos_slam.yaml`, and `visual_relocalization` to `relocalization_plugins` in `eidos_localization.yaml`. Both config blocks are already there. Both need place descriptors, so they need the Python server for now.
 - **Prior map.** `visual_relocalization` needs a prior map saved while `visual_loop_closure_factor` was loaded. That plugin stores every keyframe's images and descriptors, about 1.2 MB per keyframe with three cameras.
 
@@ -136,7 +136,7 @@ With `frame_topic` set, the node subscribes to every camera's rectified image as
 | Live frames, own process (uploaded) | 176 ms | 1.9 ms | 6.94 % | 0.318° |
 | Live frames, zero-copy from RectifyNode (`container:=`) | 175 ms | 1.9 ms | 6.94 % | 0.318° |
 
-The same 60 pairs as above; frames were published as raw images (zero-copy: through 8 RectifyNodes in one container, test scripts under `/mnt/data/bags/ma_work/rt_bench/`). The remaining time is the encoder (54 ms) and the core (120 ms).
+The same 60 pairs as above; frames were published as raw images (zero-copy: through 8 RectifyNodes in one container). The remaining time is the encoder (54 ms) and the core (120 ms).
 
 ## Results
 
@@ -239,7 +239,7 @@ Before the GPS fix, GPS+ICP relocalized at none of the six points correctly (gue
 **Setup**
 - **Bag:** `sensors_2026_07_07-23_01_24_2`, daylight, 306 s, 3.1 km, no revisits (so no loop closures).
 - **Model:** all 8 pano cameras, CC-BY-NC checkpoint, RTX 4090, playback at 0.2×. One request takes 0.7 s, or 3.5 s with the dense points (asked for every 3rd keyframe).
-- **Graph:** keyframes every 5 m of GPS travel or 1 s; IMU from `/novatel/oem7/imu/data_raw` with `axes_rotation_rpy: [0, 0, -90]` (that topic is in the IMU's own axes, see `imu_factor.md`); one GPS fix per 20 m (`min_radius`). Parameters: `/mnt/data/bags/ma_work/params/{cam_imu_gps,imu_gps,cam_gps}.yaml`.
+- **Graph:** keyframes every 5 m of GPS travel or 1 s; IMU from `/novatel/oem7/imu/data_raw` with `axes_rotation_rpy: [0, 0, -90]` (that topic is in the IMU's own axes, see `imu_factor.md`); one GPS fix per 20 m (`min_radius`). The parameters are those of `cam_imu_gps`, `imu_gps` and `cam_gps` in `tools/eidos_regression/suite.py`.
 - **Reference:** the INS. The GPS fixes come from the same receiver, so the absolute errors (ATE) flatter every graph with GPS in it; the per-step and per-100 m errors do not.
 - **Runs:**
 

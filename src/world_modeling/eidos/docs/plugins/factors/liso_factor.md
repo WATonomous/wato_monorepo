@@ -67,11 +67,13 @@ When a scan fails to match (or is rejected as above) and nothing has matched for
 
 A gap that a match can bridge does not re-acquire: after it, the scan matches the old submap from the dead-reckoned guess and the map stays continuous. Re-acquiring is for outages too long for that (on the Nov 24 drive a 10 s, 103 m outage re-acquired, 2-5 s ones matched), and for GICP failing for a second with the lidar present.
 
+With `submap_source: prior_map` (localization) LISO never re-acquires. Its guess is dead-reckoned there too, and a match far from the guess is rejected, so after a lidar outage long enough for dead-reckoning to be off by more than `max_correspondence_distance` it does not find the map again: on the July 7 2026 drive, 20 % of 20 s outages while moving, none of 10 s.
+
 LISO has to keep up with the lidar, so build it optimized. small_gicp is header-only and is compiled with eidos's flags; eidos's `CMakeLists.txt` defaults to `Release` when no `CMAKE_BUILD_TYPE` is given.
 
 ## Notes
 
-- LISO is the only built-in plugin that creates new states via `produceFactor()`.
+- LISO creates new states via `produceFactor()`. `MultiViewOdometryFactor` is the only other built-in plugin that does.
 - Implements `onTrackingBegin()` to build an initial submap from the prior map at the relocalized position.
 - Implements `onOptimizationComplete(values, graph_corrected)` to rebuild the submap. However far optimization moved the newest LISO state is applied, as a map-frame transform, to the last matched pose, the incremental odometry reference and any match not yet added to the graph. The submap and that correction are swapped in together, so a guess is never matched against a submap from the other side of a correction. The last match is not reset to the keyframe, which may be older than it.
 - Published twist is in body frame, derived from the `between()` delta of consecutive matched poses divided by dt.

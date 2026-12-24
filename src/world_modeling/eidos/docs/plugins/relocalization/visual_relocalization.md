@@ -19,6 +19,8 @@ Attempts run on a thread of the plugin. `tryRelocalize()` starts one if none is 
 5. **Velocity.** A newer image set, at least `min_interval` later, is measured against the same keyframe. The two poses give the vehicle's velocity. An implausible jump (`max_speed`) ends the attempt.
 6. **Hand over.** The pose is carried forward at that velocity to the time eidos asks for it. An estimate older than `max_age` is discarded and a new attempt starts.
 
+The plugin needs place descriptors, so it needs the Python `map_anything` server (`server:=python`); with the C++ node it only warns. eidos starts from the origin after `relocalization_timeout` (30 s), and the server takes about 30 s to load its models: start it first, or raise the timeout.
+
 Every accepted estimate is published on `<name>/estimate`, stamped with the time of its images.
 
 ## Parameters
