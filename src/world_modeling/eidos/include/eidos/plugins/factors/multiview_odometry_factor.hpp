@@ -103,8 +103,9 @@ public:
   /**
    * @brief Create mode: whether the pose service is up and every camera has sent images.
    *
-   * Tracking does not start before, so its start pose is not old when the first keyframe is made.
-   * Latch mode never holds tracking back: the other plugins track without it.
+   * Waiting for them keeps the start pose from being old when the first keyframe is made. After
+   * ready_timeout it is true anyway: a missing camera must not stop the other plugins from tracking.
+   * Latch mode never holds tracking back.
    */
   bool isReady() const override;
 
@@ -178,6 +179,10 @@ private:
   };
 
   void gpsCallback(const sensor_msgs::msg::NavSatFix::SharedPtr msg);
+
+  /// @brief Create mode, before tracking: end isReady()'s wait ready_timeout after wait_start (node
+  /// time; set here at the first call with a running clock).
+  void limitWait(double & wait_start);
 
   /// @brief Create mode: choose, measure and queue keyframes until stopped.
   void workLoop();
@@ -259,6 +264,10 @@ private:
   std::atomic<bool> running_{false};
   std::atomic<bool> tracking_{false};
   std::atomic<bool> restart_{false};  ///< tracking began again: the worker forgets its anchor
+  std::atomic<bool> wait_over_{false};  ///< create mode: isReady() no longer waits
+  std::atomic<bool> graph_has_states_{false};  ///< any plugin has made a state since tracking began
+  std::atomic<bool> start_pose_ages_{false};  ///< tracking began at a pose in a prior map
+  std::atomic<double> tracking_start_{0.0};  ///< node time tracking began
   std::optional<VisualFrameSet> anchor_;  ///< worker thread only: the previous keyframe's images
   std::vector<sensor_msgs::msg::PointCloud2> anchor_depth_;  ///< worker thread only: and their lidar depth
   std::optional<gtsam::Key> anchor_key_;  ///< worker thread only (latch mode): the previous keyframe's state
@@ -323,6 +332,7 @@ private:
   std::string robust_kernel_ = "huber";
   double robust_k_ = 1.345;
   std::size_t max_ready_ = 30;
+  double ready_timeout_ = 30.0;  ///< create mode: s isReady() waits for the service and the cameras
 };
 
 }  // namespace eidos

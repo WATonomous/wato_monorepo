@@ -48,7 +48,14 @@ A measurement that failed or was rejected adds no factor:
 
 With `add_factors: false` (shadow mode) every keyframe becomes a state without a visual factor, so other plugins can be scored on the same keyframes, and the measurements are still published.
 
-**The model service.** In create mode tracking starts once the pose service is up and every camera has sent images (`isReady()`). When the service disappears later, states go on without measurements if `create_without_measurement` or shadow mode allows it, and measuring starts again when it is back; otherwise no states are created meanwhile. An answer that is not a finite pose counts as failed. Latch mode never holds tracking back.
+**The model service.** In create mode `isReady()` waits until the pose service is up and every camera has sent images, but at most `ready_timeout` (30 s of node time since activation, not counted before `/clock` runs). After that it logs one warning with what is missing and eidos starts anyway, so a missing camera never keeps e.g. LISO from tracking. Latch mode never waits. What happens without the service:
+- **The camera is the only plugin that creates states** (also with `ImuFactor` and `GpsFactor`): tracking begins, but no state is made until the service is up. The first state is then the map's origin. In a prior map it would sit at the pose found by relocalization, which the vehicle has left by then: if it comes more than 1 s after the start of tracking, the plugin makes no state and logs an error, and eidos has to be restarted.
+- **Another plugin creates states too** (e.g. `LisoFactor`): that plugin tracks alone, and the camera joins when the service is up.
+- **The service disappears later:** states go on without measurements if `create_without_measurement` or shadow mode allows it, otherwise no camera states are made meanwhile. Measuring starts again when it is back.
+
+**Create mode next to another creating plugin is not safe yet.** Keyframes of two plugins reach the graph out of time order, and the camera's first one has no factor of its own; eidos can then stop with an `IndeterminantLinearSystemException`. Use latch mode next to `LisoFactor`.
+
+An answer that is not a finite pose counts as failed.
 
 **Cameras.** Every configured camera is needed: while one sends nothing, nothing is measured and a warning names it. `min_cameras` is about the cameras the service could use, not about missing images. Remove a dead camera from `cameras`.
 
@@ -121,6 +128,7 @@ On the July 7 2026 drive, see `tools/eidos_regression/README.md` for the configu
 | `bias.prior_sigma` | double[3] | `[0.1, 0.002, 0.1]` | First state's bias prior: translation scale, yaw per metre (rad/m), rotation scale. |
 | `bias.random_walk` | double[3] | `[0.002, 2e-5, 0.002]` | Bias change per √s between states, same order. |
 | `robust_k` | double | `1.345` | Robust kernel parameter. |
+| `ready_timeout` | double | `30.0` | Create mode: longest time to hold back the start of tracking while the pose service or a camera is missing (s, node time). `0`: do not wait. |
 | `max_queue` | int | `30` | Create mode: measured keyframes waiting for the SLAM loop before the worker pauses. Latch mode: states waiting to be measured before the oldest is skipped (the next measurement then spans it). |
 
 Reads the global `frames.base_link`; the pose service is asked for the motion of that frame, so TF must connect it to the camera frames.

@@ -45,6 +45,7 @@
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
 #include <sensor_msgs/msg/compressed_image.hpp>
 
+#include "eidos/core/init_sequencer.hpp"
 #include "eidos/map/map_manager.hpp"
 #include "eidos/plugins/factors/multiview_odometry_factor.hpp"
 #include "eidos/plugins/factors/odometry_factor.hpp"
@@ -472,6 +473,175 @@ TEST_F(VisualPlugins, MultiviewGivesUpEarlyWhenTheServiceDies)
   stopModel();
   EXPECT_TRUE(nextState(*plugin, x(1), 5000ms));  // not after 30 s
   plugin->deactivate();
+}
+
+// ---- Start-up without the camera's service ----
+
+/// Stands for LISO: ready at once, creates its own states.
+class OtherCreator : public eidos::FactorPlugin
+{
+public:
+  void onInitialize() override
+  {}
+
+  void activate() override
+  {}
+
+  void deactivate() override
+  {}
+};
+
+/// The node's start-up with a prepared plugin list, stepped as the SLAM loop does.
+class StartUp : public VisualPlugins
+{
+protected:
+  void start(std::vector<rclcpp::Parameter> extra, bool with_other_creator, double ready_timeout = 1.0)
+  {
+    extra.emplace_back("mv.ready_timeout", ready_timeout);
+    plugin_ = makeFactor<eidos::MultiViewOdometryFactor>("mv", multiviewParams(std::move(extra)));
+    if (with_other_creator) registry_.factor_plugins.push_back(std::make_shared<OtherCreator>());
+    registry_.factor_plugins.push_back(std::shared_ptr<eidos::FactorPlugin>(plugin_.get(), [](auto *) {}));
+    sequencer_.configure(node_->get_logger(), &state_, &registry_, &map_, 30.0, [this](const gtsam::Pose3 & pose) {
+      state_ = eidos::SlamState::TRACKING;
+      plugin_->onTrackingBegin(pose);
+    });
+    sequencer_.reset();
+    plugin_->activate();
+    activated_ = std::chrono::steady_clock::now();
+  }
+
+  bool tracks(std::chrono::milliseconds timeout)
+  {
+    return waitUntil([this] { return sequencer_.step(now_); }, timeout);
+  }
+
+  double sinceActivation() const
+  {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - activated_).count();
+  }
+
+  void TearDown() override
+  {
+    if (plugin_) plugin_->deactivate();
+    VisualPlugins::TearDown();
+  }
+
+  std::unique_ptr<eidos::MultiViewOdometryFactor> plugin_;
+  eidos::PluginRegistry registry_;
+  eidos::InitSequencer sequencer_;
+  std::chrono::steady_clock::time_point activated_;
+};
+
+TEST_F(StartUp, AnotherCreatorStartsAfterTheLimitWithoutTheService)
+{
+  start({}, true);
+  startImages();
+  ASSERT_TRUE(tracks(3000ms));
+  EXPECT_GT(sinceActivation(), 0.9);
+  EXPECT_LT(sinceActivation(), 2.0);
+  EXPECT_TRUE(logged("not waiting any longer"));
+  EXPECT_TRUE(logged("/model/pose"));
+  EXPECT_FALSE(nextState(*plugin_, x(0), 500ms));
+
+  // The service comes up after the limit: the camera joins
+  startModel();
+  const auto first = nextState(*plugin_, x(1));
+  ASSERT_TRUE(first);
+  EXPECT_TRUE(first->factors.empty());
+  const auto second = nextState(*plugin_, x(2));
+  ASSERT_TRUE(second);
+  EXPECT_EQ(second->factors.size(), 1u);
+}
+
+TEST_F(StartUp, AServiceThatComesUpBeforeTheLimitIsWaitedFor)
+{
+  start({}, true, 20.0);
+  startImages();
+  EXPECT_FALSE(tracks(700ms));
+  startModel();
+  ASSERT_TRUE(tracks(3000ms));
+  EXPECT_FALSE(logged("not waiting any longer"));
+  ASSERT_TRUE(nextState(*plugin_, x(0)));
+  const auto second = nextState(*plugin_, x(1));
+  ASSERT_TRUE(second);
+  EXPECT_EQ(second->factors.size(), 1u);
+}
+
+TEST_F(StartUp, ADeadCameraDoesNotBlockTheStartEither)
+{
+  start({}, true);
+  startModel();
+  startImages(1);
+  ASSERT_TRUE(tracks(3000ms));
+  EXPECT_TRUE(logged("not waiting any longer"));
+}
+
+TEST_F(StartUp, AServiceThatDiesAfterTheLimitDoesNotBlockTheStart)
+{
+  start({}, true);
+  startModel();
+  startImages();
+  ASSERT_TRUE(waitUntil([this] { return plugin_->isReady(); }));
+  std::this_thread::sleep_for(1300ms);  // e.g. LISO still warms up
+  stopModel();
+  std::this_thread::sleep_for(300ms);
+  EXPECT_TRUE(tracks(2000ms));
+}
+
+TEST_F(StartUp, TheLimitDoesNotRunBeforeTheClockDoes)
+{
+  start({{"use_sim_time", true}}, true, 0.3);  // a replay whose bag is not playing yet
+  EXPECT_FALSE(tracks(1000ms));
+}
+
+/// Whether or not states may go without a measurement, e.g. next to ImuFactor
+class StartUpAlone : public StartUp, public ::testing::WithParamInterface<bool>
+{};
+
+TEST_P(StartUpAlone, NoStatesUntilTheServiceIsUp)
+{
+  start({{"mv.create_without_measurement", GetParam()}}, false);
+  startImages();
+  ASSERT_TRUE(tracks(3000ms));
+  EXPECT_FALSE(nextState(*plugin_, x(0), 1000ms));
+  startModel();
+  ASSERT_TRUE(nextState(*plugin_, x(0)));
+  const auto second = nextState(*plugin_, x(1));
+  ASSERT_TRUE(second);
+  EXPECT_EQ(second->factors.size(), 1u);
+}
+
+INSTANTIATE_TEST_SUITE_P(Camera, StartUpAlone, ::testing::Bool(), [](const auto & info) {
+  return info.param ? "WithoutMeasurement" : "MeasuredOnly";
+});
+
+TEST_F(StartUp, NoFirstStateAtAnOldPoseInASavedMap)
+{
+  // A camera-only graph, relocalized while the service is down. When it comes up the vehicle is
+  // no longer where the pose says.
+  const auto path = std::filesystem::temp_directory_path() / ("start_up_" + std::to_string(::getpid()) + ".map");
+  std::filesystem::remove(path);
+  {
+    eidos::MapManager map;
+    eidos::PoseType p{};
+    p.time = 10.0;
+    map.addKeyframe(x(0), p, "test");
+    ASSERT_TRUE(map.saveMap(path.string()));
+  }
+  ASSERT_TRUE(map_.loadMap(path.string()));
+  std::filesystem::remove(path);
+  start({}, false, 0.0);
+  state_ = eidos::SlamState::TRACKING;
+  startImages();
+  plugin_->onTrackingBegin(gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(50.0, 0.0, 0.0)));
+  std::this_thread::sleep_for(1500ms);
+  startModel();
+  EXPECT_FALSE(nextState(*plugin_, x(0), 1500ms));
+  EXPECT_TRUE(logged("start pose is"));
+
+  // With another plugin's states in the graph the vehicle's pose is known: the camera joins
+  plugin_->latchFactor(x(0), now_);
+  EXPECT_TRUE(nextState(*plugin_, x(1)));
 }
 
 TEST_F(VisualPlugins, NamesTheCameraThatSendsNothing)

@@ -53,6 +53,9 @@ constexpr double kDepthWaitSec = 2.0;
 constexpr double kLidarSilentSec = 0.5;
 /// Latch mode: a queued state whose images or map entry never appear is given up after this (wall s).
 constexpr double kGiveUpSec = 10.0;
+/// In a prior map, the first state must be this close to the start of tracking (s): it is put at the
+/// pose tracking started from, which the vehicle has left since.
+constexpr double kStartPoseMaxAgeSec = 1.0;
 
 double toSec(const builtin_interfaces::msg::Time & t)
 {
@@ -130,6 +133,7 @@ void MultiViewOdometryFactor::onInitialize()
   node_->declare_parameter(prefix + ".bias.random_walk", bias_random_walk_);
   node_->declare_parameter(prefix + ".robust_k", robust_k_);
   node_->declare_parameter(prefix + ".max_queue", max_ready);
+  node_->declare_parameter(prefix + ".ready_timeout", ready_timeout_);
 
   double cloud_voxel = 0.2, cloud_max_range = 40.0;
   bool depth_enabled = false;
@@ -182,6 +186,7 @@ void MultiViewOdometryFactor::onInitialize()
   }
   node_->get_parameter(prefix + ".robust_k", robust_k_);
   node_->get_parameter(prefix + ".max_queue", max_ready);
+  node_->get_parameter(prefix + ".ready_timeout", ready_timeout_);
   node_->get_parameter("frames.base_link", base_link_frame_);
   cloud_request_.voxel = static_cast<float>(cloud_voxel);
   cloud_request_.max_range = static_cast<float>(cloud_max_range);
@@ -267,6 +272,7 @@ void MultiViewOdometryFactor::activate()
   bias_pub_->on_activate();
   keyframes_->activate();
   if (depth_) depth_->setActive(true);
+  wait_over_ = false;
   worker_ = mode_ == Mode::kCreate ? std::thread(&MultiViewOdometryFactor::workLoop, this)
                                    : std::thread(&MultiViewOdometryFactor::latchLoop, this);
   RCLCPP_INFO(node_->get_logger(), "[%s] activated", name_.c_str());
@@ -296,7 +302,28 @@ void MultiViewOdometryFactor::deactivate()
 bool MultiViewOdometryFactor::isReady() const
 {
   if (mode_ != Mode::kCreate) return true;
-  return running_ && keyframes_->servicesReady(false) && keyframes_->latestFrames().has_value();
+  return running_ && (wait_over_ || (keyframes_->servicesReady(false) && keyframes_->latestFrames().has_value()));
+}
+
+void MultiViewOdometryFactor::limitWait(double & wait_start)
+{
+  if (wait_over_) return;
+  // Node time, so that a replay at any speed waits as long as the vehicle does. It is 0 until /clock comes.
+  const double now = node_->now().seconds();
+  if (now <= 0.0) return;
+  if (wait_start <= 0.0 || now < wait_start) wait_start = now;
+  if (now - wait_start < ready_timeout_) return;
+  if (!isReady()) {
+    const std::string missing = keyframes_->missingServices(false);
+    RCLCPP_WARN(
+      node_->get_logger(),
+      "[%s] not waiting any longer (ready_timeout %.0f s): eidos may start without this plugin; %s. It joins when that "
+      "is there",
+      name_.c_str(),
+      ready_timeout_,
+      missing.empty() ? "still waiting for images from every camera" : missing.c_str());
+  }
+  wait_over_ = true;
 }
 
 void MultiViewOdometryFactor::onTrackingBegin(const gtsam::Pose3 & /*pose*/)
@@ -319,6 +346,9 @@ void MultiViewOdometryFactor::onTrackingBegin(const gtsam::Pose3 & /*pose*/)
   last_bias_key_.reset();
   bias_ = gtsam::Vector3::Zero();
   pending_.clear();
+  graph_has_states_ = false;
+  tracking_start_ = node_->now().seconds();
+  start_pose_ages_ = map_manager_->hasPriorMap();
   tracking_ = true;
 }
 
@@ -449,6 +479,7 @@ std::optional<VisualPoseEstimate> MultiViewOdometryFactor::measure(
 void MultiViewOdometryFactor::workLoop()
 {
   double not_before = 0.0;  // earliest time for the next keyframe (after a frame set was missing)
+  double wait_start = 0.0;  // node time since when isReady() has been waiting
   while (running_) {
     if (restart_.exchange(false)) {
       anchor_.reset();
@@ -457,6 +488,7 @@ void MultiViewOdometryFactor::workLoop()
       not_before = 0.0;
     }
     if (!tracking_) {
+      limitWait(wait_start);
       sleepMs(50);
       continue;
     }
@@ -464,6 +496,7 @@ void MultiViewOdometryFactor::workLoop()
       RCLCPP_WARN_THROTTLE(
         node_->get_logger(), *node_->get_clock(), 10000, "[%s] waiting for the pose service", name_.c_str());
       // Keyframes that do not need a measurement go on without the service, so the graph does not stop.
+      // The first one waits for it: until then other plugins may well be tracking without the camera.
       if (!anchor_ || (add_factors_ && !create_without_measurement_)) {
         sleepMs(200);
         continue;
@@ -483,6 +516,19 @@ void MultiViewOdometryFactor::workLoop()
       frames = keyframes_->latestFrames();
       if (!frames) {
         sleepMs(20);
+        continue;
+      }
+      const double age = node_->now().seconds() - tracking_start_;
+      if (start_pose_ages_ && !graph_has_states_ && age > kStartPoseMaxAgeSec) {
+        RCLCPP_ERROR_THROTTLE(
+          node_->get_logger(),
+          *node_->get_clock(),
+          10000,
+          "[%s] the start pose is %.0f s old and no plugin has made a state since: the vehicle's place in "
+          "the prior map is not known any more, so no state is made. Restart eidos to relocalize",
+          name_.c_str(),
+          age);
+        sleepMs(200);
         continue;
       }
     } else {
@@ -875,6 +921,7 @@ StampedFactorResult MultiViewOdometryFactor::produceFallback(gtsam::Key key)
 StampedFactorResult MultiViewOdometryFactor::latchFactor(gtsam::Key key, double timestamp)
 {
   StampedFactorResult result;
+  graph_has_states_ = true;
   if (mode_ != Mode::kLatch || !running_) return result;
   if (state_->load(std::memory_order_acquire) != SlamState::TRACKING) return result;
 
