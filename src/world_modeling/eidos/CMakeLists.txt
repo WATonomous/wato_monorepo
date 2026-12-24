@@ -160,6 +160,10 @@ if(BUILD_TESTING)
   ament_add_gtest(test_lidar_deskew test/test_lidar_deskew.cpp)
   target_include_directories(test_lidar_deskew PRIVATE include ${EIGEN3_INCLUDE_DIR})
 
+  ament_add_gtest(test_gps_factor test/test_gps_factor.cpp)
+  target_include_directories(test_gps_factor PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
+  target_link_libraries(test_gps_factor eidos_plugins)
+
   ament_add_gtest(test_visual_plugins test/test_visual_plugins.cpp TIMEOUT 180)
   target_include_directories(test_visual_plugins PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
   target_link_libraries(test_visual_plugins eidos_plugins)
