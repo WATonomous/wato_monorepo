@@ -329,6 +329,8 @@ private:
   // ---- Format registration ----
   std::unordered_map<std::string, std::string> keyframe_formats_;  ///< data_key → format name
   std::unordered_map<std::string, std::string> global_formats_;  ///< data_key → format name
+  std::unordered_map<std::string, std::string> loaded_keyframe_formats_;  ///< Formats named by the loaded map
+  std::unordered_map<std::string, std::string> loaded_global_formats_;  ///< Formats named by the loaded map
 
   // ---- SQLite handle for lazy loading ----
   sqlite3 * load_db_ = nullptr;

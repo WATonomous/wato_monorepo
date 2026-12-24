@@ -188,6 +188,50 @@ TEST_F(MapPersistence, LoadThenSaveOverTheSameFile)
   EXPECT_EQ(files(), (Rows{"test.map"}));
 }
 
+// ---- Data of plugins that are not running ----
+
+TEST_F(MapPersistence, DataWithoutARegisteredFormatSurvives)
+{
+  MapManager source;
+  fill(source, 3, 0.0f);
+  ASSERT_TRUE(source.saveMap(path_));
+  const std::string all_data =
+    "SELECT gtsam_key, data_key, hex(data) FROM keyframe_data UNION ALL SELECT 0, data_key, hex(data) FROM global_data "
+    "UNION ALL SELECT 1, data_key, format || scope FROM data_formats ORDER BY 1, 2";
+  const auto before = query(path_, all_data);
+  ASSERT_EQ(before.size(), 6u);
+
+  MapManager map;  // no plugin has registered anything
+  ASSERT_TRUE(map.loadMap(path_));
+  ASSERT_TRUE(map.saveMap(path_));
+  EXPECT_EQ(query(path_, all_data), before);
+}
+
+TEST_F(MapPersistence, DataInAFormatThisBuildDoesNotKnowSurvives)
+{
+  MapManager source;
+  fill(source, 3, 0.0f);
+  ASSERT_TRUE(source.saveMap(path_));
+  query(
+    path_,
+    "INSERT INTO data_formats VALUES ('new_plugin/cloud', 'future_format', 'keyframe');"
+    "INSERT INTO data_formats VALUES ('new_plugin/config', 'future_format', 'global');"
+    "INSERT INTO keyframe_data SELECT gtsam_key, 'new_plugin/cloud', x'00FF' FROM keyframes WHERE id < 2;"
+    "INSERT INTO global_data VALUES ('new_plugin/config', x'0102');");
+
+  MapManager map;
+  fill(map, 0, 0.0f);
+  ASSERT_TRUE(map.loadMap(path_));
+  ASSERT_TRUE(map.saveMap(path_));
+  EXPECT_EQ(
+    query(path_, "SELECT hex(data) FROM keyframe_data WHERE data_key = 'new_plugin/cloud'"), (Rows{"00FF", "00FF"}));
+  EXPECT_EQ(query(path_, "SELECT hex(data) FROM global_data WHERE data_key = 'new_plugin/config'"), (Rows{"0102"}));
+  EXPECT_EQ(
+    query(path_, "SELECT scope FROM data_formats WHERE format = 'future_format' ORDER BY scope"),
+    (Rows{"global", "keyframe"}));
+  EXPECT_EQ(query(path_, "SELECT COUNT(*) FROM keyframe_data WHERE data_key = 'gps_factor/position'"), (Rows{"3"}));
+}
+
 // ---- Failed saves ----
 
 TEST_F(MapPersistence, RejectedRowFailsTheSaveAndKeepsThePreviousMap)

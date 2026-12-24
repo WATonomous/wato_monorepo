@@ -426,7 +426,9 @@ future reader can deserialize without knowing about your plugin.
 - **Load** (`loadMap(path)`): Opens the SQLite file read-only. Clears existing state.
   Loads keyframe poses immediately. Reads the `data_formats` table to discover which
   format handles each data key, then deserializes all keyframe and global data blobs
-  using the format registry. Loaded keyframes are tracked as prior map keys
+  using the format registry. Data in a format this build does not know is kept as raw bytes.
+  A later save writes back all loaded data, also that of plugins that are not running.
+  Loaded keyframes are tracked as prior map keys
   (`prior_map_keys_`) so the system can distinguish them from newly created keyframes.
 
 ## 7. Replaying Old Bags Without EIDOS Topics

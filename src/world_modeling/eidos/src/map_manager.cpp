@@ -428,15 +428,24 @@ void MapManager::writeMapFile(const std::string & path) const
 
   const auto & fmt_reg = formats::registry();
 
+  // Loaded data that no running plugin registered is saved in the format it was loaded in
+  auto keyframe_formats = keyframe_formats_;
+  keyframe_formats.insert(loaded_keyframe_formats_.begin(), loaded_keyframe_formats_.end());
+  auto global_formats = global_formats_;
+  global_formats.insert(loaded_global_formats_.begin(), loaded_global_formats_.end());
+
+  // Data in a format this build does not know is held as the bytes it was loaded from
+  auto serialize = [&](const std::string & format_name, const std::any & data) {
+    auto fit = fmt_reg.find(format_name);
+    return fit != fmt_reg.end() ? fit->second->serialize(data) : std::any_cast<std::vector<uint8_t>>(data);
+  };
+
   // Keyframe data blobs
   {
     const Statement statement = prepare(db, "INSERT INTO keyframe_data VALUES(?,?,?)");
     sqlite3_stmt * stmt = statement.get();
 
-    for (const auto & [data_key, format_name] : keyframe_formats_) {
-      auto fit = fmt_reg.find(format_name);
-      if (fit == fmt_reg.end()) continue;
-
+    for (const auto & [data_key, format_name] : keyframe_formats) {
       for (size_t i = 0; i < key_list_.size(); i++) {
         auto kit = keyframe_data_.find(key_list_[i]);
         if (kit == keyframe_data_.end()) continue;
@@ -444,7 +453,7 @@ void MapManager::writeMapFile(const std::string & path) const
         if (dit == kit->second.end()) continue;
 
         try {
-          auto bytes = fit->second->serialize(dit->second);
+          auto bytes = serialize(format_name, dit->second);
           if (bytes.empty()) continue;
 
           bindValue(stmt, 1, static_cast<int64_t>(key_list_[i]));
@@ -463,14 +472,12 @@ void MapManager::writeMapFile(const std::string & path) const
     const Statement statement = prepare(db, "INSERT INTO global_data VALUES(?,?)");
     sqlite3_stmt * stmt = statement.get();
 
-    for (const auto & [data_key, format_name] : global_formats_) {
-      auto fit = fmt_reg.find(format_name);
-      if (fit == fmt_reg.end()) continue;
+    for (const auto & [data_key, format_name] : global_formats) {
       auto dit = global_data_.find(data_key);
       if (dit == global_data_.end()) continue;
 
       try {
-        auto bytes = fit->second->serialize(dit->second);
+        auto bytes = serialize(format_name, dit->second);
         if (bytes.empty()) continue;
 
         bindValue(stmt, 1, data_key);
@@ -499,13 +506,13 @@ void MapManager::writeMapFile(const std::string & path) const
   {
     const Statement statement = prepare(db, "INSERT INTO data_formats VALUES(?,?,?)");
     sqlite3_stmt * stmt = statement.get();
-    for (const auto & [dk, fmt] : keyframe_formats_) {
+    for (const auto & [dk, fmt] : keyframe_formats) {
       bindValue(stmt, 1, dk);
       bindValue(stmt, 2, fmt);
       bindValue(stmt, 3, std::string("keyframe"));
       insertRow(stmt);
     }
-    for (const auto & [dk, fmt] : global_formats_) {
+    for (const auto & [dk, fmt] : global_formats) {
       bindValue(stmt, 1, dk);
       bindValue(stmt, 2, fmt);
       bindValue(stmt, 3, std::string("global"));
@@ -539,6 +546,8 @@ bool MapManager::loadMap(const std::string & path)
   key_list_.clear();
   key_owner_plugin_.clear();
   global_data_.clear();
+  loaded_keyframe_formats_.clear();
+  loaded_global_formats_.clear();
   adjacency_.clear();
   edge_owners_.clear();
 
@@ -589,7 +598,6 @@ bool MapManager::loadMap(const std::string & path)
 
   // Load data formats
   std::unordered_map<std::string, std::string> loaded_formats;  // data_key → format
-  std::unordered_map<std::string, std::string> loaded_scopes;  // data_key → scope
   {
     sqlite3_stmt * stmt;
     sqlite3_prepare_v2(db, "SELECT data_key, format, scope FROM data_formats", -1, &stmt, nullptr);
@@ -598,7 +606,7 @@ bool MapManager::loadMap(const std::string & path)
       std::string fmt(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1)));
       std::string scope(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2)));
       loaded_formats[dk] = fmt;
-      loaded_scopes[dk] = scope;
+      (scope == "global" ? loaded_global_formats_ : loaded_keyframe_formats_)[dk] = fmt;
     }
     sqlite3_finalize(stmt);
   }
@@ -617,13 +625,16 @@ bool MapManager::loadMap(const std::string & path)
       auto fmt_it = loaded_formats.find(data_key);
       if (fmt_it == loaded_formats.end()) continue;
       auto reg_it = fmt_reg.find(fmt_it->second);
-      if (reg_it == fmt_reg.end()) continue;
 
       const void * blob = sqlite3_column_blob(stmt, 2);
       int blob_size = sqlite3_column_bytes(stmt, 2);
       if (!blob || blob_size <= 0) continue;
 
       std::vector<uint8_t> bytes(static_cast<const uint8_t *>(blob), static_cast<const uint8_t *>(blob) + blob_size);
+      if (reg_it == fmt_reg.end()) {
+        keyframe_data_[gtsam_key][data_key] = std::any(std::move(bytes));
+        continue;
+      }
       try {
         auto data = reg_it->second->deserialize(bytes);
         if (data.has_value()) {
@@ -646,13 +657,16 @@ bool MapManager::loadMap(const std::string & path)
       auto fmt_it = loaded_formats.find(data_key);
       if (fmt_it == loaded_formats.end()) continue;
       auto reg_it = fmt_reg.find(fmt_it->second);
-      if (reg_it == fmt_reg.end()) continue;
 
       const void * blob = sqlite3_column_blob(stmt, 1);
       int blob_size = sqlite3_column_bytes(stmt, 1);
       if (!blob || blob_size <= 0) continue;
 
       std::vector<uint8_t> bytes(static_cast<const uint8_t *>(blob), static_cast<const uint8_t *>(blob) + blob_size);
+      if (reg_it == fmt_reg.end()) {
+        global_data_[data_key] = std::any(std::move(bytes));
+        continue;
+      }
       try {
         auto data = reg_it->second->deserialize(bytes);
         if (data.has_value()) {
