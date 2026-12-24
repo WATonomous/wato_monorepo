@@ -25,7 +25,8 @@ bool need_images                    # failed because images were sent without da
 geometry_msgs/Pose relative_pose    # T_rig(a)^-1 * T_rig(b), each at its images' stamps
 float64 trans_spread                # m, disagreement between the per-camera estimates (RMS)
 float64 rot_spread                  # rad
-float32 confidence                  # mean per-pixel confidence of the model
+float32 confidence                  # mean per-pixel confidence of the model (0 if the server has none)
 uint32 cameras                      # cameras the estimate is averaged over
 float32 inference_ms
-sensor_msgs/PointCloud2 cloud       # if return_cloud: instant b's points in rig_frame at b (x, y, z, rgb)
+sensor_msgs/PointCloud2 cloud       # if return_cloud: instant b's points in rig_frame at b (x, y, z, rgb);
+                                    #   empty from a server without dense output (the C++ map_anything node)
