@@ -164,7 +164,15 @@ Each config is a ROS 2 params file. `offline_vo` and `calibrate_pairs` read the 
 
 **Dynamic objects are not masked.** Pedestrians and cars in view can bias tracking. The parked test bag is a busy plaza.
 
-**Validated parked only.** Accuracy while driving (relative pose error and scale against LISO/INS) has not been measured yet.
+**Not useful next to LISO so far.** Measured while driving on the July 7 2026 drive (306 s, 3.1 km, against the INS):
+
+| Source | Error per 5.3 m step (median) | Drift per 100 m |
+|---|---|---|
+| LISO odometry | 0.07 m / 0.06° | 0.4 % |
+| cuVSLAM `front3` (best set) | 0.78 m / 0.70° | 8.8 % |
+| cuVSLAM `nn_nw` (default) | 1.72 m / 1.20° | 20 % |
+
+With `eidos::OdometryFactor` added to LISO + IMU + GNSS, the sigmas in `eidos_slam.yaml` raise the live median error from 0.61 to 0.94 m. With sigmas matched to the errors above (`trans_sigma` 0.1, `trans_sigma_per_m` 0.15, `rot_sigma_per_m` 0.0025) it stays at 0.66 m, so the factor then does no harm, but no good either. It is not in the default configuration.
 
 **Requirements.**
 - An NVIDIA GPU. Unit tests run without one, using a fake `cuvslam`.
