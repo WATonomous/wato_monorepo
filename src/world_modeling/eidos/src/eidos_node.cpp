@@ -494,9 +494,10 @@ void EidosNode::saveMapCallback(
   std::string path = request->filepath.empty() ? map_save_directory_ : request->filepath;
   RCLCPP_INFO(get_logger(), "\033[36m[SAVE]\033[0m Saving map to: %s", path.c_str());
 
-  bool ok = map_manager_.saveMap(path);
+  std::string error;
+  bool ok = map_manager_.saveMap(path, &error);
   response->success = ok;
-  response->message = ok ? "Map saved to " + path : "Failed to save map";
+  response->message = ok ? "Map saved to " + path : "Failed to save map to " + path + ": " + error;
 }
 
 void EidosNode::loadMapCallback(

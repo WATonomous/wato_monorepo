@@ -21,14 +21,20 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <csignal>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include <eidos_msgs/srv/save_map.hpp>
+#include <rclcpp/rclcpp.hpp>
+
+#include "eidos/core/eidos_node.hpp"
 #include "eidos/map/map_manager.hpp"
 
 namespace
@@ -293,6 +299,65 @@ TEST_F(MapPersistence, WriteProtectedMapIsNotReplaced)
   fs::permissions(path_, fs::perms::owner_read);
   addKeyframe(map, 2, 2.0f);
   EXPECT_FALSE(map.saveMap(path_));
+  EXPECT_TRUE(bytes(path_) == before);
+}
+
+// ---- Saving without keyframes ----
+
+TEST_F(MapPersistence, EmptyMapDoesNotReplaceAnExistingOne)
+{
+  MapManager map;
+  fill(map, 3, 0.0f);
+  ASSERT_TRUE(map.saveMap(path_));
+  std::ofstream(path_ + "-wal") << "wal";
+  std::ofstream(path_ + "-journal") << "journal";
+  const auto before = bytes(path_);
+
+  MapManager empty;
+  fill(empty, 0, 0.0f);  // formats and global data, but no keyframes
+  EXPECT_FALSE(empty.saveMap(path_));
+  EXPECT_TRUE(bytes(path_) == before);
+  EXPECT_EQ(bytes(path_ + "-wal"), "wal");
+  EXPECT_EQ(bytes(path_ + "-journal"), "journal");
+  EXPECT_EQ(files(), (Rows{"test.map", "test.map-journal", "test.map-wal"}));
+}
+
+TEST_F(MapPersistence, EmptyMapIsSavedToANewPath)
+{
+  MapManager empty;
+  ASSERT_TRUE(empty.saveMap(path_));
+  EXPECT_EQ(query(path_, "SELECT COUNT(*) FROM keyframes"), (Rows{"0"}));
+}
+
+TEST_F(MapPersistence, SaveServiceSaysWhyAnEmptyMapWasRefused)
+{
+  MapManager map;
+  fill(map, 3, 0.0f);
+  ASSERT_TRUE(map.saveMap(path_));
+  const auto before = bytes(path_);
+
+  rclcpp::init(0, nullptr);
+  {
+    const std::string service = "/test_map_persistence/save_map";
+    auto node = std::make_shared<eidos::EidosNode>(
+      rclcpp::NodeOptions().parameter_overrides({{"topics.save_map_service", service}, {"map.save_path", path_}}));
+    node->configure();
+    auto client_node = std::make_shared<rclcpp::Node>("test_map_persistence_client");
+    auto client = client_node->create_client<eidos_msgs::srv::SaveMap>(service);
+    ASSERT_TRUE(client->wait_for_service(std::chrono::seconds(10)));
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node->get_node_base_interface());
+    executor.add_node(client_node);
+
+    // No path in the request: the node saves to map.save_path.
+    auto future = client->async_send_request(std::make_shared<eidos_msgs::srv::SaveMap::Request>());
+    ASSERT_EQ(executor.spin_until_future_complete(future, std::chrono::seconds(10)), rclcpp::FutureReturnCode::SUCCESS);
+    const auto response = future.get();
+    EXPECT_FALSE(response->success);
+    EXPECT_NE(response->message.find("no keyframes"), std::string::npos) << response->message;
+    EXPECT_NE(response->message.find(path_), std::string::npos) << response->message;
+  }
+  rclcpp::shutdown();
   EXPECT_TRUE(bytes(path_) == before);
 }
 

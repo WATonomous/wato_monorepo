@@ -276,11 +276,12 @@ public:
    * Creates or replaces the file at the given path. Uses registered
    * format serializers for keyframe and global data blobs. The map is
    * written to `<path>.tmp` first, so a failed save leaves an existing
-   * file as it was.
+   * file as it was. A map without keyframes never replaces an existing file.
    * @param path Filesystem path for the .map file.
+   * @param error If not null, receives the reason when the save fails.
    * @return True on success, false on failure.
    */
-  bool saveMap(const std::string & path);
+  bool saveMap(const std::string & path, std::string * error = nullptr);
 
   /**
    * @brief Load keyframes and data from a SQLite .map file.

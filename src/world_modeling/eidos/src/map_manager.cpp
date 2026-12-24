@@ -312,13 +312,18 @@ void foldSidecars(const std::string & path)
 
 }  // namespace
 
-bool MapManager::saveMap(const std::string & path)
+bool MapManager::saveMap(const std::string & path, std::string * error)
 {
   std::lock_guard<std::mutex> lock(mtx_);
   namespace fs = std::filesystem;
 
   std::string temp_path;
   try {
+    // E.g. a save request right after startup, before anything was mapped or loaded
+    if (key_list_.empty() && fs::exists(path)) {
+      throw std::runtime_error("there are no keyframes to save, so the existing file was kept");
+    }
+
     // Write through a symlink instead of replacing it
     const std::string target = fs::exists(path) ? fs::canonical(path).string() : path;
     if (fs::exists(target) && access(target.c_str(), W_OK) != 0) throw std::runtime_error("file is write-protected");
@@ -335,6 +340,7 @@ bool MapManager::saveMap(const std::string & path)
     fs::rename(temp_path, target);
   } catch (const std::exception & e) {
     RCLCPP_ERROR(logger_, "\033[33m[MapManager]\033[0m Failed to save map %s: %s", path.c_str(), e.what());
+    if (error) *error = e.what();
     if (!temp_path.empty()) {
       std::error_code ignored;
       fs::remove(temp_path, ignored);

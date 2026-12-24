@@ -187,7 +187,7 @@ All topics and services are published under the node namespace (default: `/world
 
 | Service | Type | Description |
 |---|---|---|
-| `slam/save_map` | `eidos_msgs/srv/SaveMap` | Save the current map to disk. If `filepath` in the request is empty, uses `map.save_path` from config. |
+| `slam/save_map` | `eidos_msgs/srv/SaveMap` | Save the current map to disk. If `filepath` in the request is empty, uses `map.save_path` from config. Without keyframes to save, an existing file is kept and `success` is false. |
 | `slam/load_map` | `eidos_msgs/srv/LoadMap` | Load a map from disk at the given `filepath`. |
 
 ## Related Packages

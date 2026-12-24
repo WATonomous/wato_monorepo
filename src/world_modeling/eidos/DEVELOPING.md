@@ -422,7 +422,7 @@ future reader can deserialize without knowing about your plugin.
   blobs, global data blobs, edges, and format mappings to a new SQLite file `<path>.tmp` in a
   single transaction, then renames it to `path`. An existing map is replaced as a whole. If
   anything fails, `saveMap()` logs the reason, returns false and leaves the existing map as it
-  was. The disk needs room for both files during the save.
+  was. A map without keyframes never replaces an existing file. The disk needs room for both files during the save.
 - **Load** (`loadMap(path)`): Opens the SQLite file read-only. Clears existing state.
   Loads keyframe poses immediately. Reads the `data_formats` table to discover which
   format handles each data key, then deserializes all keyframe and global data blobs
