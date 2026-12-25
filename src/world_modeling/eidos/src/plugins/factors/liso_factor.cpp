@@ -39,7 +39,12 @@ namespace eidos
 {
 
 constexpr double kInitialHessianScale = 100.0;
-constexpr double kImuBufferSeconds = 60.0;  // dead-reckoning reaches back this far
+constexpr double kImuBufferSeconds = 300.0;  // dead-reckoning reaches back to the last match, but not further than this
+// Sigmas (rad, m) of the re-acquired state's BetweenFactor beyond that. The turns before the buffer are missing
+// from the guess then, and its heading can be wrong by any angle. A residual that close to 180 deg makes the
+// optimizer diverge if the position counts next to it, so the link only keeps the graph connected.
+constexpr double kFreeRotationSigma = 10.0;
+constexpr double kFreeTranslationSigma = 1.0e4;
 constexpr double kMaxImuStep = 0.5;  // s; a longer gap between IMU samples is crossed at zero rates
 constexpr double kMaxTwistDt = 1.0;
 // Forward speed filter over the match-vs-guess error (s). With the accelerometer following speed
@@ -775,7 +780,8 @@ void LisoFactor::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
     std::lock_guard lock(imu_mtx_);
     if (imu_buffer_.empty() || current_time > imu_buffer_.back().t) {
       imu_buffer_.push_back({current_time, R_base_imu_ * gyro_imu, (R_base_imu_ * accel_imu).x()});
-      while (imu_buffer_.front().t < current_time - kImuBufferSeconds) imu_buffer_.pop_front();
+      const double keep_from = std::max(last_match_time_.load(), current_time - kImuBufferSeconds);
+      while (imu_buffer_.front().t < keep_from) imu_buffer_.pop_front();
     }
   }
 
@@ -870,8 +876,19 @@ void LisoFactor::reacquire(
   double speed,
   double gap)
 {
-  const double sr = reacquire_sigma_[0] + reacquire_sigma_per_s_[0] * gap;
-  const double st = reacquire_sigma_[1] + reacquire_sigma_per_s_[1] * gap;
+  double sr = reacquire_sigma_[0] + reacquire_sigma_per_s_[0] * gap;
+  double st = reacquire_sigma_[1] + reacquire_sigma_per_s_[1] * gap;
+  if (gap > kImuBufferSeconds) {
+    sr = std::max(sr, kFreeRotationSigma);
+    st = std::max(st, kFreeTranslationSigma);
+    RCLCPP_WARN(
+      node_->get_logger(),
+      "[%s] the gap of %.0f s is longer than the %.0f s of IMU samples kept: turns before that are missing from the "
+      "dead-reckoned pose, so its link to the graph is left free",
+      name_.c_str(),
+      gap,
+      kImuBufferSeconds);
+  }
   // GTSAM Pose3 tangent order: [rot, trans]
   const auto noise = gtsam::noiseModel::Diagonal::Sigmas((gtsam::Vector6() << sr, sr, sr, st, st, st).finished());
   {

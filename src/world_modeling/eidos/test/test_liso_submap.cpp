@@ -25,10 +25,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <memory>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 
 #include "eidos/core/eidos_node.hpp"
@@ -93,6 +95,26 @@ struct LisoFactorTestPeer
   small_gicp::PointCloud::Ptr submap() const
   {
     return liso.cached_submap_;
+  }
+
+  void imu(const sensor_msgs::msg::Imu::SharedPtr & msg)
+  {
+    liso.imuCallback(msg);
+  }
+
+  double imuSeconds() const
+  {
+    return liso.imu_buffer_.back().t - liso.imu_buffer_.front().t;
+  }
+
+  gtsam::Vector linkSigmas() const
+  {
+    return liso.reacquire_noise_->sigmas();
+  }
+
+  gtsam::Pose3 predict(double t0, double t1, double speed) const
+  {
+    return liso.predictMotion(t0, t1, speed).delta;
   }
 
   void localizeAt(double x)
@@ -289,6 +311,129 @@ Outcome run(double outage, bool lose_clouds = false)
   return out;
 }
 
+/// What the car does in an outage: forward acceleration (m/s^2) and yaw rate (rad/s) at a time since it began.
+struct Motion
+{
+  double accel = 0.0;
+  double yaw_rate = 0.0;
+};
+
+struct Restart
+{
+  std::size_t reacquisitions = 0;
+  gtsam::Pose3 estimate;  ///< of the first scan after the outage
+  gtsam::Pose3 truth;
+  gtsam::Vector sigmas;  ///< of its link to the last state before: rotation, translation
+  double imu_seconds = 0.0;  ///< of IMU samples kept once the scans match again
+};
+
+/// Drives for 3 s with scans, then `outage` s with the IMU alone, then scans again. No other plugin makes states.
+Restart restartAfter(double outage, const std::function<Motion(double)> & drive)
+{
+  rclcpp::NodeOptions options;
+  options.append_parameter_override("liso_factor.lidar_frame", "lidar");
+  options.append_parameter_override("liso_factor.num_threads", 1);
+  options.append_parameter_override("liso_factor.initialization.warmup_samples", 10);
+  auto node = std::make_shared<EidosNode>(options);
+  node->configure();
+  EidosNodeTestPeer peer{*node};
+
+  tf2_ros::Buffer tf(node->get_clock());
+  geometry_msgs::msg::TransformStamped mount;
+  node->get_parameter("frames.base_link", mount.header.frame_id);
+  mount.transform.rotation.w = 1.0;
+  for (const auto * frame : {"lidar", "imu_link"}) {
+    mount.child_frame_id = frame;
+    tf.setTransform(mount, "test", true);
+  }
+
+  LockFreePose estimate;
+  auto liso = std::make_shared<LisoFactor>();
+  liso->initialize(
+    "liso_factor",
+    node,
+    &tf,
+    node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive),
+    &peer.map(),
+    &estimate,
+    &peer.state());
+  liso->activate();
+  peer.plugins() = {liso};
+  LisoFactorTestPeer peek{*liso};
+
+  // The IMU as on the car: without gravity, with an orientation
+  auto imu = [&](double t, const Motion & motion) {
+    auto msg = std::make_shared<sensor_msgs::msg::Imu>();
+    msg->header.stamp = rclcpp::Time(static_cast<int64_t>(std::llround((kStart + t) * 1e9)));
+    msg->orientation.w = 1.0;
+    msg->linear_acceleration.x = motion.accel;
+    msg->angular_velocity.z = motion.yaw_rate;
+    peek.imu(msg);
+  };
+  constexpr int kRate = 20;  // Hz
+  for (int i = -40; i <= 0; ++i) imu(static_cast<double>(i) / kRate, {});
+  peer.begin();
+
+  for (int i = 1; i <= kOutage * kRate; ++i) {
+    const double t = static_cast<double>(i) / kRate;
+    imu(t, {});
+    if (i % 2 != 0) continue;
+    peek.scan(scanFrom(kSpeed * t, kStart + t));
+    peer.tick(kStart + t);
+  }
+
+  // Finer than the IMU: this is the drive itself
+  Restart out;
+  double x = kSpeed * kOutage;
+  double y = 0.0;
+  double yaw = 0.0;
+  double speed = kSpeed;
+  for (int i = 1; i <= outage * kRate; ++i) {
+    const double since = static_cast<double>(i) / kRate;
+    const Motion motion = drive(since);
+    constexpr int kSteps = 10;
+    constexpr double kDt = 1.0 / (kRate * kSteps);
+    for (int k = 0; k < kSteps; ++k) {
+      x += speed * kDt * std::cos(yaw);
+      y += speed * kDt * std::sin(yaw);
+      yaw += motion.yaw_rate * kDt;
+      speed += motion.accel * kDt;
+    }
+    imu(kOutage + since, motion);
+  }
+  out.truth = gtsam::Pose3(gtsam::Rot3::Yaw(yaw), gtsam::Point3(x, y, 0.0));
+
+  const double end = kOutage + outage;
+  const std::size_t states = peer.map().getKeyList().size();
+  peek.scan(scanFrom(0.0, kStart + end));
+  peer.tick(kStart + end);
+  out.reacquisitions = peek.reacquisitions();
+  if (out.reacquisitions == 1 && peer.map().getKeyList().size() == states + 1) {
+    out.estimate = peer.graph().getPose(peer.map().getKeyList().back());
+    out.sigmas = peek.linkSigmas();
+  }
+  for (int i = 1; i <= 4; ++i) {
+    imu(end + 0.1 * i, {});
+    peek.scan(scanFrom(speed * 0.1 * i, kStart + end + 0.1 * i));
+    peer.tick(kStart + end + 0.1 * i);
+  }
+  imu(end + 0.5, {});
+  out.imu_seconds = peek.imuSeconds();
+  liso->deactivate();
+  peer.plugins().clear();
+  return out;
+}
+
+double headingError(const Restart & r)
+{
+  return std::abs(r.truth.rotation().between(r.estimate.rotation()).yaw());
+}
+
+double positionError(const Restart & r)
+{
+  return (r.truth.translation() - r.estimate.translation()).norm();
+}
+
 class LisoSubmap : public ::testing::Test
 {
 protected:
@@ -337,6 +482,49 @@ TEST_F(LisoSubmap, ARebuildWithoutCloudsDoesNotBlockLiso)
 TEST_F(LisoSubmap, LocalizingUsesTheNearestStatesWithACloud)
 {
   EXPECT_TRUE(run(12.0).localized);
+}
+
+TEST_F(LisoSubmap, ATurnEarlyInALongOutageIsInTheGuess)
+{
+  // 100 s, with a turn by 150 deg in the first 20 s
+  const auto out =
+    restartAfter(100.0, [](double t) { return Motion{0.0, t > 5.0 && t <= 20.0 ? 150.0 / 15.0 * M_PI / 180.0 : 0.0}; });
+  ASSERT_EQ(out.reacquisitions, 1u);
+  ASSERT_GT(out.sigmas.size(), 0);
+  EXPECT_LT(headingError(out), 0.01);
+  EXPECT_LT(positionError(out), 10.0);  // after 1000 m of driving
+  EXPECT_LT(out.sigmas(2), 2.0);
+  EXPECT_LT(out.imu_seconds, 1.0);  // older samples are dropped once a scan matches
+}
+
+TEST_F(LisoSubmap, AStopEarlyInALongOutageIsInTheGuess)
+{
+  // Brakes for 5 s, stands for 30 s, drives off again and turns
+  const auto out = restartAfter(100.0, [](double t) {
+    if (t <= 5.0) return Motion{-kSpeed / 5.0, 0.0};
+    if (t <= 35.0) return Motion{};
+    if (t <= 40.0) return Motion{kSpeed / 5.0, 0.0};
+    return Motion{0.0, t <= 55.0 ? 0.1 : 0.0};
+  });
+  ASSERT_EQ(out.reacquisitions, 1u);
+  ASSERT_GT(out.sigmas.size(), 0);
+  EXPECT_LT(headingError(out), 0.01);
+  EXPECT_LT(positionError(out), 10.0);  // after 650 m of driving
+}
+
+TEST_F(LisoSubmap, BeyondTheImuBufferTheLinkIsFree)
+{
+  const auto turn = [](double t) { return Motion{0.0, t <= 15.0 ? 0.2 : 0.0}; };
+  const auto inside = restartAfter(290.0, turn);
+  ASSERT_GT(inside.sigmas.size(), 0);
+  EXPECT_LT(headingError(inside), 0.01);
+  EXPECT_LT(inside.sigmas(2), 4.0);
+  EXPECT_LT(inside.sigmas(5), 300.0);
+
+  const auto beyond = restartAfter(330.0, turn);
+  ASSERT_GT(beyond.sigmas.size(), 0);
+  EXPECT_GE(beyond.sigmas(2), 10.0);
+  EXPECT_GE(beyond.sigmas(5), 1.0e4);
 }
 
 }  // namespace
