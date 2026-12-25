@@ -142,12 +142,17 @@ sensor_msgs::msg::PointCloud2::SharedPtr scanFrom(double at, double t)
   return msg;
 }
 
-/// Where the car is: `gap` seconds without scans from 3 s on, during which it covers `gap_distance`.
+/// Where the car is: `gap` seconds without scans from gapStart() on, during which it covers `gap_distance`.
 struct Drive
 {
   double gap;
   double gap_distance;
-  bool parked = false;  ///< instead: 2 s at rest, 4 m/s^2 up to kSpeed, no gap
+  bool parked = false;  ///< instead: 2 s at rest, 4 m/s^2 up to kSpeed, which it also keeps in the gap
+
+  double gapStart() const
+  {
+    return parked ? 7.0 : 3.0;
+  }
 
   double x(double t) const
   {
@@ -275,7 +280,7 @@ struct Outcome
   }
 };
 
-/// Scans at 10 Hz for 3 s, a gap, then 2 s more.
+/// Scans at 10 Hz for 3 s (parked: 7 s), a gap, then 2 s (3 s) more.
 Outcome run(const Drive & drive, const Options & setup)
 {
   rclcpp::NodeOptions options;
@@ -315,8 +320,9 @@ Outcome run(const Drive & drive, const Options & setup)
 
   LisoFactorTestPeer scans{*liso};
   for (int i = 0; 0.1 * i <= (drive.parked ? 10.0 : 5.0) + drive.gap + 1e-6; ++i) {
+    const double start = drive.gapStart();
     const double t = 0.1 * i;
-    if (t < 3.0 + 1e-6 || t > 3.0 + drive.gap - 1e-6) scans.scan(scanFrom(drive.x(t), kStart + t));
+    if (t < start + 1e-6 || t > start + drive.gap - 1e-6) scans.scan(scanFrom(drive.x(t), kStart + t));
     peer.tick(kStart + t);
   }
 
@@ -411,6 +417,33 @@ TEST_F(LisoReacquire, CorrectionsReachLisoWhileItsNewestStateWaits)
     EXPECT_NEAR(out.y.back(), 1.5, 0.1) << delay;
     // LISO measures the motion of the car, never the graph's correction
     EXPECT_LT(out.worst_sideways_motion, 0.1) << delay;
+  }
+}
+
+TEST_F(LisoReacquire, ComesBackWhileAnotherPluginMakesStatesAndTheGraphIsCorrected)
+{
+  // In the gap the other plugin goes on making states, and GNSS corrects the graph with every one of them. The newest
+  // state is then never LISO's. Its submap radius is 40 m: the gaps end near the last LiDAR state and far from it.
+  // The car starts at rest, so that with the delay LISO has a submap before it drives.
+  for (const double gap : {2.0, 6.0, 15.0}) {
+    for (const double max_match_gap : {0.0, 5.0}) {
+      for (const double delay : {0.0, 0.5}) {
+        Options setup;
+        setup.max_match_gap = max_match_gap;
+        setup.delay = delay;
+        setup.cloudless = true;
+        setup.shift = 1e-3;  // corrections, but none that matters
+        const Drive drive{gap, kSpeed * gap, true};
+        const auto out = run(drive, setup);
+        const auto back =
+          std::count_if(out.t.begin(), out.t.end(), [&](double t) { return t > drive.gapStart() + gap - 1e-6; });
+        std::cout << "gap " << gap << " s, max_match_gap " << max_match_gap << ", delay " << delay << ": " << back
+                  << " LISO states after it, " << out.reacquisitions << " restarts, worst " << out.worst() << " m\n";
+        EXPECT_GE(back, 4) << gap << " " << max_match_gap << " " << delay;
+        EXPECT_EQ(out.reacquisitions, max_match_gap > 0.0 && gap > max_match_gap ? 1u : 0u) << gap << " " << delay;
+        EXPECT_LT(out.worst(), 0.5) << gap << " " << max_match_gap << " " << delay;
+      }
+    }
   }
 }
 
