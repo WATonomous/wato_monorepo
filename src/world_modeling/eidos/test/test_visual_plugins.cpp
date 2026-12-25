@@ -354,6 +354,49 @@ TEST_F(VisualPlugins, MultiviewLatchNeverHoldsTrackingBack)
   plugin->deactivate();
 }
 
+struct LatchSetup
+{
+  std::string name;
+  std::string mode;
+  bool bias, gnss, add_factors;
+  std::string warning;  // empty: none
+};
+
+class LatchWarning : public VisualPlugins, public ::testing::WithParamInterface<LatchSetup>
+{};
+
+TEST_P(LatchWarning, WhenNothingCorrectsTheCamerasHeading)
+{
+  const auto & setup = GetParam();
+  std::vector<std::string> plugins{"liso", "mv"};
+  if (setup.gnss) plugins.emplace_back("position");  // recognised by its type, not by its name
+  auto plugin = makeFactor<eidos::MultiViewOdometryFactor>(
+    "mv",
+    multiviewParams({{"mv.mode", setup.mode}, {"mv.bias.enabled", setup.bias}, {"mv.add_factors", setup.add_factors}}));
+  // As PluginRegistry does
+  node_->declare_parameter("factor_plugins", plugins);
+  node_->declare_parameter("liso.plugin", "eidos::LisoFactor");
+  node_->declare_parameter("mv.plugin", "eidos::MultiViewOdometryFactor");
+  if (setup.gnss) node_->declare_parameter("position.plugin", "eidos::GpsFactor");
+  EXPECT_FALSE(logged("heading error is in one direction"));
+  plugin->activate();
+  EXPECT_EQ(logged("heading error is in one direction"), !setup.warning.empty());
+  EXPECT_TRUE(logged(setup.warning));
+  plugin->deactivate();
+}
+
+INSTANTIATE_TEST_SUITE_P(
+  Multiview,
+  LatchWarning,
+  ::testing::Values(
+    LatchSetup{"NoBiasNoGnss", "latch", false, false, true, "with bias.enabled false and no GpsFactor loaded:"},
+    LatchSetup{"NoBias", "latch", false, true, true, "with bias.enabled false:"},
+    LatchSetup{"NoGnss", "latch", true, false, true, "with no GpsFactor loaded:"},
+    LatchSetup{"BiasAndGnss", "latch", true, true, true, ""},
+    LatchSetup{"Shadow", "latch", false, false, false, ""},
+    LatchSetup{"CreateMode", "create", false, false, true, ""}),
+  [](const auto & info) { return info.param.name; });
+
 TEST_F(VisualPlugins, MultiviewCreatesMeasuredStates)
 {
   auto plugin = makeFactor<eidos::MultiViewOdometryFactor>("mv", multiviewParams());

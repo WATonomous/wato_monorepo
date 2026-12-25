@@ -98,8 +98,9 @@ The time offset belongs to the recording, so `check.py` fits it once, on a run w
 | PASS | Every checked metric holds the rule. |
 | FAIL | A checked metric rose by more than its tolerance; or the run with the plugin crashed (no saved map); or it covered less than 95 % of the drive (eidos hung or died part way). |
 | SKIP | A run of either configuration is missing. Reported; does not fail the check. |
+| NOT JUDGED | The base run crashed or is incomplete, and the run with the plugin is whole: there is nothing to compare with. Does not fail the check. |
 
-If the base run crashed or is incomplete, the edge passes when the run with the plugin is whole.
+Until 2026-12-25 such an edge counted as PASS. The rule was changed after the runs of that day.
 
 ## Test plan
 
@@ -194,7 +195,7 @@ The other configurations, same day and settings:
 | `out_liso_cam_imu_gps` | 0.66 | 0.69 | 6.54 |
 | `imu` | eidos stopped after 213 s (see Known failures) | | |
 
-**All 22 edges: 18 pass, 4 fail,** the same ones with either way of fitting the time offset. Two of the 18 (`imu` + gps, `imu` + cam) pass only because their base `imu` crashed. The four failures are under Known failures. With GPS and IMU next to LISO, the camera passes, with and without an outage.
+**All 22 edges: 16 pass, 4 fail, 2 are not judged,** the same ones with either way of fitting the time offset. The two (`imu` + gps, `imu` + cam) have no base to compare with, because `imu` crashed. They counted as passed when the runs were scored; the rule was changed afterwards. The four failures are under Known failures. With GPS and IMU next to LISO, the camera passes, with and without an outage.
 
 **Bugs the test found, both fixed:**
 - **The runner put the lidar window into the GPS-outage slot.** Bash `read` with a tab IFS merges empty fields. `runs.tsv` now writes `-`.
@@ -241,7 +242,7 @@ The May 30 two-lap bag (`recording_20260530_144049`, 3 front cameras) has same-d
 | `liso_gps` + cam → `liso_cam_gps` (live median 0.47 → 0.93 m; final ATE 0.35 → 0.50 m is within the tolerance) | first run 2026-12-25 | The same yaw error (82° summed), without bias states; GPS pulls the graph back, but late. With the IMU as well (`liso_cam_imu_gps`) the live median is 0.62 m. |
 | `liso_imu` + cam → `liso_cam_imu` (final ATE 17.38 → 23.72 m; live median improves, 50.81 → 35.29 m) | first run 2026-12-25 | The base is already wrong by the IMU yaw above. How much of the rest is the camera's yaw error was not separated. |
 
-The `camera` keyframed `imu` run (IMU-only states) crashes: an IndeterminantLinearSystem at 178 s in November 2026 and at 213 s on 2026-12-25, from an uncompensated 0.022 m/s² gravity mismatch. It is the base of two edges, which therefore pass by the crashed-base rule.
+The `camera` keyframed `imu` run (IMU-only states) crashes: an IndeterminantLinearSystem at 178 s in November 2026 and at 213 s on 2026-12-25, from an uncompensated 0.022 m/s² gravity mismatch. It is the base of two edges, which are therefore not judged.
 
 ## Limitations
 

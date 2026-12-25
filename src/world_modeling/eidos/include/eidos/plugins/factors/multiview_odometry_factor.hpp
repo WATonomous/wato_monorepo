@@ -128,6 +128,9 @@ public:
   static gtsam::Key biasKey(gtsam::Key state);
 
 private:
+  /// Latched to another plugin's states, nothing corrects the camera's heading error without bias states and GNSS: warn.
+  void warnUncorrectedLatch() const;
+
   enum class Mode
   {
     kCreate,
