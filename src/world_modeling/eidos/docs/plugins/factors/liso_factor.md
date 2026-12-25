@@ -66,6 +66,8 @@ When a scan fails to match (or is rejected as above) and nothing has matched for
 
 - That scan becomes a new state at the dead-reckoned pose. Its `BetweenFactor` from the previous LISO state is the dead-reckoned motion, with sigma `reacquire.sigma` + `reacquire.sigma_per_s` × gap (by default 11 m / 0.12 rad after 10 s). GPS and loop closures can then pull it into place; without them it is where dead-reckoning says.
 - Scans are skipped until that state is optimized. Then the submap is rebuilt from it alone: submaps never reach back past it, since the keyframes before it are only tied to it by dead-reckoning.
+- The submap is built from states with a LiDAR cloud only. When another plugin made the states of a lidar outage (the latched camera), it starts at the newest state that has one, which is where the outage began. If the vehicle is still within that submap's reach the first scan matches it. If the vehicle is farther away, the scan is guessed at the dead-reckoned pose, does not match, and LISO re-acquires there as above; it does not match the far submap.
+- A rebuild that finds nothing to build from keeps the old submap in use, so scans go on and the next one can match or re-acquire.
 - Odom-frame odometry does not jump: the next match's odometry step carries the travel during the gap.
 
 A gap that a match can bridge does not re-acquire: after it, the scan matches the old submap from the dead-reckoned guess and the map stays continuous. Re-acquiring is for outages too long for that (on the Nov 24 drive a 10 s, 103 m outage re-acquired, 2-5 s ones matched), and for GICP failing for a second with the lidar present.

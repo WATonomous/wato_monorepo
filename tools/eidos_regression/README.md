@@ -67,7 +67,9 @@ python3 tools/eidos_regression/check.py              # check again without runni
 
 ## What is measured
 
-Every run is scored against the INS after one rigid alignment fitted on its final keyframes. A constant INS time offset and an INS-to-body rotation are fitted per run first.
+Every run is scored against the INS after one rigid alignment fitted on its final keyframes. A constant INS time offset and an INS-to-body rotation are fitted first.
+
+The time offset belongs to the recording, so `check.py` fits it once, on a run without the camera (`--offset-from`, default `liso_imu_gps`), and uses it for every run. Until 2026-12-25 it was fitted per run (`--offset-per-run` does that still). A camera factor that changes the step lengths a little then moved the offset: on the 2026-12-24 runs `liso_cam_imu_gps` got -70 ms and `liso_imu_gps` -25 ms. The edge between them failed on that difference alone (final ATE 0.41 -> 0.67 m); with the shared offset it is 0.41 -> 0.41 m. No edge that passed before fails with the shared offset. The numbers in the tables below are from the per-run fit.
 
 **Checked by the rule** (tolerance per metric, `--tolerance live_median=0.2,final_ate_rmse=0.2`):
 
@@ -86,6 +88,8 @@ Every run is scored against the INS after one rigid alignment fitted on its fina
 | `outage_130_200_stale_after` | Median held-pose error 10–20 s after the window: did the graph recover? |
 | `reacquisitions` | How often LISO re-acquired, from `eidos.log`. |
 | `camera_own_keyframes` | Keyframes the latched camera plugin made itself, from `eidos.log`. |
+
+**LISO after a lidar outage** (`--liso-back`, 5 s): in every `lout_*` configuration LISO must make a state again within 5 s of the scans' return. The errors above do not notice when it never does, because the camera carries the graph alone. That happened until 2026-12-25: with the latched camera, LISO's submap was rebuilt around the camera's own keyframes, which have no LiDAR cloud, came out empty, and LISO stayed off for the rest of the drive (`lout_liso_cam_imu_gps`, `test_liso_submap`). `noreacquire` is reported, not checked.
 
 ## Verdicts
 
