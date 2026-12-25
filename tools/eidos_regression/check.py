@@ -26,8 +26,9 @@ Edges and their verdicts:
   PASS   every checked metric holds the rule
   FAIL   a metric got worse by more than its tolerance, or the run with the plugin crashed (no saved
          map), or it did not cover the drive (eidos hung or died part way)
+  NOT JUDGED  the base run crashed or did not cover the drive, and the run with the plugin is whole:
+         there is nothing to compare with (does not fail the check)
   SKIP   a run was not made (shown, does not fail the check)
-A crashed or incomplete base run cannot be compared: adding the plugin passes if its own run is whole.
 
 In every configuration with a lidar outage, LISO must also make a state again within --liso-back seconds
 (default 5) of the scans' return; the accuracy metrics do not notice when the camera goes on alone.
@@ -249,7 +250,7 @@ def main(argv=None) -> int:
             verdict = "FAIL"
             failed.append(f"{with_plugin} {sw}")
         elif sb in ("crashed", "incomplete"):
-            verdict = "PASS"
+            verdict = "NOT JUDGED"
             notes.append(f"base {sb}")
         else:
             mb, mw = metrics[base], metrics[with_plugin]
@@ -338,10 +339,11 @@ def main(argv=None) -> int:
 
     counts = {
         k: sum(v["verdict"] == k for v in verdicts + back)
-        for k in ("PASS", "FAIL", "SKIP")
+        for k in ("PASS", "FAIL", "NOT JUDGED", "SKIP")
     }
     print(
-        f"\n{counts['PASS']} passed, {counts['FAIL']} failed, {counts['SKIP']} skipped (not run)"
+        f"\n{counts['PASS']} passed, {counts['FAIL']} failed, {counts['NOT JUDGED']} not judged (base run "
+        f"crashed or incomplete), {counts['SKIP']} skipped (not run)"
     )
     if args.json:
         args.json.write_text(

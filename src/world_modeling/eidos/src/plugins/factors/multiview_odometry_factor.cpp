@@ -297,10 +297,31 @@ void MultiViewOdometryFactor::activate()
   bias_pub_->on_activate();
   keyframes_->activate();
   if (depth_) depth_->setActive(true);
+  warnUncorrectedLatch();
   wait_over_ = false;
   worker_ = mode_ == Mode::kCreate ? std::thread(&MultiViewOdometryFactor::workLoop, this)
                                    : std::thread(&MultiViewOdometryFactor::latchLoop, this);
   RCLCPP_INFO(node_->get_logger(), "[%s] activated", name_.c_str());
+}
+
+void MultiViewOdometryFactor::warnUncorrectedLatch() const
+{
+  if (mode_ != Mode::kLatch || !add_factors_) return;
+  std::vector<std::string> plugins;
+  node_->get_parameter("factor_plugins", plugins);
+  const bool gnss = std::any_of(plugins.begin(), plugins.end(), [this](const std::string & plugin) {
+    std::string type;
+    return node_->get_parameter(plugin + ".plugin", type) && type == "eidos::GpsFactor";
+  });
+  if (bias_enabled_ && gnss) return;
+  RCLCPP_WARN(
+    node_->get_logger(),
+    "[%s] latch mode with %s%s%s: the camera's heading error is in one direction and adds up, which can make the map "
+    "much worse than without the camera. Use it together with ImuFactor, GpsFactor and bias.enabled",
+    name_.c_str(),
+    bias_enabled_ ? "" : "bias.enabled false",
+    bias_enabled_ || gnss ? "" : " and ",
+    gnss ? "" : "no GpsFactor loaded");
 }
 
 void MultiViewOdometryFactor::deactivate()
