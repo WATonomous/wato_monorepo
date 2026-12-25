@@ -122,6 +122,7 @@ public:
   void onOptimizationComplete(const gtsam::Values & optimized_values, bool graph_corrected) override;
 
 private:
+  friend struct LisoFactorTestPeer;  ///< the tests that drive LISO directly
   /**
    * @brief Process incoming LiDAR scan: downsample, GICP match, cache result.
    * @param msg Incoming PointCloud2 message.

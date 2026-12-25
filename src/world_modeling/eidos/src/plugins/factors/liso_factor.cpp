@@ -925,18 +925,34 @@ void LisoFactor::rebuildSubmap(const gtsam::Pose3 & correction)
 {
   if (state_->load(std::memory_order_acquire) != SlamState::TRACKING) return;
 
+  // Without anything to build from the old submap stays, off by the corrections since. It must not stay marked as
+  // stale: scans would be skipped until a rebuild works, and without scans it never does.
+  auto keepSubmap = [&]() {
+    installSubmap(nullptr, nullptr, correction);
+    submap_stale_ = false;
+  };
+
   auto key_list = map_manager_->getKeyList();
   if (key_list.empty()) {
     RCLCPP_WARN(node_->get_logger(), "[%s] rebuildSubmap: key_list empty", name_.c_str());
-    installSubmap(nullptr, nullptr, correction);
+    keepSubmap();
     return;
   }
 
+  // From the newest state with a LiDAR cloud. While another plugin makes the states (the camera in a LiDAR
+  // outage) the newest ones have none, and a submap around them would be empty. The submap may then be far
+  // behind the vehicle: the next scan does not match it from its dead-reckoned guess, and LISO re-acquires.
   gtsam::Key start_key = key_list.back();
+  for (auto it = key_list.rbegin(); it != key_list.rend(); ++it) {
+    if (map_manager_->retrieve<small_gicp::PointCloud::Ptr>(*it, "liso_factor/gicp_cloud")) {
+      start_key = *it;
+      break;
+    }
+  }
   auto collected_keys = collectRecentStates(start_key, submap_radius_);
   if (collected_keys.empty()) {
     RCLCPP_WARN(node_->get_logger(), "[%s] rebuildSubmap: no keys within radius %.1fm", name_.c_str(), submap_radius_);
-    installSubmap(nullptr, nullptr, correction);
+    keepSubmap();
     return;
   }
 
@@ -967,7 +983,7 @@ void LisoFactor::rebuildSubmap(const gtsam::Pose3 & correction)
       "[%s] rebuildSubmap: merged cloud empty after %zu keys",
       name_.c_str(),
       collected_keys.size());
-    installSubmap(nullptr, nullptr, correction);
+    keepSubmap();
     return;
   }
 
@@ -1021,6 +1037,17 @@ void LisoFactor::rebuildSubmapAtPosition(const Eigen::Vector3f & position)
   std::vector<int> indices;
   std::vector<float> distances;
   kdtree->radiusSearch(search_point, submap_radius_, indices, distances);
+
+  // Other plugins' states have no LiDAR cloud and must not use up max_submap_states_
+  for (std::size_t i = 0; i < indices.size();) {
+    const gtsam::Key k = map_manager_->getKeyFromCloudIndex(indices[i]);
+    if (map_manager_->retrieve<small_gicp::PointCloud::Ptr>(k, "liso_factor/gicp_cloud")) {
+      ++i;
+      continue;
+    }
+    indices.erase(indices.begin() + static_cast<std::ptrdiff_t>(i));
+    distances.erase(distances.begin() + static_cast<std::ptrdiff_t>(i));
+  }
 
   if (static_cast<int>(indices.size()) > max_submap_states_) {
     std::vector<std::pair<float, int>> dist_idx;
@@ -1124,6 +1151,8 @@ std::vector<gtsam::Key> LisoFactor::collectRecentStates(gtsam::Key start, double
     const auto & pose = poses_6d->points[idx];
     Eigen::Vector3f pos(pose.x, pose.y, pose.z);
     if ((pos - start_pos).norm() > radius) break;
+    // Other plugins' states have no LiDAR cloud and must not use up max_submap_states_
+    if (!map_manager_->retrieve<small_gicp::PointCloud::Ptr>(k, "liso_factor/gicp_cloud")) continue;
     collected.push_back(k);
   }
 
