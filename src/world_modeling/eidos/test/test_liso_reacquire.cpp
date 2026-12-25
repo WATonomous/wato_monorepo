@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -387,9 +388,14 @@ double handoffSpeed(Move move, double t)
 
 double handoffDistance(Move move, double t)
 {
-  double s = 0.0;
-  for (int i = 0; i < std::lround(t / 0.01); ++i) s += 0.01 * handoffSpeed(move, 0.01 * i + 0.005);
-  return s;
+  static std::map<Move, std::vector<double>> tables;  // every 0.01 s
+  auto & table = tables[move];
+  if (table.empty()) table.push_back(0.0);
+  const auto n = static_cast<std::size_t>(std::max(0L, std::lround(t / 0.01)));
+  while (table.size() <= n) {
+    table.push_back(table.back() + 0.01 * handoffSpeed(move, 0.01 * static_cast<double>(table.size() - 1) + 0.005));
+  }
+  return table[n];
 }
 
 /// Where the corner begins: 1.5 s before the scans return.
