@@ -747,14 +747,16 @@ void keepWarnings(
 
 TEST_F(StateCreators, AStateFromAheadOfTheClockIsReportedAndDoesNotWaitForEver)
 {
-  for (const double ahead : {0.0, 3600.0}) {
+  // Also next to a creator whose states come faster than the delay ends, so that some always wait
+  for (const auto & [ahead, period] : {std::pair{0.0, 0.5}, {3600.0, 0.5}, {3600.0, 0.1}}) {
+    SCOPED_TRACE(std::to_string(ahead) + " s ahead, other creator every " + std::to_string(period) + " s");
     rclcpp::NodeOptions options;
     options.append_parameter_override("state_reorder_delay", 0.5);
     auto node = std::make_shared<EidosNode>(options);
     node->configure();
     EidosNodeTestPeer peer{*node};
     peer.plugins() = {
-      std::make_shared<Producer>("on_time", 0.05, 0.5, 0.05, 0.0),
+      std::make_shared<Producer>("on_time", 0.05, period, 0.05, 0.0),
       std::make_shared<Producer>("other", 0.07 + ahead, 0.5, 0.05 - ahead, 1.0)};
     warnings.clear();
     const auto handler = rcutils_logging_get_output_handler();
@@ -769,7 +771,10 @@ TEST_F(StateCreators, AStateFromAheadOfTheClockIsReportedAndDoesNotWaitForEver)
     const auto reports = std::count_if(warnings.begin(), warnings.end(), [](const std::string & w) {
       return w.find("ahead of") != std::string::npos && w.find("other") != std::string::npos;
     });
-    EXPECT_EQ(reports > 0, ahead > 0.0) << ahead;
+    // The third run comes within the 5 s in which the message is not repeated
+    if (period == 0.5) {
+      EXPECT_EQ(reports > 0, ahead > 0.0);
+    }
     peer.plugins().clear();
   }
 }

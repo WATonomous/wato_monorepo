@@ -371,13 +371,14 @@ void EidosNode::handleTracking(double timestamp)
   // States enter the graph in sensor-time order. Producers differ in latency (a camera's measurement
   // takes longer than a scan match), so a state waits state_reorder_delay for an older one from
   // another plugin (0: only states of the same tick are ordered). One from ahead of the node's clock
-  // waits that long after it was made, not until its time comes.
-  std::sort(waiting_states_.begin(), waiting_states_.end(), [](const auto & a, const auto & b) {
+  // waits that long after it was made, not until its time comes, so it is also ordered by that.
+  const auto due = [](const NewState & s) { return std::min(s.ts, s.made); };
+  std::sort(waiting_states_.begin(), waiting_states_.end(), [&](const auto & a, const auto & b) {
+    if (due(a) != due(b)) return due(a) < due(b);
     return a.ts != b.ts ? a.ts < b.ts : a.owner < b.owner;
   });
   while (!waiting_states_.empty() &&
-         (state_reorder_delay_ <= 0.0 ||
-          std::min(waiting_states_.front().ts, waiting_states_.front().made) <= timestamp - state_reorder_delay_))
+         (state_reorder_delay_ <= 0.0 || due(waiting_states_.front()) <= timestamp - state_reorder_delay_))
   {
     new_states.push_back(std::move(waiting_states_.front()));
     waiting_states_.pop_front();
