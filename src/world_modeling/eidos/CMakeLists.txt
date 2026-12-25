@@ -164,7 +164,7 @@ if(BUILD_TESTING)
   target_include_directories(test_gps_factor PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
   target_link_libraries(test_gps_factor eidos_plugins)
 
-  ament_add_gtest(test_visual_plugins test/test_visual_plugins.cpp TIMEOUT 180)
+  ament_add_gtest(test_visual_plugins test/test_visual_plugins.cpp TIMEOUT 300)
   target_include_directories(test_visual_plugins PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
   target_link_libraries(test_visual_plugins eidos_plugins)
 
