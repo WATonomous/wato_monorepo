@@ -24,9 +24,12 @@
 #include <gtsam/nonlinear/PriorFactor.h>
 #include <gtsam/nonlinear/Values.h>
 #include <gtsam/slam/BetweenFactor.h>
+#include <rcutils/logging.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -85,6 +88,11 @@ struct EidosNodeTestPeer
   std::size_t looseTies() const
   {
     return node.loose_ties_;
+  }
+
+  double lastStateStamp() const
+  {
+    return node.last_state_ts_;
   }
 };
 
@@ -573,6 +581,196 @@ TEST_F(StateCreators, NormalRunsGetNoTie)
       EXPECT_EQ(a.ties, 0u);
       EXPECT_EQ(a.tie_edges, 0);
     }
+  }
+}
+
+TEST_F(StateCreators, ANewestStateWithoutFactorsIsPublishedWhereTheVehicleIs)
+{
+  // Its measurement is rejected and nothing else links or predicts it. At 14 m/s, states 1 s apart.
+  // `close`: two other plugins' states are 1 ms apart, so the last two say nothing about the speed.
+  for (const bool close : {false, true}) {
+    auto node = std::make_shared<EidosNode>(rclcpp::NodeOptions());
+    node->configure();
+    EidosNodeTestPeer peer{*node};
+    auto a = std::make_shared<Producer>("a", 0.13, 1.0, 0.05, 4.0);
+    auto once = std::make_shared<Producer>("once", 20.93, 1000.0, 0.05, 1.0);
+    once->reject = {0};
+    if (close) {
+      peer.plugins() = {a, std::make_shared<Producer>("b", 0.129, 1.0, 0.05, 2.0), once};
+    } else {
+      a->reject = {20, 21};
+      peer.plugins() = {a};
+    }
+    peer.begin();
+    double worst = 0.0;
+    for (int i = 0; i < (close ? 211 : 222); ++i) {
+      peer.tick(0.1 * i);
+      if (peer.map().getCloudIndex(peer.lastStateKey()) < 0 || peer.lastStateStamp() < 20.0) continue;
+      const auto published = peer.graph().getOptimizedPose().load();
+      ASSERT_TRUE(published);
+      worst = std::max(worst, (published->translation() - truth(peer.lastStateStamp()).translation()).norm());
+    }
+    std::cout << "published " << worst << " m off\n";
+    EXPECT_EQ(peer.looseTies(), 2u);  // close: the first state of "b" too
+    EXPECT_LT(worst, 3.0) << (close ? "states close together" : "states apart");
+    peer.plugins().clear();
+  }
+}
+
+TEST_F(StateCreators, TheTieGivesWayToALaterMeasurement)
+{
+  // A state nothing holds, whose guess is wrong (10 m to the side), and 1 s later an absolute pose for it.
+  static constexpr double kStamp = 0.95;  // newer than the other producer's last state
+
+  class Once : public Fake
+  {
+  public:
+    Once()
+    : Fake("once")
+    {}
+
+    StampedFactorResult produceFactor(gtsam::Key key, double now) override
+    {
+      StampedFactorResult result;
+      if (!key_ && now > 1.0) {
+        key_ = key;
+        result.timestamp = kStamp;
+        result.values.insert(key, truth(kStamp) * gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(0.0, 10.0, 0.0)));
+      } else if (key_ && !measured_ && now > 2.0) {
+        measured_ = true;
+        result.factors.push_back(gtsam::make_shared<gtsam::PriorFactor<gtsam::Pose3>>(
+          *key_, truth(kStamp), gtsam::noiseModel::Isotropic::Sigma(6, 0.05)));
+        result.correction = true;
+      }
+      return result;
+    }
+
+    std::optional<gtsam::Key> key_;
+
+  private:
+    bool measured_ = false;
+  };
+
+  std::map<double, gtsam::Pose3> alone;
+  for (const bool with : {false, true}) {
+    auto node = std::make_shared<EidosNode>(rclcpp::NodeOptions());
+    node->configure();
+    EidosNodeTestPeer peer{*node};
+    auto once = std::make_shared<Once>();
+    peer.plugins() = {std::make_shared<Producer>("fast", 0.05, 0.5, 0.05, 0.0)};
+    if (with) peer.plugins().push_back(once);
+    peer.begin();
+    for (int i = 0; i < 100; ++i) peer.tick(0.1 * i);
+    double moved = 0.0;
+    for (const auto key : peer.map().getKeyList()) {
+      if (peer.map().getOwnerPlugin(key) != "fast") continue;
+      const double t = peer.map().getKeyPoses6D()->points[peer.map().getCloudIndex(key)].time;
+      if (!with) alone[t] = peer.graph().getPose(key);
+      moved = std::max(moved, (peer.graph().getPose(key).translation() - alone.at(t).translation()).norm());
+    }
+    if (with) {
+      EXPECT_EQ(peer.looseTies(), 1u);
+      EXPECT_LT((peer.graph().getPose(*once->key_).translation() - truth(kStamp).translation()).norm(), 0.1);
+      std::cout << "other producer's states moved by " << moved << " m\n";
+      EXPECT_LT(moved, 0.3);
+    }
+    peer.plugins().clear();
+  }
+}
+
+TEST_F(StateCreators, QrSolvesWhatCholeskyCannot)
+{
+  // States joined so tightly, for how loosely the first is held, that squaring the ratio leaves no digits.
+  class Stiff : public Fake
+  {
+  public:
+    Stiff()
+    : Fake("stiff")
+    {}
+
+    StampedFactorResult produceFactor(gtsam::Key key, double now) override
+    {
+      StampedFactorResult result;
+      result.timestamp = now;
+      result.values.insert(key, truth(now));
+      if (prev_) {
+        result.factors.push_back(gtsam::make_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
+          *prev_, key, truth(prev_t_).between(truth(now)), gtsam::noiseModel::Isotropic::Sigma(6, 1e-10)));
+      }
+      prev_ = key;
+      prev_t_ = now;
+      return result;
+    }
+
+  private:
+    std::optional<gtsam::Key> prev_;
+    double prev_t_ = 0.0;
+  };
+
+  const auto drive = [](const std::string & solver) {
+    rclcpp::NodeOptions options;
+    options.append_parameter_override("isam2.factorization", solver);
+    options.append_parameter_override("prior.pose_cov", std::vector<double>(6, 100.0));
+    auto node = std::make_shared<EidosNode>(options);
+    node->configure();
+    EidosNodeTestPeer peer{*node};
+    peer.plugins() = {std::make_shared<Stiff>()};
+    peer.begin();
+    for (int i = 0; i < 50; ++i) peer.tick(0.1 * i);
+    const double error = (peer.graph().getPose(peer.lastStateKey()).translation() - truth(4.9).translation()).norm();
+    peer.plugins().clear();
+    return error;
+  };
+  EXPECT_LT(drive("qr"), 1e-3);
+  EXPECT_THROW(drive("cholesky"), gtsam::IndeterminantLinearSystemException);
+}
+
+/// Warnings printed while a test runs.
+std::vector<std::string> warnings;
+
+void keepWarnings(
+  const rcutils_log_location_t *,
+  int severity,
+  const char *,
+  rcutils_time_point_value_t,
+  const char * format,
+  va_list * args)
+{
+  if (severity < RCUTILS_LOG_SEVERITY_WARN) return;
+  char text[1024];
+  va_list copy;
+  va_copy(copy, *args);
+  std::vsnprintf(text, sizeof(text), format, copy);
+  va_end(copy);
+  warnings.emplace_back(text);
+}
+
+TEST_F(StateCreators, AStateFromAheadOfTheClockIsReportedAndDoesNotWaitForEver)
+{
+  for (const double ahead : {0.0, 3600.0}) {
+    rclcpp::NodeOptions options;
+    options.append_parameter_override("state_reorder_delay", 0.5);
+    auto node = std::make_shared<EidosNode>(options);
+    node->configure();
+    EidosNodeTestPeer peer{*node};
+    peer.plugins() = {
+      std::make_shared<Producer>("on_time", 0.05, 0.5, 0.05, 0.0),
+      std::make_shared<Producer>("other", 0.07 + ahead, 0.5, 0.05 - ahead, 1.0)};
+    warnings.clear();
+    const auto handler = rcutils_logging_get_output_handler();
+    rcutils_logging_set_output_handler(keepWarnings);
+    peer.begin();
+    for (int i = 0; i < 100; ++i) peer.tick(0.1 * i);
+    rcutils_logging_set_output_handler(handler);
+    // All but the last ones, which still wait for the delay
+    int other = 0;
+    for (const auto key : peer.map().getKeyList()) other += peer.map().getOwnerPlugin(key) == "other";
+    EXPECT_GE(other, 17) << ahead;
+    const auto reports = std::count_if(warnings.begin(), warnings.end(), [](const std::string & w) {
+      return w.find("ahead of") != std::string::npos && w.find("other") != std::string::npos;
+    });
+    EXPECT_EQ(reports > 0, ahead > 0.0) << ahead;
+    peer.plugins().clear();
   }
 }
 

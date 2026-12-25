@@ -33,6 +33,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -690,6 +691,84 @@ TEST_F(VisualPlugins, MultiviewLatchMeasuresOtherPluginsStates)
   EXPECT_EQ(between->key1(), x(0));
   EXPECT_EQ(between->key2(), x(1));
   plugin->deactivate();
+}
+
+TEST_F(VisualPlugins, CameraTriggerTimesKeyframesByTheMeasuredSpeed)
+{
+  for (const std::string trigger : {"gps", "camera"}) {
+    SCOPED_TRACE(trigger);
+    auto plugin = makeFactor<eidos::MultiViewOdometryFactor>(
+      "mv",
+      multiviewParams(
+        {{"mv.keyframe_trigger", trigger}, {"mv.keyframe_max_interval", 1.0}, {"mv.keyframe_distance", 5.0}}));
+    startModel();
+    model_->set([](auto & r) { r.relative_pose.position.x = 20.0; });  // in the first 1 s: 5 m take 0.25 s
+    plugin->activate();
+    startImages();
+    plugin->onTrackingBegin(gtsam::Pose3());
+    std::vector<double> stamps;
+    for (uint64_t i = 0; i < 3; ++i) {
+      const auto state = nextState(*plugin, x(i), 5000ms);
+      ASSERT_TRUE(state);
+      stamps.push_back(*state->timestamp);
+    }
+    EXPECT_NEAR(stamps[1] - stamps[0], 1.0, 0.06);
+    EXPECT_NEAR(stamps[2] - stamps[1], trigger == "camera" ? 0.25 : 1.0, 0.06);
+    plugin->deactivate();
+    plugin.reset();
+    TearDown();
+    executor_.remove_node(model_->node_);
+    executor_.remove_node(node_->get_node_base_interface());
+    model_.reset();
+    image_pubs_.clear();
+  }
+}
+
+TEST_F(VisualPlugins, CameraTriggerTakesOverWithoutGpsWhenNobodyMakesStates)
+{
+  auto plugin = makeFactor<eidos::MultiViewOdometryFactor>(
+    "mv",
+    multiviewParams(
+      {{"mv.mode", std::string("latch")},
+       {"mv.keyframe_trigger", std::string("camera")},
+       {"mv.fallback_distance", 10.0}}));
+  startModel();
+  model_->set([](auto & r) { r.relative_pose.position.x = 6.0; });  // not far enough yet
+  plugin->activate();
+  startImages();
+  plugin->onTrackingBegin(gtsam::Pose3());
+  ASSERT_TRUE(waitUntil([&] { return now_ > 101.0; }));
+  const double stamp = now_;
+  addKeyframe(0, 0.0, stamp);
+  plugin->latchFactor(x(0), stamp);
+  EXPECT_FALSE(nextState(*plugin, x(1), 1500ms));
+  EXPECT_GT(model_->requests, 1);
+  model_->set([](auto & r) { r.relative_pose.position.x = 12.0; });
+  const auto own = nextState(*plugin, x(1));
+  ASSERT_TRUE(own);
+  ASSERT_EQ(own->factors.size(), 1u);
+  EXPECT_EQ(asBetween(own->factors[0])->key1(), x(0));
+  plugin->deactivate();
+}
+
+TEST_F(VisualPlugins, OwnKeyframesInLatchModeNeedStatesWithoutADelay)
+{
+  makeNode(
+    "mv",
+    multiviewParams({{"mv.mode", std::string("latch")}, {"mv.fallback_distance", 10.0}, {"state_reorder_delay", 0.5}}));
+  node_->declare_parameter("state_reorder_delay", 0.0);
+  eidos::MultiViewOdometryFactor plugin;
+  EXPECT_THROW(plugin.initialize("mv", node_, tf_.get(), group_, &map_, &pose_, &state_), std::invalid_argument);
+}
+
+TEST_F(VisualPlugins, LatchModeWithoutOwnKeyframesMayHaveADelay)
+{
+  makeNode(
+    "mv",
+    multiviewParams({{"mv.mode", std::string("latch")}, {"mv.fallback_distance", 0.0}, {"state_reorder_delay", 0.5}}));
+  node_->declare_parameter("state_reorder_delay", 0.0);
+  eidos::MultiViewOdometryFactor plugin;
+  EXPECT_NO_THROW(plugin.initialize("mv", node_, tf_.get(), group_, &map_, &pose_, &state_));
 }
 
 // ==========================================================================

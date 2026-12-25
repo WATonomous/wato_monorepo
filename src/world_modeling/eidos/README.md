@@ -97,9 +97,16 @@ The following are the base parameters for Eidos. These are no plugin-specific.
 |---|---|---|---|
 | `slam_rate` | `10.0` | `10.0` | Main SLAM loop frequency (Hz) |
 | `relocalization_timeout` | `30.0` | `30.0` | Seconds to wait for relocalization before giving up |
-| `state_reorder_delay` | `0.0` | `0.0` | Seconds a new state waits for an older one from another plugin, so states enter the graph in sensor-time order. Only needed when several plugins create states with different latencies; every state then enters the graph this much later. `0`: only states of the same tick are ordered |
+| `state_reorder_delay` | `0.0` | `0.0` | Seconds a new state waits for an older one from another plugin, so states enter the graph in sensor-time order. Only needed when several plugins create states with different latencies; every state then enters the graph this much later (see below). `0`: only states of the same tick are ordered |
 
-A new state whose pose no factor constrains (for example a camera state that arrives too late for an IMU factor and whose measurement was rejected) is tied to the latest state, as is a group of new states linked only to each other. Otherwise it could move freely and GTSAM would throw `IndeterminantLinearSystemException`. Velocity-only, bias-only and position-only (GNSS) factors do not count as constraints. The tie is loose, 1 rad and 10 m plus 30 m per second between the two states, so it removes the freedom but does not compete with any measurement. The state starts between its neighbours in time, or at its own initial value when it is the newest. Every tie is logged as `[LOOSE TIE] #<count>` with the state's creator and time.
+With `state_reorder_delay`:
+- `MultiViewOdometryFactor` in latch mode with own keyframes (`fallback_distance` above 0) refuses to start. Plugins learn of a state when it enters the graph, so during the delay the camera would take LISO for dead.
+- `LisoFactor` needs the vehicle at rest when tracking starts, see its documentation. `ImuFactor`'s warmup ensures that.
+- The initial value of a state can be off by the motion during the delay, because the state before it may still be waiting (up to 16 m in replays). The optimizer corrects it.
+- States still waiting are not in a saved map, and are dropped when the node is deactivated.
+- A state stamped more than 0.1 s ahead of the node's clock is logged as an error. It waits no longer than the delay, but states of the other plugins count as late after it: fix the sensor's clock.
+
+A new state whose pose no factor constrains (for example a camera state that arrives too late for an IMU factor and whose measurement was rejected) is tied to the latest state, as is a group of new states linked only to each other. Otherwise it could move freely and GTSAM would throw `IndeterminantLinearSystemException`. Velocity-only, bias-only and position-only (GNSS) factors do not count as constraints. The tie is loose, 1 rad and 10 m plus 30 m per second between the two states, so it removes the freedom but does not compete with any measurement. The state starts between its neighbours in time. When it is the newest, it starts at its predicted pose if its creator or another plugin gave one, else where the last motion leads (for at most 2 s), because `slam/pose` reports it. Every tie is logged as `[LOOSE TIE] #<count>` with the state's creator and time.
 
 ### ISAM2 Optimizer
 

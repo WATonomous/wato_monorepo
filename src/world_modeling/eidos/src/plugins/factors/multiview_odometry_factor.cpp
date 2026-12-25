@@ -202,6 +202,16 @@ void MultiViewOdometryFactor::onInitialize()
   if (mode_ == Mode::kCreate && keyframe_max_interval_ <= 0.0 && gps_topic.empty()) {
     throw std::invalid_argument(name_ + ": needs a gps_topic or a keyframe_max_interval to choose keyframes");
   }
+  double state_reorder_delay = 0.0;
+  if (node_->has_parameter("state_reorder_delay")) node_->get_parameter("state_reorder_delay", state_reorder_delay);
+  if (mode_ == Mode::kLatch && fallback_distance_ > 0.0 && state_reorder_delay > 0.0) {
+    // latchFactor() is called when a state leaves the queue. Meanwhile it would look as if nobody made states,
+    // and an own keyframe would be measured from, or share a bias chain with, states the graph does not have.
+    throw std::invalid_argument(
+      name_ +
+      ": latch mode with own keyframes (fallback_distance) does not work with state_reorder_delay; set one of "
+      "them to 0");
+  }
   if (mode_ == Mode::kLatch && fallback_distance_ > 0.0 && gps_topic.empty() && !camera_trigger_) {
     RCLCPP_WARN(
       node_->get_logger(),

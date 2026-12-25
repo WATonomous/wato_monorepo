@@ -118,6 +118,9 @@ void ImuFactor::onInitialize()
   if (max_buffer_ < 2) {
     throw std::invalid_argument(name_ + ": max_buffer must be at least 2 samples");
   }
+  if (!(min_position_sigma_ >= 0.0)) {
+    throw std::invalid_argument(name_ + ": min_position_sigma must not be negative");
+  }
   node_->get_parameter("frames.odometry", odom_frame_);
   node_->get_parameter("frames.base_link", base_link_frame_);
   add_factors_ = add_factors;

@@ -57,7 +57,7 @@ Noise parameters follow gtsam's convention: continuous-time covariances, i.e. no
 | `prior.gyr_bias_sigma` | double | `0.002` | First state's gyroscope bias prior around the warmup estimate (rad/s). |
 | `max_data_gap` | double | `1.0` | Longest hole in the IMU data (s) an IMU factor may span. A longer one starts a new chain. |
 | `max_buffer` | int | `5000` | IMU samples kept (40 s at 125 Hz, 25 s at 200 Hz). Must cover the longest time between two states, or the chain breaks there. |
-| `min_position_sigma` | double | `0.0` | Added in quadrature to the position noise of every IMU factor (m). Use `0.001` when several plugins create states, see [States close together](#states-close-together). |
+| `min_position_sigma` | double | `0.0` | Added in quadrature to the position noise of every IMU factor (m); must not be negative. Use `0.001` when several plugins create states, see [States close together](#states-close-together). |
 
 ## Warmup and `isReady()`
 

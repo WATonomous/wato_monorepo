@@ -53,7 +53,7 @@ With `add_factors: false` (shadow mode) every keyframe becomes a state without a
 - **Another plugin creates states too** (e.g. `LisoFactor`): that plugin tracks alone, and the camera joins when the service is up.
 - **The service disappears later:** states go on without measurements if `create_without_measurement` or shadow mode allows it, otherwise no camera states are made meanwhile. Measuring starts again when it is back.
 
-**Create mode next to another creating plugin** (e.g. `LisoFactor`) needs `ImuFactor`, `state_reorder_delay` above the usual time from an image to its measured keyframe, so that states enter the graph in time order, and `imu_factor.min_position_sigma: 0.001`, because states of two plugins can be less than a millisecond apart. A state that still comes too late and has no measurement, such as the camera's first one, gets a loose tie to the latest state (see the eidos README).
+**Create mode next to another creating plugin** (e.g. `LisoFactor`) needs `ImuFactor`, `state_reorder_delay` above the usual time from an image to its measured keyframe, so that states enter the graph in time order, and `imu_factor.min_position_sigma: 0.001`, because states of two plugins can be less than a millisecond apart. A state that still comes too late and has no measurement, such as the camera's first one, gets a loose tie to the latest state (see the eidos README). Our replays used 0.5 s.
 
 An answer that is not a finite pose counts as failed.
 
@@ -76,6 +76,8 @@ With `mode: latch` the keyframes are the states another plugin creates, e.g. `Li
 
 An own keyframe is measured before it becomes a state. If another plugin created a newer state while it was being measured, the SLAM loop drops it, and that state is measured instead, so states stay in time order. With `create_without_measurement`, an own keyframe whose measurement failed is still created; `ImuFactor` must then constrain it.
 
+Own keyframes do not work with `state_reorder_delay` above 0, and the plugin refuses that combination at start-up. It learns of a state when the state enters the graph, so during the delay it would take over from a healthy LISO and not hand back. Set `state_reorder_delay` or `fallback_distance` to 0.
+
 While parked, LISO creates no states but the GPS shows no travel either, so the plugin adds nothing. Without a `gps_topic` it never creates states, unless `keyframe_trigger` is `camera`: then it measures the motion since the last state every `keyframe_max_interval`, and makes a keyframe once that reaches `fallback_distance`.
 
 **Lidar outages.** The camera worker waits for the lidar to fire past each image's time only while the lidar keeps up; a lidar more than 0.5 s behind the images is taken to be out. Images then go without depth instead of holding up every measurement for 2 s.
@@ -89,7 +91,7 @@ On the July 7 2026 drive, see `tools/eidos_regression/README.md` for the configu
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `mode` | string | `"create"` | `create`: the plugin makes the keyframes. `latch`: camera factors between other plugins' states, own keyframes only while there are none (see Latch mode). |
-| `fallback_distance` | double | `10.0` | Latch mode: GPS travel without any new state before the plugin makes keyframes itself (m). `0`: never. With LISO making one every 5 m, 10 m means two are missing. |
+| `fallback_distance` | double | `10.0` | Latch mode: GPS travel without any new state before the plugin makes keyframes itself (m). `0`: never. With LISO making one every 5 m, 10 m means two are missing. Needs `state_reorder_delay: 0`. |
 | `max_frame_wait` | double | `0.5` | Latch mode: a camera silent this long (s) after a state no longer delays measuring it. |
 | `cameras` | string[] | `[]` | Camera names. A keyframe's time is its first camera's image stamp. |
 | `image_topic` | string | `"/{camera}/image_rect_compressed"` | `sensor_msgs/CompressedImage` per camera; `header.frame_id` must be the camera's optical frame. |

@@ -76,7 +76,8 @@ LISO has to keep up with the lidar, so build it optimized. small_gicp is header-
 
 ## Notes
 
-- LISO is the only built-in plugin that creates new states via `produceFactor()`.
+- LISO always creates states via `produceFactor()` when `add_factors` is on; `MultiViewOdometryFactor` can too.
+- With `state_reorder_delay` above 0, tracking has to start with the vehicle at rest. There is no submap until the first state enters the graph, and the first guess assumes standing still, so after a moving start the first match can be wrong. In a test on a street that repeats every 20 m the error was 8 to 125 m at 5 to 20 m/s. `ImuFactor` prevents this, because its warmup waits for rest.
 - Implements `onTrackingBegin()` to build an initial submap from the prior map at the relocalized position.
 - Implements `onOptimizationComplete(values, graph_corrected)` to rebuild the submap. However far optimization moved the newest LISO state is applied, as a map-frame transform, to the last matched pose, the incremental odometry reference and any match not yet added to the graph. The submap and that correction are swapped in together, so a guess is never matched against a submap from the other side of a correction. The last match is not reset to the keyframe, which may be older than it.
 - Published twist is in body frame, derived from the `between()` delta of consecutive matched poses divided by dt.

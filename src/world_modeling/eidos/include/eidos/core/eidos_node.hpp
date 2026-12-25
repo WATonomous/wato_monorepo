@@ -49,6 +49,8 @@ struct NewState
   double ts;  ///< Sensor timestamp of the new state.
   StampedFactorResult result;  ///< Factors and initial values from the plugin.
   std::string owner;  ///< Name of the plugin that created this state.
+  double made{0.0};  ///< Node time when the plugin returned it.
+  bool predicted{false};  ///< Its creator or a latching plugin gave its initial value.
 };
 
 /**

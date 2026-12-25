@@ -48,6 +48,14 @@ constexpr double kTieRotationSigma = 1.0;  // rad
 constexpr double kTieTranslationSigma = 10.0;  // m
 constexpr double kTieTranslationSigmaPerSec = 30.0;  // m per second between the two states
 
+// A tied newest state that nothing predicts moves on at the speed between the latest state and one at least
+// this much older: states of two plugins can be a millisecond apart, which gives no speed.
+constexpr double kMotionBaseline = 0.2;  // s
+constexpr double kMaxPrediction = 2.0;  // s
+
+// No sensor's data can arrive before it was measured; more than this is a clock that is not synchronized.
+constexpr double kMaxClockLead = 0.1;  // s
+
 constexpr std::size_t kPoseDim = 6;
 
 }  // namespace
@@ -332,7 +340,20 @@ void EidosNode::handleTracking(double timestamp)
       // State-creating plugin (e.g. LISO)
       auto key = graph_optimizer_.createState(result.timestamp.value(), plugin->getName());
       const double ts = result.timestamp.value();
-      waiting_states_.push_back({key, ts, std::move(result), plugin->getName()});
+      if (ts > timestamp + kMaxClockLead) {
+        RCLCPP_ERROR_THROTTLE(
+          get_logger(),
+          *get_clock(),
+          5000,
+          "[%s] state %s at %.3f is %.3f s ahead of the node's clock (%.3f): are the sensor's stamps in its time? "
+          "Older states of other plugins then count as late",
+          plugin->getName().c_str(),
+          gtsam::DefaultKeyFormatter(key).c_str(),
+          ts,
+          ts - timestamp,
+          timestamp);
+      }
+      waiting_states_.push_back({key, ts, std::move(result), plugin->getName(), timestamp});
     } else {
       // Standalone factors between existing keys (e.g. loop closure).
       for (auto & f : result.factors) {
@@ -349,12 +370,14 @@ void EidosNode::handleTracking(double timestamp)
 
   // States enter the graph in sensor-time order. Producers differ in latency (a camera's measurement
   // takes longer than a scan match), so a state waits state_reorder_delay for an older one from
-  // another plugin (0: only states of the same tick are ordered).
+  // another plugin (0: only states of the same tick are ordered). One from ahead of the node's clock
+  // waits that long after it was made, not until its time comes.
   std::sort(waiting_states_.begin(), waiting_states_.end(), [](const auto & a, const auto & b) {
     return a.ts != b.ts ? a.ts < b.ts : a.owner < b.owner;
   });
   while (!waiting_states_.empty() &&
-         (state_reorder_delay_ <= 0.0 || waiting_states_.front().ts <= timestamp - state_reorder_delay_))
+         (state_reorder_delay_ <= 0.0 ||
+          std::min(waiting_states_.front().ts, waiting_states_.front().made) <= timestamp - state_reorder_delay_))
   {
     new_states.push_back(std::move(waiting_states_.front()));
     waiting_states_.pop_front();
@@ -406,6 +429,7 @@ void EidosNode::handleTracking(double timestamp)
                                  : latched_value                 ? *latched_value
                                                                  : current_pose;
     new_values.insert(ns.key, initial);
+    ns.predicted = ns.result.values.exists(ns.key) || latched_value;
 
     // Additional values from the creator (bias keys, etc.)
     for (const auto & kv : ns.result.values) {
@@ -527,7 +551,8 @@ void EidosNode::tieFloatingStates(
     }
 
     // Its pose: between the two states around it when it is late (the motion back from the latest state is
-    // then known from the graph), else its initial value (a prediction, or the latest pose).
+    // then known from the graph). When it is the newest: its initial value if that is a prediction, else on
+    // from the latest state at the last speed, since slam/pose reports this pose with the state's time.
     const gtsam::Pose3 before = values.at<gtsam::Pose3>(ns.key);
     gtsam::Pose3 pose = before;
     const auto next = graph_states_.lower_bound(ns.ts);
@@ -538,6 +563,14 @@ void EidosNode::tieFloatingStates(
         graph_optimizer_.getPose(prev->second),
         graph_optimizer_.getPose(next->second),
         (ns.ts - prev->first) / (next->first - prev->first));
+    } else if (!ns.predicted && next == graph_states_.end() && !graph_states_.empty()) {
+      auto older = graph_states_.upper_bound(ref_ts - kMotionBaseline);
+      if (older != graph_states_.begin()) {
+        --older;
+        const gtsam::Vector6 motion =
+          gtsam::Pose3::Logmap(graph_optimizer_.getPose(older->second).between(ref_pose)) / (ref_ts - older->first);
+        pose = ref_pose * gtsam::Pose3::Expmap(motion * std::min(ns.ts - ref_ts, kMaxPrediction));
+      }
     }
 
     // States linked to it keep their place relative to it
@@ -577,7 +610,9 @@ void EidosNode::tieFloatingStates(
       dt,
       sigma,
       kTieRotationSigma,
-      interpolated ? "interpolated between its neighbours" : "from its initial value");
+      interpolated   ? "interpolated between its neighbours"
+      : ns.predicted ? "from its initial value"
+                     : "from the last motion");
     for (const auto k : group) floating.erase(k);
   }
 }
