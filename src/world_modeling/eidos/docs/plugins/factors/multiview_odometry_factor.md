@@ -46,6 +46,10 @@ A measurement that failed or was rejected adds no factor:
 - with `create_without_measurement: true`, the state is still created, and other plugins (e.g. `ImuFactor`) must constrain it;
 - otherwise the keyframe is dropped and the next one is measured from the previous keyframe.
 
+**A new anchor.** The images of two keyframes get harder to match the further apart they are. After 3 failed measurements in a row from a previous keyframe at least 2 s old, the plugin therefore measures between newer images. Once that works, the older of the two becomes a state, and the chain goes on from there. Nothing measured the motion over the gap, so that state only gets a loose link to the previous one: the speed after the gap held over all of it, with 1 rad and 10 m plus 30 m per second as sigmas. Without other sensors the map is only roughly right across such a gap. While nothing can be measured, no state is made. This also applies to own keyframes in latch mode, and not with `create_without_measurement`, where every keyframe becomes a state anyway.
+
+**Slower than the keyframes.** When a due keyframe is more than `max_lag` behind the newest images, the plugin skips to those and warns with the lag, so states are at most about `max_lag` plus two measurements old. In latch mode it skips to the newest waiting state once the waiting states span more than `max_lag`; the measurement then goes across the skipped states, which keep the factors of the plugin that made them. A shorter lag, e.g. after one slow answer, is caught up without skipping. If the warning keeps coming, use fewer cameras, a faster server or a larger `keyframe_distance`.
+
 With `add_factors: false` (shadow mode) every keyframe becomes a state without a visual factor, so other plugins can be scored on the same keyframes, and the measurements are still published.
 
 **The model service.** In create mode `isReady()` waits until the pose service is up and every camera has sent images, but at most `ready_timeout` (30 s of node time since activation, not counted before `/clock` runs). After that it logs one warning with what is missing and eidos starts anyway, so a missing camera never keeps e.g. LISO from tracking. Latch mode never waits. What happens without the service:
@@ -128,6 +132,7 @@ On the July 7 2026 drive, see `tools/eidos_regression/README.md` for the configu
 | `bias.random_walk` | double[3] | `[0.002, 2e-5, 0.002]` | Bias change per √s between states, same order. |
 | `robust_k` | double | `1.345` | Robust kernel parameter. |
 | `ready_timeout` | double | `30.0` | Create mode: longest time to hold back the start of tracking while the pose service or a camera is missing (s, node time). `0`: do not wait. |
+| `max_lag` | double | `1.0` | Skip keyframes when further behind the newest images than this (s). `0`: never skip. |
 | `max_queue` | int | `30` | Create mode: measured keyframes waiting for the SLAM loop before the worker pauses. Latch mode: states waiting to be measured before the oldest is skipped (the next measurement then spans it). |
 
 Reads the global `frames.base_link`; the pose service is asked for the motion of that frame, so TF must connect it to the camera frames.

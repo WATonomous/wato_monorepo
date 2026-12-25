@@ -30,6 +30,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <iostream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -44,6 +46,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
 #include <sensor_msgs/msg/compressed_image.hpp>
+#include <sensor_msgs/msg/nav_sat_fix.hpp>
 
 #include "eidos/core/init_sequencer.hpp"
 #include "eidos/map/map_manager.hpp"
@@ -113,15 +116,23 @@ public:
     answer.cameras = 2;
     pose_ = node_->create_service<EstimateRelativePose>(
       "/model/pose",
-      [this](
-        const std::shared_ptr<rmw_request_id_t> id, const std::shared_ptr<EstimateRelativePose::Request> /*request*/) {
+      [this](const std::shared_ptr<rmw_request_id_t> id, const std::shared_ptr<EstimateRelativePose::Request> request) {
         ++requests;
         if (silent) return;  // never answers
+        const double a = rclcpp::Time(request->images_a.at(0).header.stamp).seconds();
+        const double b = rclcpp::Time(request->images_b.at(0).header.stamp).seconds();
         EstimateRelativePose::Response response;
         {
           std::lock_guard<std::mutex> lock(mutex);
           response = answer;
+          asked.emplace_back(a, b);
         }
+        if (speed > 0.0) {
+          // The vehicle drives at `speed`; the model cannot match images more than `range` apart.
+          response.relative_pose.position.x = speed * (b - a);
+          if (speed * (b - a) > range) response.cameras = 1;
+        }
+        if (latency > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(latency));
         pose_->send_response(*id, response);
       });
     if (with_descriptors) {
@@ -149,6 +160,10 @@ public:
   rclcpp::Node::SharedPtr node_;
   std::atomic<bool> silent{false};
   std::atomic<int> requests{0};
+  std::atomic<double> speed{0.0};  ///< m/s; 0: always the same `answer`
+  std::atomic<double> range{1e9};  ///< m
+  std::atomic<double> latency{0.0};  ///< s
+  std::vector<std::pair<double, double>> asked;  ///< image times of every answered request (guarded by mutex)
   std::mutex mutex;
   EstimateRelativePose::Response answer;
 
@@ -690,6 +705,259 @@ TEST_F(VisualPlugins, MultiviewLatchMeasuresOtherPluginsStates)
   EXPECT_EQ(between->key1(), x(0));
   EXPECT_EQ(between->key2(), x(1));
   plugin->deactivate();
+}
+
+// ---- Behind the images, and a new start of the chain ----
+
+/// The SLAM loop in small, for a vehicle at constant speed with GPS and, while `lidar`, another plugin's states.
+class Drive : public VisualPlugins
+{
+protected:
+  struct State
+  {
+    gtsam::Key key;
+    double stamp;
+    double made;  ///< data time it was made at
+    bool own;
+    std::vector<gtsam::NonlinearFactor::shared_ptr> factors;  ///< it came with
+  };
+
+  void start(const std::string & mode, double speed, std::vector<rclcpp::Parameter> extra = {})
+  {
+    extra.insert(
+      extra.begin(),
+      {{"mv.mode", mode},
+       {"mv.gps_topic", std::string("/fix")},
+       {"mv.keyframe_max_interval", 0.3},
+       {"mv.buffer_duration", 4.0}});
+    plugin_ = makeFactor<eidos::MultiViewOdometryFactor>("mv", multiviewParams(extra));
+    fix_pub_ = camera_node_->create_publisher<sensor_msgs::msg::NavSatFix>("/fix", rclcpp::SensorDataQoS());
+    speed_ = speed;
+    startServer();
+    plugin_->activate();
+    startImages();
+    ASSERT_TRUE(waitUntil([&] { return now_ > 100.5 && plugin_->isReady(); }));
+    plugin_->onTrackingBegin(gtsam::Pose3());
+    next_other_ = now_;
+  }
+
+  void startServer()
+  {
+    model_ = std::make_unique<FakeModel>(false);
+    model_->speed = speed_;
+    model_->range = range_;
+    executor_.add_node(model_->node_);
+  }
+
+  /// `seconds` of driving; another plugin makes a state every 0.25 s while `lidar`.
+  void drive(double seconds, bool lidar)
+  {
+    const double end = now_ + seconds;
+    if (lidar) next_other_ = std::max(next_other_, now_.load());
+    while (now_ < end) {
+      const double t = now_;
+      sensor_msgs::msg::NavSatFix fix;
+      fix.header.stamp = rclcpp::Time(static_cast<int64_t>(t * 1e9));
+      fix.status.status = sensor_msgs::msg::NavSatStatus::STATUS_FIX;
+      fix.latitude = 43.0 + speed_ * (t - 100.0) / 111000.0;
+      fix.longitude = -80.5;
+      fix_pub_->publish(fix);
+      const auto key = x(states_.size());
+      auto result = plugin_->produceFactor(key, t);
+      if (result.timestamp) {
+        add({key, *result.timestamp, t, true, result.factors});
+      } else if (lidar && t >= next_other_) {
+        add({key, t, t, false, {}});
+        next_other_ += 0.25;
+      }
+      std::this_thread::sleep_for(20ms);
+    }
+  }
+
+  void add(State state)
+  {
+    addKeyframe(states_.size(), speed_ * (state.stamp - 100.0), state.stamp);
+    states_.push_back(std::move(state));
+    const auto latched = plugin_->latchFactor(states_.back().key, states_.back().stamp);
+    late_factors_.insert(late_factors_.end(), latched.factors.begin(), latched.factors.end());
+  }
+
+  std::vector<State> own(double from) const
+  {
+    std::vector<State> out;
+    std::copy_if(states_.begin(), states_.end(), std::back_inserter(out), [&](const State & s) {
+      return s.own && s.made >= from;
+    });
+    return out;
+  }
+
+  /// Every state of the plugin but the first of all must be linked to an earlier state: nothing else holds it.
+  void expectAllHeld() const
+  {
+    for (const auto & s : states_) {
+      if (!s.own || s.key == x(0)) continue;
+      const bool held = std::any_of(s.factors.begin(), s.factors.end(), [&](const auto & f) {
+        const auto * between = asBetween(f);
+        return between && between->key2() == s.key && between->key1() < s.key;
+      });
+      EXPECT_TRUE(held) << gtsam::DefaultKeyFormatter(s.key);
+    }
+  }
+
+  /// Translation sigma of the link a state came with.
+  static double linkSigma(const State & s)
+  {
+    for (const auto & f : s.factors) {
+      const auto * between = asBetween(f);
+      if (between && between->key2() == s.key) {
+        gtsam::SharedNoiseModel noise = between->noiseModel();
+        if (auto robust = boost::dynamic_pointer_cast<gtsam::noiseModel::Robust>(noise)) noise = robust->noise();
+        return boost::dynamic_pointer_cast<gtsam::noiseModel::Diagonal>(noise)->sigmas()(3);
+      }
+    }
+    return 0.0;
+  }
+
+  std::vector<std::pair<double, double>> asked()
+  {
+    std::lock_guard<std::mutex> lock(model_->mutex);
+    return model_->asked;
+  }
+
+  void TearDown() override
+  {
+    if (plugin_) plugin_->deactivate();
+    VisualPlugins::TearDown();
+  }
+
+  std::unique_ptr<eidos::MultiViewOdometryFactor> plugin_;
+  rclcpp::Publisher<sensor_msgs::msg::NavSatFix>::SharedPtr fix_pub_;
+  double speed_ = 0.0;
+  double range_ = 1e9;
+  double next_other_ = 0.0;
+  std::vector<State> states_;
+  std::vector<gtsam::NonlinearFactor::shared_ptr> late_factors_;
+};
+
+/// The parameter is max_lag; 0 never skips, as before it existed.
+class KeepingUp : public Drive, public ::testing::WithParamInterface<double>
+{};
+
+TEST_P(KeepingUp, MeasuresEveryKeyframeAlsoAfterOneSlowAnswer)
+{
+  start("create", 4.0, {{"mv.max_lag", GetParam()}});
+  model_->latency = 0.15;
+  drive(3.0, false);
+  model_->latency = 0.8;
+  drive(0.8, false);
+  model_->latency = 0.15;
+  drive(4.0, false);
+  const auto pairs = asked();
+  ASSERT_GT(pairs.size(), 18u);
+  for (std::size_t i = 0; i < pairs.size(); ++i) {
+    // 4 m/s: by keyframe_max_interval, at the images nearest to it
+    EXPECT_NEAR(pairs[i].second - pairs[i].first, 0.3, 0.026) << i;
+    if (i > 0) EXPECT_EQ(pairs[i].first, pairs[i - 1].second) << i;
+  }
+  expectAllHeld();
+  EXPECT_FALSE(logged("behind the images"));
+}
+
+INSTANTIATE_TEST_SUITE_P(MaxLag, KeepingUp, ::testing::Values(0.0, 1.0));
+
+TEST_F(Drive, ASlowModelDoesNotFallFurtherAndFurtherBehind)
+{
+  start("create", 15.0);
+  model_->latency = 0.8;  // a keyframe is due every 0.3 s
+  drive(10.0, false);
+  const auto made = own(0.0);
+  ASSERT_GT(made.size(), 6u);
+  double worst = 0.0;
+  for (const auto & s : made) worst = std::max(worst, s.made - s.stamp);
+  std::cout << "oldest state when made: " << worst << " s\n";
+  EXPECT_LT(worst, 1.0 + 2 * 0.8 + 0.3);  // max_lag, the measurement, and the one that found out
+  expectAllHeld();
+  EXPECT_TRUE(logged("behind the images"));
+}
+
+TEST_F(Drive, LatchModeSkipsStatesWhenTheModelIsSlow)
+{
+  start("latch", 15.0);
+  model_->latency = 0.8;  // the other plugin makes a state every 0.25 s
+  drive(10.0, true);
+  const auto pairs = asked();
+  ASSERT_GT(pairs.size(), 6u);
+  std::cout << "last measured image " << now_ - pairs.back().second << " s old\n";
+  EXPECT_GT(pairs.back().second, now_ - 3.0);
+  EXPECT_TRUE(own(0.0).empty());
+  EXPECT_TRUE(logged("behind the images"));
+}
+
+/// The parameter: create or latch mode. Nothing else holds the plugin's states (create_without_measurement off).
+class NewAnchor : public Drive, public ::testing::WithParamInterface<std::string>
+{};
+
+TEST_P(NewAnchor, AfterABadStart)
+{
+  range_ = 40.0;
+  start(GetParam(), 25.0);
+  drive(2.0, GetParam() == "latch");
+  const double t = now_;
+  model_->range = 0.0;
+  drive(2.0, false);  // every answer is rejected
+  model_->range = range_;
+  drive(5.0, false);
+  const auto made = own(t + 2.0);
+  ASSERT_GT(made.size(), 5u);
+  std::cout << "first state " << made.front().made - (t + 2.0) << " s after the model answers well again\n";
+  EXPECT_LT(made.front().made, t + 2.0 + 3.0);
+  expectAllHeld();
+  // Over the bad stretch only a loose link: it must not compete with a measurement
+  EXPECT_GT(linkSigma(made.front()), 20.0);
+  EXPECT_LT(linkSigma(made[1]), 5.0);
+}
+
+TEST_P(NewAnchor, AfterTheServerWasGone)
+{
+  range_ = 40.0;
+  start(GetParam(), 15.0);
+  drive(2.0, GetParam() == "latch");
+  stopModel();
+  drive(8.0, false);  // longer than images are kept
+  startServer();
+  const double t = now_;
+  drive(5.0, false);
+  const auto made = own(t);
+  ASSERT_GT(made.size(), 5u);
+  std::cout << "first state " << made.front().made - t << " s after the server is back\n";
+  EXPECT_LT(made.front().made, t + 3.0);
+  expectAllHeld();
+}
+
+TEST_P(NewAnchor, NotWhileNothingCanBeMeasured)
+{
+  start(GetParam(), 15.0);
+  drive(1.0, GetParam() == "latch");
+  model_->range = 0.0;
+  drive(0.5, false);
+  const double t = now_;
+  drive(5.0, false);
+  EXPECT_TRUE(own(t).empty());
+}
+
+INSTANTIATE_TEST_SUITE_P(Mode, NewAnchor, ::testing::Values("create", "latch"));
+
+TEST_F(Drive, AShortBadStretchKeepsTheAnchor)
+{
+  range_ = 60.0;
+  start("create", 15.0);
+  drive(1.5, false);
+  model_->range = 0.0;
+  drive(0.6, false);
+  model_->range = range_;
+  drive(2.0, false);
+  expectAllHeld();
+  for (const auto & s : own(0.0)) EXPECT_LT(linkSigma(s), 5.0) << s.stamp;
 }
 
 // ==========================================================================

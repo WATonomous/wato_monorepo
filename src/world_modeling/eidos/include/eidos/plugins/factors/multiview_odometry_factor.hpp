@@ -62,7 +62,9 @@ namespace eidos
  *
  * A measurement that fails or is rejected (too few cameras, cameras disagreeing) is not used: with
  * create_without_measurement the state is still created and other plugins (e.g. ImuFactor) must
- * constrain it; otherwise the keyframe is dropped and the next one is measured from the previous.
+ * constrain it; otherwise the keyframe is dropped and the next one is measured from the previous. If
+ * that keeps failing, the chain starts again from newer images, with a loose link over the gap.
+ * When measuring takes longer than the keyframes are apart, keyframes are skipped (max_lag).
  * With add_factors false (shadow mode) every keyframe becomes a state and no visual factor is
  * added, so other plugins can be compared on the same keyframes.
  *
@@ -132,6 +134,13 @@ private:
     kLatch
   };
 
+  /// Link over a stretch that could not be measured: a guess, loose enough never to compete with a measurement.
+  struct LooseLink
+  {
+    gtsam::Pose3 motion;
+    double sigma = 0.0;  ///< m
+  };
+
   /// A keyframe that has been measured and waits to become a state.
   struct Keyframe
   {
@@ -139,6 +148,7 @@ private:
     std::optional<VisualPoseEstimate> estimate;  ///< motion from the previous keyframe
     std::string reject;  ///< why estimate is not used (empty if it is)
     pcl::PointCloud<pcl::PointXYZRGB>::Ptr cloud;
+    std::optional<LooseLink> loose;  ///< set for a new anchor: its only link to the previous keyframe
   };
 
   /// A measurement between two states: waiting for delivery (latch mode), then for both states to
@@ -199,6 +209,38 @@ private:
    */
   std::optional<double> nextKeyframeTime(double after, double not_before, double distance, double max_interval) const;
 
+  /**
+   * @brief Images for a keyframe due at t: those nearest to it, or the newest when t is more than max_lag behind them.
+   * @param after The images must be newer than this.
+   * @param not_before Moved on when a camera has no image near t.
+   * @return nullopt if there are none (yet); has waited a little if they are still to come.
+   */
+  std::optional<VisualFrameSet> chooseFrames(double t, double after, double & not_before);
+
+  /// @brief Warn that measuring takes longer than the keyframes are apart, with the lag (s).
+  void warnBehind(double lag, const char * skipped);
+
+  /**
+   * @brief Note that the motion from the anchor to frames could not be measured.
+   *
+   * After kNewAnchorLooks in a row, and once the anchor is kNewAnchorAgeSec old, frames become the candidate for a new
+   * anchor: from an ever older one the images only get harder to match.
+   */
+  void lookFailed(const VisualFrameSet & frames, std::vector<sensor_msgs::msg::PointCloud2> depth);
+
+  /**
+   * @brief One look from the candidate anchor to the next keyframe.
+   *
+   * If it can be measured, the candidate becomes a keyframe with a LooseLink to the anchor, otherwise the newer images
+   * become the candidate. So no state is made while nothing can be measured.
+   * @param not_before As for nextKeyframeTime().
+   * @return The new keyframe, or nullopt.
+   */
+  std::optional<Keyframe> tryCandidate(double & not_before);
+
+  /// @brief Forget the candidate and the failed looks: there is a new anchor.
+  void clearCandidate();
+
   /// @brief Lidar depth for a frame set, once the lidar has fired past its images (empty without
   /// depth.enabled; images get no points while the lidar is silent).
   std::vector<sensor_msgs::msg::PointCloud2> depthFor(const VisualFrameSet & frames);
@@ -236,6 +278,9 @@ private:
     const gtsam::Pose3 & motion,
     const std::optional<gtsam::Pose3> & from_pose);
 
+  /// @brief The factor that holds a new anchor, from the previous keyframe's state.
+  static void addLooseLink(StampedFactorResult & result, gtsam::Key from, gtsam::Key to, const LooseLink & link);
+
   /// @brief Optimized pose of a keyframe from the map, if it is there.
   std::optional<gtsam::Pose3> keyframePose(gtsam::Key key) const;
 
@@ -272,6 +317,9 @@ private:
   std::optional<gtsam::Key> anchor_key_;  ///< worker thread only (latch mode): the previous keyframe's state
   double anchor_stamp_ = 0.0;  ///< worker thread only (latch mode): its time
   bool anchor_own_ = false;  ///< worker thread only (latch mode): a fallback keyframe of this plugin
+  std::size_t failed_looks_ = 0;  ///< worker thread only: from the anchor, since the last one that worked
+  std::optional<VisualFrameSet> candidate_;  ///< worker thread only: images that may become a new anchor
+  std::vector<sensor_msgs::msg::PointCloud2> candidate_depth_;  ///< worker thread only: and their lidar depth
   std::unique_ptr<LidarDepth> depth_;  ///< null unless depth.enabled
 
   // ---- Shared between the worker and the SLAM loop (guarded by ready_mtx_) ----
@@ -298,6 +346,7 @@ private:
   struct Counters
   {
     std::atomic<std::size_t> keyframes{0}, measured{0}, failed{0}, rejected{0}, dropped{0}, no_images{0};
+    std::atomic<std::size_t> skips{0}, new_anchors{0};
     std::atomic<std::size_t> depth_points{0}, depth_sets{0}, not_deskewed{0};
     std::atomic<std::size_t> latched{0}, fallback{0}, fallback_dropped{0};
   } counters_;
@@ -312,6 +361,7 @@ private:
   double keyframe_distance_ = 5.0;
   double keyframe_max_interval_ = 1.0;
   double fallback_distance_ = 10.0;  ///< latch mode: GPS travel without states before creating (0: never)
+  double max_lag_ = 1.0;  ///< s behind the newest images before keyframes are skipped (0: never)
   double max_frame_wait_ = 0.5;  ///< latch mode: s a silent camera may delay measuring a state
   bool add_factors_ = true;
   bool create_without_measurement_ = false;
