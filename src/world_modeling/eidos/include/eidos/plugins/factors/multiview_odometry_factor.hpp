@@ -139,6 +139,14 @@ private:
   {
     gtsam::Pose3 motion;
     double sigma = 0.0;  ///< m
+    double travelled = 0.0;  ///< m from the anchor to the newest images; a step within its noise does not count
+  };
+
+  /// Latch mode, keyframe_trigger camera: the last look from the anchor that worked but was too short for a state.
+  struct Reached
+  {
+    double stamp = 0.0;
+    gtsam::Pose3 motion;  ///< since the anchor
   };
 
   /// A keyframe that has been measured and waits to become a state.
@@ -226,8 +234,21 @@ private:
    *
    * After kNewAnchorLooks in a row, and once the anchor is kNewAnchorAgeSec old, frames become the candidate for a new
    * anchor: from an ever older one the images only get harder to match.
+   * @param at_once Make them the candidate after the first failed look.
    */
-  void lookFailed(const VisualFrameSet & frames, std::vector<sensor_msgs::msg::PointCloud2> depth);
+  void lookFailed(const VisualFrameSet & frames, std::vector<sensor_msgs::msg::PointCloud2> depth, bool at_once);
+
+  /// @brief Log why the look between two image times was rejected.
+  void logRejected(
+    double from, double to, const std::optional<VisualPoseEstimate> & estimate, const std::string & reason) const;
+
+  /**
+   * @brief Latch mode, keyframe_trigger camera: time of the next look from another plugin's state.
+   *
+   * When the last measured speed makes fallback_distance since the anchor, but at least kRetryStepSec and at most
+   * keyframe_max_interval after `last`, the images of the look before (or the anchor).
+   */
+  double nextProbe(double last) const;
 
   /**
    * @brief One look from the candidate anchor to the next keyframe.
@@ -239,7 +260,7 @@ private:
    */
   std::optional<Keyframe> tryCandidate(double & not_before);
 
-  /// @brief Forget the candidate and the failed looks: there is a new anchor.
+  /// @brief Forget the candidate and all looks from the anchor: there is a new one.
   void clearCandidate();
 
   /// @brief Lidar depth for a frame set, once the lidar has fired past its images (empty without
@@ -322,6 +343,7 @@ private:
   std::size_t failed_looks_ = 0;  ///< worker thread only: from the anchor, since the last one that worked
   std::optional<VisualFrameSet> candidate_;  ///< worker thread only: images that may become a new anchor
   std::vector<sensor_msgs::msg::PointCloud2> candidate_depth_;  ///< worker thread only: and their lidar depth
+  std::optional<Reached> reached_;  ///< worker thread only
   std::unique_ptr<LidarDepth> depth_;  ///< null unless depth.enabled
 
   // ---- Shared between the worker and the SLAM loop (guarded by ready_mtx_) ----

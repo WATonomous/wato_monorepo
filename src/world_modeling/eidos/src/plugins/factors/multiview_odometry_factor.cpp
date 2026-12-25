@@ -534,15 +534,38 @@ void MultiViewOdometryFactor::warnBehind(double lag, const char * skipped)
     counters_.skips.load());
 }
 
-void MultiViewOdometryFactor::lookFailed(
-  const VisualFrameSet & frames, std::vector<sensor_msgs::msg::PointCloud2> depth)
+void MultiViewOdometryFactor::logRejected(
+  double from, double to, const std::optional<VisualPoseEstimate> & estimate, const std::string & reason) const
 {
-  if (++failed_looks_ < kNewAnchorLooks || frames.stamp - anchor_->stamp < kNewAnchorAgeSec) return;
+  RCLCPP_WARN(
+    node_->get_logger(),
+    "[%s] look over %.2f s rejected: %s (%.1f m, %u cameras, spread %.2f m, %.3f rad)",
+    name_.c_str(),
+    to - from,
+    reason.c_str(),
+    estimate ? estimate->a_from_b.translation().norm() : 0.0,
+    estimate ? estimate->cameras : 0u,
+    estimate ? estimate->trans_spread : 0.0,
+    estimate ? estimate->rot_spread : 0.0);
+}
+
+double MultiViewOdometryFactor::nextProbe(double last) const
+{
+  const double due =
+    camera_speed_ > 0.0 ? anchor_->stamp + fallback_distance_ / camera_speed_ : std::numeric_limits<double>::infinity();
+  return std::clamp(due, last + kRetryStepSec, last + keyframe_max_interval_);
+}
+
+void MultiViewOdometryFactor::lookFailed(
+  const VisualFrameSet & frames, std::vector<sensor_msgs::msg::PointCloud2> depth, bool at_once)
+{
+  ++failed_looks_;
+  if (!at_once && (failed_looks_ < kNewAnchorLooks || frames.stamp - anchor_->stamp < kNewAnchorAgeSec)) return;
   RCLCPP_WARN_THROTTLE(
     node_->get_logger(),
     *node_->get_clock(),
     5000,
-    "[%s] %zu measurements in a row failed, the last over %.1f s: looking for a new anchor",
+    "[%s] %zu measurement(s) in a row failed, the last over %.1f s: looking for a new anchor",
     name_.c_str(),
     failed_looks_,
     frames.stamp - anchor_->stamp);
@@ -565,18 +588,24 @@ std::optional<MultiViewOdometryFactor::Keyframe> MultiViewOdometryFactor::tryCan
   pcl::PointCloud<pcl::PointXYZRGB>::Ptr points;
   const auto estimate = measure(*candidate_, candidate_depth_, *frames, depth, {}, reject, points);
   if (!estimate || !reject.empty()) {
+    if (mode_ == Mode::kLatch) logRejected(candidate_->stamp, frames->stamp, estimate, reject);
     candidate_ = *frames;
     candidate_depth_ = std::move(depth);
     return std::nullopt;
   }
-  const double gap = candidate_->stamp - anchor_->stamp;
+  // From the last look that worked, or the anchor, the speed after the gap held over it
+  const double gap = candidate_->stamp - (reached_ ? reached_->stamp : anchor_->stamp);
+  const gtsam::Pose3 reached = reached_ ? reached_->motion : gtsam::Pose3();
   const gtsam::Point3 step = estimate->a_from_b.translation();
   Keyframe keyframe;
   keyframe.frames = *candidate_;
   keyframe.reject = "new anchor";
   keyframe.loose = LooseLink{
-    gtsam::Pose3(gtsam::Rot3(), step * (gap / (frames->stamp - candidate_->stamp))),
+    reached * gtsam::Pose3(gtsam::Rot3(), step * (gap / (frames->stamp - candidate_->stamp))),
     kLooseTranslationSigma + kLooseTranslationSigmaPerSec * gap};
+  // A step the cameras disagree about by as much as its length does not show that the vehicle moves
+  const bool moves = step.norm() > estimate->trans_spread;
+  keyframe.loose->travelled = (moves ? keyframe.loose->motion * estimate->a_from_b : reached).translation().norm();
   return keyframe;
 }
 
@@ -585,6 +614,7 @@ void MultiViewOdometryFactor::clearCandidate()
   failed_looks_ = 0;
   candidate_.reset();
   candidate_depth_.clear();
+  reached_.reset();
 }
 
 void MultiViewOdometryFactor::workLoop()
@@ -681,7 +711,7 @@ void MultiViewOdometryFactor::workLoop()
         // Nothing would constrain this state: measure the next keyframe from the previous one.
         ++counters_.dropped;
         not_before = frames->stamp + kRetryStepSec;
-        lookFailed(*frames, std::move(depth));
+        lookFailed(*frames, std::move(depth), false);
         continue;
       }
     }
@@ -797,8 +827,9 @@ void MultiViewOdometryFactor::latchLoop()
       sleepMs(10);
       continue;
     }
-    // keyframe_trigger camera: a look every keyframe_max_interval, which becomes a state once the
-    // measured motion since the anchor reaches fallback_distance.
+    // keyframe_trigger camera: a look when the last measured speed makes fallback_distance, at least one
+    // every keyframe_max_interval. It becomes a state once the measured motion reaches fallback_distance.
+    // Longer looks are harder to match, so after a rejected one the next starts at its images.
     const bool probing = camera_trigger_ && !anchor_own_;
     Fallback proposal{{}, *anchor_key_, anchor_stamp_};
     std::optional<VisualFrameSet> frames;
@@ -806,10 +837,12 @@ void MultiViewOdometryFactor::latchLoop()
     if (candidate_) {
       auto keyframe = tryCandidate(not_before);
       if (!keyframe) continue;
-      if (probing && keyframe->loose->motion.translation().norm() < fallback_distance_) {
-        // At this speed the vehicle has not come far since the anchor (parked, say): keep the anchor
-        not_before = candidate_->stamp + keyframe_max_interval_;
-        clearCandidate();
+      if (probing && keyframe->loose->travelled < fallback_distance_) {
+        // The vehicle has not come far since the anchor (parked, say): keep the anchor
+        not_before = nextProbe(candidate_->stamp);
+        failed_looks_ = 0;
+        candidate_.reset();
+        candidate_depth_.clear();
         continue;
       }
       proposal.keyframe = std::move(*keyframe);
@@ -817,7 +850,7 @@ void MultiViewOdometryFactor::latchLoop()
       depth = candidate_depth_;
     } else {
       const std::optional<double> t =
-        probing       ? std::max(anchor_->stamp + keyframe_max_interval_, not_before)
+        probing       ? std::max(nextProbe(anchor_->stamp), not_before)
         : anchor_own_ ? nextKeyframeTime(anchor_->stamp, not_before, keyframe_distance_, keyframe_max_interval_)
                       : nextKeyframeTime(anchor_->stamp, not_before, fallback_distance_, 0.0);
       if (!t) {
@@ -833,9 +866,13 @@ void MultiViewOdometryFactor::latchLoop()
       proposal.keyframe.estimate =
         measure(*anchor_, anchor_depth_, *frames, depth, cloud, proposal.keyframe.reject, proposal.keyframe.cloud);
       const bool usable = proposal.keyframe.estimate && proposal.keyframe.reject.empty();
+      if (!usable) {
+        logRejected(anchor_->stamp, frames->stamp, proposal.keyframe.estimate, proposal.keyframe.reject);
+      }
       if (probing && usable && proposal.keyframe.estimate->a_from_b.translation().norm() < fallback_distance_) {
         failed_looks_ = 0;
-        not_before = frames->stamp + keyframe_max_interval_;
+        reached_ = Reached{frames->stamp, proposal.keyframe.estimate->a_from_b};
+        not_before = nextProbe(frames->stamp);
         continue;
       }
       if (proposal.keyframe.estimate) {
@@ -847,8 +884,8 @@ void MultiViewOdometryFactor::latchLoop()
       if (!usable && (probing || !create_without_measurement_)) {
         // Probing, also with create_without_measurement: an unmeasured motion does not say that the vehicle drives
         ++counters_.dropped;
-        not_before = frames->stamp + (probing ? keyframe_max_interval_ : kRetryStepSec);
-        lookFailed(*frames, std::move(depth));
+        not_before = frames->stamp + kRetryStepSec;
+        lookFailed(*frames, std::move(depth), probing);
         continue;
       }
     }

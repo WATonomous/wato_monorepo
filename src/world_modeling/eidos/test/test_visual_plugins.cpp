@@ -1057,6 +1057,116 @@ TEST_F(Drive, AParkedVehicleGetsNoStatesAfterFailedLooks)
   EXPECT_TRUE(own(0.0).empty());
 }
 
+/// A camera that times its own looks, once a second at most, and takes over 10 m after the last LISO state.
+/// The model cannot match images more than range_ apart: at 16 m/s one look a second is already too long.
+class TakeOver : public Drive
+{
+protected:
+  void begin(double speed, double range)
+  {
+    range_ = range;
+    start(
+      "latch",
+      speed,
+      {{"mv.keyframe_trigger", std::string("camera")},
+       {"mv.keyframe_max_interval", 1.0},
+       {"mv.fallback_distance", 10.0}});
+    model_->latency = 0.15;
+    drive(2.0, true);
+    ASSERT_TRUE(own(0.0).empty());
+    last_other_ = states_.back().stamp;
+  }
+
+  /// The model's answer for a parked vehicle: `noise` m of motion, `spread` m between the cameras.
+  void park(double noise, double spread)
+  {
+    model_->set([=](auto & r) {
+      r.cameras = 2;
+      r.relative_pose.position.x = noise;
+      r.trans_spread = spread;
+    });
+  }
+
+  double last_other_ = 0.0;  ///< time of the last LISO state
+};
+
+TEST_F(TakeOver, AtSpeedTheFirstLookIsShortEnoughToMatch)
+{
+  begin(16.0, 14.0);
+  drive(3.0, false);
+  const auto made = own(0.0);
+  ASSERT_GT(made.size(), 3u);
+  std::cout << "first state made " << made.front().made - last_other_ << " s after the last LISO state\n";
+  EXPECT_LT(made.front().made - last_other_, 1.5);
+  EXPECT_GE((made.front().stamp - last_other_) * speed_, 9.0);
+  EXPECT_LT(linkSigma(made.front()), 5.0);  // measured, not a loose link
+  expectAllHeld();
+}
+
+TEST_F(TakeOver, OneRejectedLookStartsANewAnchor)
+{
+  begin(16.0, 8.0);  // 10 m do not match, the 5 m of a keyframe do
+  drive(3.5, false);
+  const auto made = own(0.0);
+  ASSERT_GT(made.size(), 3u);
+  std::cout << "first state made " << made.front().made - last_other_ << " s after the last LISO state\n";
+  EXPECT_LT(made.front().made - last_other_, 2.0);
+  EXPECT_GT(linkSigma(made.front()), 20.0);
+  EXPECT_LT(linkSigma(made[1]), 5.0);
+  EXPECT_TRUE(logged("rejected: too few cameras"));
+  expectAllHeld();
+}
+
+TEST_F(TakeOver, AtWalkingSpeedOnlyAfterTheDistance)
+{
+  begin(1.5, 14.0);
+  drive(3.0, false);
+  EXPECT_TRUE(own(0.0).empty());
+  model_->range = 0.0;  // a rejected look on the way
+  drive(1.2, false);
+  model_->range = range_;
+  drive(5.5, false);
+  const auto made = own(0.0);
+  ASSERT_FALSE(made.empty());
+  EXPECT_GE((made.front().stamp - last_other_) * speed_, 8.0);
+  expectAllHeld();
+  const auto looks = asked();
+  EXPECT_LT(looks.size(), 30u);  // still about one look a second
+}
+
+TEST_F(TakeOver, NotOnNoiseFromStandstill)
+{
+  begin(0.0, 1e9);
+  park(0.9, 0.3);
+  drive(12.0, false);
+  model_->set([](auto & r) { r.cameras = 1; });  // the last look that worked is what counts, not the last state
+  drive(1.2, false);
+  park(0.9, 0.3);
+  drive(3.0, false);
+  EXPECT_TRUE(logged("rejected: too few cameras"));
+  EXPECT_TRUE(own(0.0).empty());
+}
+
+TEST_F(TakeOver, NotOnNoiseAfterALongBadStretchAtStandstill)
+{
+  begin(0.0, 1e9);
+  model_->set([](auto & r) { r.cameras = 1; });
+  drive(13.0, false);
+  park(0.9, 0.95);  // the cameras differ by more than the motion
+  drive(3.0, false);
+  EXPECT_TRUE(own(0.0).empty());
+}
+
+TEST_F(TakeOver, NotFromAHealthyLiso)
+{
+  begin(16.0, 14.0);
+  drive(5.0, true);
+  EXPECT_TRUE(own(0.0).empty());
+  model_->range = 3.0;  // nor when no look works
+  drive(5.0, true);
+  EXPECT_TRUE(own(0.0).empty());
+}
+
 TEST_F(Drive, AShortBadStretchKeepsTheAnchor)
 {
   range_ = 60.0;
