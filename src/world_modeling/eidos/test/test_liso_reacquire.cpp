@@ -440,7 +440,9 @@ TEST_F(LisoReacquire, ComesBackWhileAnotherPluginMakesStatesAndTheGraphIsCorrect
         std::cout << "gap " << gap << " s, max_match_gap " << max_match_gap << ", delay " << delay << ": " << back
                   << " LISO states after it, " << out.reacquisitions << " restarts, worst " << out.worst() << " m\n";
         EXPECT_GE(back, 4) << gap << " " << max_match_gap << " " << delay;
-        EXPECT_EQ(out.reacquisitions, max_match_gap > 0.0 && gap > max_match_gap ? 1u : 0u) << gap << " " << delay;
+        // It starts over when max_match_gap says so, and after 150 m in any case: no scan reaches the old submap
+        const bool starts_over = gap > 10.0 || (max_match_gap > 0.0 && gap > max_match_gap);
+        EXPECT_EQ(out.reacquisitions, starts_over ? 1u : 0u) << gap << " " << max_match_gap << " " << delay;
         EXPECT_LT(out.worst(), 0.5) << gap << " " << max_match_gap << " " << delay;
       }
     }
