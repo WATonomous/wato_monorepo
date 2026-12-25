@@ -109,6 +109,8 @@ public:
   static gtsam::Key biasKey(gtsam::Key state);
 
 private:
+  friend struct ImuFactorTestPeer;  ///< the tests that feed samples directly
+
   struct Sample
   {
     double t;

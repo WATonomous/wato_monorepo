@@ -60,6 +60,11 @@ struct EidosNodeTestPeer
     node.beginTracking(gtsam::Pose3());
   }
 
+  std::size_t ties() const
+  {
+    return node.loose_ties_;
+  }
+
   void tick(double timestamp)
   {
     node.handleTracking(timestamp);
@@ -530,6 +535,7 @@ struct Handoff
   double last_match = 0.0;  ///< s before the end
   double last_error = 0.0;  ///< m, of that match
   std::vector<double> x;  ///< all LISO states
+  std::size_t ties = 0;  ///< by the SLAM loop
 };
 
 Handoff handoff(Move move, bool camera, bool gnss, double delay, double max_match_gap)
@@ -598,6 +604,7 @@ Handoff handoff(Move move, bool camera, bool gnss, double delay, double max_matc
     }
   }
   out.restarts = scans.reacquisitions();
+  out.ties = peer.ties();
   const double matched = scans.lastMatchTime() - kStart;
   out.last_match = kHandoffEnd + 3.0 - matched;
   out.last_error = (scans.lastMatch().translation() - handoffPose(move, matched).translation()).norm();
@@ -741,6 +748,7 @@ TEST_P(LisoHandoff, StartsOverWhereTheOtherPluginIs)
         if (max_match_gap > 0.0) {
           EXPECT_EQ(out.restarts, 1u);
         }
+        EXPECT_EQ(out.ties, 0u);  // the restart is linked to the other plugin's state
         EXPECT_GE(out.liso_after, 1);
         EXPECT_LT(out.worst_liso, limit);
         EXPECT_LT(out.worst_camera, 0.3);
@@ -772,6 +780,7 @@ TEST_F(LisoReacquire, WithoutAnotherPluginStartsOverAsBefore)
     162.992095329,
     168.491979472};
   EXPECT_EQ(out.restarts, 1u);
+  EXPECT_EQ(out.ties, 1u);  // no IMU factor here
   ASSERT_EQ(out.x.size(), before.size());
   std::cout.precision(12);
   for (std::size_t i = 0; i < before.size(); ++i) {

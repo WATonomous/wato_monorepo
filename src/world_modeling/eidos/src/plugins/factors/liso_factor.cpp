@@ -21,8 +21,10 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <iomanip>
 #include <memory>
 #include <queue>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -41,11 +43,15 @@ namespace eidos
 
 constexpr double kInitialHessianScale = 100.0;
 constexpr double kImuBufferSeconds = 300.0;  // dead-reckoning reaches back to the last match, but not further than this
-// Sigmas (rad, m) of the re-acquired state's BetweenFactor beyond that. The turns before the buffer are missing
-// from the guess then, and its heading can be wrong by any angle. A residual that close to 180 deg makes the
-// optimizer diverge if the position counts next to it, so the link only keeps the graph connected.
+// Sigmas (rad, m) of a re-acquired state's link to another plugin's state older than that. The turns before the
+// buffer are then missing from the guess, and its heading can be wrong by any angle. A residual that close to
+// 180 deg makes the optimizer diverge if the position counts next to it, so the link is left free.
 constexpr double kFreeRotationSigma = 10.0;
 constexpr double kFreeTranslationSigma = 1.0e4;
+// Starting over alone, LISO links the new state to its old one only after a gap up to this (s). Across a longer one the
+// IMU factor knows the motion better than LISO's dead-reckoning, which would pull against it; without an IMU factor the
+// SLAM loop ties the state loosely. Up to this the link's heading is still tight enough to help GNSS without an IMU factor.
+constexpr double kMaxLinkedGap = 5.0;
 constexpr double kMaxImuStep = 0.5;  // s; a longer gap between IMU samples is crossed at zero rates
 constexpr double kMaxTwistDt = 1.0;
 // Forward speed filter over the match-vs-guess error (s). With the accelerometer following speed
@@ -296,8 +302,8 @@ StampedFactorResult LisoFactor::produceFactor(gtsam::Key key, double /*timestamp
   map_manager_->store(key, "liso_factor/gicp_cloud", cached_cloud_);
   map_manager_->store(key, "liso_factor/cloud", cached_pcl_cloud_);
 
-  // BetweenFactor: relative LiDAR odometry from previous LISO state (dead-reckoned if re-acquired)
-  if (has_prev_liso_ || (reacquired && reacquire_from_)) {
+  // BetweenFactor: relative LiDAR odometry from the previous LISO state (dead-reckoned if re-acquired)
+  if ((has_prev_liso_ && (!reacquired || reacquire_linked_)) || (reacquired && reacquire_from_)) {
     gtsam::SharedNoiseModel noise = reacquire_noise_;
     if (!reacquired) {
       noise = gtsam::noiseModel::Diagonal::Variances((gtsam::Vector(6) << odom_pose_cov_[3],
@@ -332,7 +338,7 @@ StampedFactorResult LisoFactor::produceFactor(gtsam::Key key, double /*timestamp
     node_->get_logger(),
     "\033[36m[%s] %s at (%c,%lu) pos=(%.2f,%.2f,%.2f) inliers=%zu\033[0m",
     name_.c_str(),
-    reacquired               ? "RE-ACQUIRED (dead-reckoned BetweenFactor)"
+    reacquired               ? (result.factors.empty() ? "RE-ACQUIRED (no link)" : "RE-ACQUIRED (dead-reckoned link)")
     : result.factors.empty() ? "origin"
                              : "BetweenFactor",
     sym.chr(),
@@ -959,12 +965,13 @@ void LisoFactor::reacquire(
     RCLCPP_WARN(
       node_->get_logger(),
       "[%s] the gap of %.0f s is longer than the %.0f s of IMU samples kept: turns before that are missing from the "
-      "dead-reckoned pose, so its link to the graph is left free",
+      "dead-reckoned pose",
       name_.c_str(),
       gap,
       kImuBufferSeconds);
   }
   // GTSAM Pose3 tangent order: [rot, trans]
+  const bool linked = from || gap <= kMaxLinkedGap;
   const auto noise = gtsam::noiseModel::Diagonal::Sigmas((gtsam::Vector6() << sr, sr, sr, st, st, st).finished());
   {
     // Replaces a match not yet in the graph, if any: the BetweenFactor still starts at the previous state
@@ -980,6 +987,7 @@ void LisoFactor::reacquire(
     has_cached_result_ = true;
     cached_reacquire_ = true;
     reacquire_noise_ = noise;
+    reacquire_linked_ = linked;
     reacquire_from_.reset();
     if (from) reacquire_from_.emplace(from->key, from->pose.between(pose));
     // Set together with the result: if the SLAM thread optimized the new state first, nothing would
@@ -997,10 +1005,17 @@ void LisoFactor::reacquire(
   // The odom-frame reference stays at the last match, so the next match's odometry step carries the
   // dead-reckoned travel and odom does not jump
 
+  std::ostringstream link;
+  if (linked) {
+    link << std::fixed << std::setprecision(2) << "BetweenFactor sigma " << st << " m / " << std::setprecision(3) << sr
+         << " rad";
+  } else {
+    link << "no link across the gap";
+  }
   RCLCPP_WARN(
     node_->get_logger(),
     "\033[33m[%s] no match for %.2f s: re-acquiring (#%zu) at the pose dead-reckoned from %s (%.2f,%.2f,%.2f), "
-    "%.1f m from the last match, %.1f m/s; BetweenFactor sigma %.2f m / %.3f rad\033[0m",
+    "%.1f m from the last match, %.1f m/s; %s\033[0m",
     name_.c_str(),
     since_match,
     reacquisitions_,
@@ -1010,8 +1025,7 @@ void LisoFactor::reacquire(
     pose.z(),
     (pose.translation() - last).norm(),
     speed,
-    st,
-    sr);
+    link.str().c_str());
 }
 
 // ==========================================================================

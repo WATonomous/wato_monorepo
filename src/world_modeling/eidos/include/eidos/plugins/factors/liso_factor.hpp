@@ -67,8 +67,9 @@ namespace eidos
  *
  * Re-acquiring (reacquire.gap > 0): when a scan fails to match and nothing has matched for
  * reacquire.gap seconds, LISO gives up on the submap of the place of the last match. That scan
- * becomes a new state at the dead-reckoned pose, tied to the previous LISO state by a BetweenFactor
- * whose sigma grows with the gap, and the submap restarts from it alone. If another plugin has made
+ * becomes a new state at the dead-reckoned pose, and the submap restarts from it alone. After a short gap it
+ * is tied to the previous LISO state by a BetweenFactor whose sigma grows with the gap; across a longer one
+ * that is left to the IMU factor, or to the SLAM loop's loose tie if there is none. If another plugin has made
  * states since the last match, the scan is dead-reckoned from the newest of those instead, and tied to it.
  *
  * Threading:
@@ -174,8 +175,9 @@ private:
    * @brief Start over from a scan that did not match after a gap (see reacquire.gap).
    *
    * The scan is cached as a new state at the dead-reckoned pose, with a BetweenFactor whose sigma grows
-   * with the gap: from `from` if it is set, otherwise from the previous LISO state. Scans are skipped
-   * until that state is optimized and the submap is rebuilt from it alone.
+   * with the gap: from `from` if it is set, otherwise from the previous LISO state, but not across a gap
+   * longer than kMaxLinkedGap. Scans are skipped until that state is optimized and the submap is rebuilt
+   * from it alone.
    * @param gap Seconds since `from`, or since the last match.
    */
   void reacquire(
@@ -310,6 +312,7 @@ private:
   // ---- Re-acquiring after a gap (reacquire.gap > 0) ----
   bool cached_reacquire_ = false;  ///< guarded by result_mtx_: the cached result is a re-acquired scan
   gtsam::SharedNoiseModel reacquire_noise_;  ///< guarded by result_mtx_: its BetweenFactor's noise
+  bool reacquire_linked_ = false;  ///< guarded by result_mtx_: false if it starts without a BetweenFactor
   /// Guarded by result_mtx_: another plugin's state the re-acquired one starts from, and the motion since.
   std::optional<std::pair<gtsam::Key, gtsam::Pose3>> reacquire_from_;
   std::atomic<bool> reacquire_pending_{false};  ///< until its state is optimized and the submap rebuilt
