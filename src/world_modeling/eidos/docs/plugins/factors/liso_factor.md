@@ -46,7 +46,7 @@ Warmup also decides whether the IMU's acceleration can be used for the guess: an
 
 ## GICP Initial Guess
 
-The guess is dead-reckoned from the last match with the IMU samples since then (buffered for 60 s, in `base_link` axes):
+The guess is dead-reckoned from the last match with all IMU samples since then (in `base_link` axes; kept for at most 300 s, see [Re-acquiring](#re-acquiring)):
 
 - **Rotation:** the last matched orientation plus the integrated gyro.
 - **Translation:** travel along `base_link` +x as the gyro turns it, at the forward speed, which the IMU's forward acceleration changes along the way (if it is gravity-compensated). Sideways and vertical speed are left out: a car has next to none. This assumes a ground vehicle whose `base_link` +x points forward.
@@ -66,6 +66,7 @@ When a scan fails to match (or is rejected as above) and nothing has matched for
 
 - **If another plugin made states since the last match** (the camera), the scan becomes a new state at the newest of those, carried forward to the scan with the gyro and the speed between the last states. LISO goes on with that speed, not with the one it had before the gap, so a car that stopped meanwhile does not make it start over twice. The state is linked to that plugin's state, not to LISO's last one: only the short stretch between the two is dead-reckoned, so the old prediction cannot pull the camera's chain. The sigma is `reacquire.sigma` + `reacquire.sigma_per_s` × that stretch (2 m / 0.03 rad for 1 s), because the speed over it is only known roughly. The other plugin should make states also at rest (`keyframe_max_interval`), or its last speed is held too long.
 - **Otherwise** that scan becomes a new state at the pose dead-reckoned from LISO's last match. Its `BetweenFactor` from the previous LISO state is the dead-reckoned motion, with sigma `reacquire.sigma` + `reacquire.sigma_per_s` × gap (by default 11 m / 0.12 rad after 10 s). GPS and loop closures can then pull it into place; without them it is where dead-reckoning says.
+- After a gap of more than 300 s the oldest IMU samples are gone, so turns and stops at its start are missing from the dead-reckoned pose. LISO then warns and leaves the link free (10 rad, 10 km): it only keeps the graph connected. A free heading alone is not enough, because a position that counts next to a heading residual near 180° makes the optimizer diverge.
 - Scans are skipped until that state is optimized. Then the submap is rebuilt from it alone: submaps never reach back past it, since the keyframes before it are only tied to it by dead-reckoning.
 - The submap is built from states with a LiDAR cloud only. When another plugin made the states of a lidar outage (the latched camera), it starts at the newest state that has one, which is where the outage began. If the vehicle is still within that submap's reach the first scan matches it. If the vehicle is farther away, the scan does not match, and LISO re-acquires there as above; it does not match the far submap.
 - A rebuild that finds nothing to build from keeps the old submap in use, so scans go on and the next one can match or re-acquire.

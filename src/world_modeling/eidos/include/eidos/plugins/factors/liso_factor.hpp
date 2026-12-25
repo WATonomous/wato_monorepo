@@ -258,7 +258,7 @@ private:
   // ---- Last match tracking (for GICP initial guess), owned by the LiDAR thread while tracking ----
   gtsam::Pose3 last_matched_pose_;
   bool has_last_match_ = false;
-  double last_match_time_ = 0.0;  ///< scan stamp of last_matched_pose_ (or of the re-acquired scan)
+  std::atomic<double> last_match_time_{0.0};  ///< scan stamp of last_matched_pose_ (or of the re-acquired scan)
   double forward_speed_ = 0.0;  ///< m/s along base_link +x at last_match_time_, filtered over matches
   bool has_forward_speed_ = false;  ///< false until a second scan matched: the first measurement is taken whole
 
@@ -270,7 +270,7 @@ private:
     double accel_x;  ///< base_link +x specific force (m/s^2)
   };
 
-  std::deque<ImuSample> imu_buffer_;  ///< time-ordered, kImuBufferSeconds long
+  std::deque<ImuSample> imu_buffer_;  ///< time-ordered, since the last match but at most kImuBufferSeconds
   mutable std::mutex imu_mtx_;
   rclcpp::CallbackGroup::SharedPtr imu_callback_group_;
   Eigen::Matrix3d R_base_imu_ = Eigen::Matrix3d::Identity();  ///< IMU thread only
