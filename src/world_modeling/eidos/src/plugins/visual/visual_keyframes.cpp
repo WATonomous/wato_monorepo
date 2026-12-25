@@ -226,25 +226,31 @@ template <typename Client>
 typename Client::SharedResponse VisualKeyframes::call(
   Client & client, typename Client::SharedRequest request, const std::string & what, std::string & error)
 {
-  auto future = client.async_send_request(request);
-  const auto start = std::chrono::steady_clock::now();
-  auto last_ready = start;
-  while (future.wait_for(kWaitStep) != std::future_status::ready) {
-    const auto now = std::chrono::steady_clock::now();
-    if (client.service_is_ready()) last_ready = now;
-    if (cancelled_) {
-      error = "cancelled";
-    } else if (std::chrono::duration<double>(now - start).count() > service_timeout_) {
-      error = what + " service timed out";
-    } else if (std::chrono::duration<double>(now - last_ready).count() > kServiceGoneSec) {
-      error = what + " service disappeared";
-    } else {
-      continue;
+  try {
+    auto future = client.async_send_request(request);
+    const auto start = std::chrono::steady_clock::now();
+    auto last_ready = start;
+    while (future.wait_for(kWaitStep) != std::future_status::ready) {
+      const auto now = std::chrono::steady_clock::now();
+      if (client.service_is_ready()) last_ready = now;
+      if (cancelled_) {
+        error = "cancelled";
+      } else if (std::chrono::duration<double>(now - start).count() > service_timeout_) {
+        error = what + " service timed out";
+      } else if (std::chrono::duration<double>(now - last_ready).count() > kServiceGoneSec) {
+        error = what + " service disappeared";
+      } else {
+        continue;
+      }
+      client.remove_pending_request(future);
+      return nullptr;
     }
-    client.remove_pending_request(future);
+    return future.get();
+  } catch (const rclcpp::exceptions::RCLError & ex) {
+    // The ROS context was closed (shutdown) before the plugin was told to stop
+    error = what + " service: " + ex.what();
     return nullptr;
   }
-  return future.get();
 }
 
 void VisualKeyframes::fill(

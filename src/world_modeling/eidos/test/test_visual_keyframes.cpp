@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -189,6 +190,52 @@ INSTANTIATE_TEST_SUITE_P(
     return std::string(std::get<0>(info.param) ? "refs" : "data") +
            (std::get<1>(info.param) ? "_server_has_frames" : "_server_has_none");
   });
+
+/// Ctrl-C closes the ROS context while a plugin's worker is asking the service: an error, not an exception.
+/// Only rmw_zenoh_cpp throws there.
+TEST(VisualKeyframesShutdown, ASendIntoAClosedContextIsAnError)
+{
+  auto frame = std::make_shared<VisualFrame>();
+  frame->frame_id = "cam";
+  frame->format = "jpeg";
+  frame->data = {1};
+  VisualFrameSet set;
+  set.stamp = frame->stamp = 1.0;
+  set.frames = {frame};
+  for (int round = 0; round < 20; ++round) {
+    auto context = std::make_shared<rclcpp::Context>();
+    context->init(0, nullptr);
+    auto options = rclcpp::NodeOptions().context(context).parameter_overrides(
+      {{"v.cameras", std::vector<std::string>{"cam"}},
+       {"v.pose_service", std::string("/shutdown/pose")},
+       {"v.service_timeout", 0.02}});
+    auto node = std::make_shared<rclcpp_lifecycle::LifecycleNode>("visual_keyframes_shutdown", options);
+    node->declare_parameter("frames.base_link", "base_link");
+    auto service = node->create_service<EstimateRelativePose>(
+      "/shutdown/pose", [](const EstimateRelativePose::Request::SharedPtr, EstimateRelativePose::Response::SharedPtr) {
+      });  // never spun: no answer
+    VisualKeyframes keyframes(node, "v", node->create_callback_group(rclcpp::CallbackGroupType::Reentrant));
+    keyframes.activate();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!keyframes.servicesReady(false) && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ASSERT_TRUE(keyframes.servicesReady(false));
+    std::atomic<bool> closed{false};
+    std::thread worker([&] {
+      std::string error;
+      for (int after = 0; after < 3; after += closed) {
+        error.clear();
+        EXPECT_FALSE(keyframes.estimateRelativePose(set, set, error));
+        EXPECT_FALSE(error.empty());
+      }
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(30 + round));
+    context->shutdown("test");
+    closed = true;
+    worker.join();
+  }
+}
 
 }  // namespace
 
