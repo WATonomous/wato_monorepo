@@ -185,8 +185,12 @@ protected:
   void TearDown() override
   {
     stopImages();
-    executor_.cancel();
-    if (spinner_.joinable()) spinner_.join();
+    if (spinner_.joinable()) {
+      // A cancel before the thread spins is lost, and the join would wait for ever
+      while (!executor_.is_spinning()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      executor_.cancel();
+      spinner_.join();
+    }
   }
 
   /// Node with the shared camera parameters of plugin `name` and extra ones on top.
