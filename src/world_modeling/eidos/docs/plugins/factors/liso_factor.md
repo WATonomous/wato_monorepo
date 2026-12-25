@@ -33,18 +33,54 @@ LiDAR-Inertial Submap Odometry. Subscribes to LiDAR and IMU, performs GICP scan-
 | `imu_frame` | string | `"imu_link"` | TF frame of the IMU sensor. |
 | `initialization.warmup_samples` | int | `200` | Number of IMU samples required for warmup. |
 | `initialization.stationary_gyr_threshold` | double | `0.005` | Gyroscope RMS threshold for stationary detection during warmup. |
+| `reacquire.gap` | double | `1.0` | Seconds without a match after which a scan that still does not match starts over at the dead-reckoned pose (see Re-acquiring). `0`: never. Only with `submap_source: recent_keyframes` and `add_factors: true`. |
+| `reacquire.sigma` | double[2] | `[0.02, 1.0]` | Sigma of the re-acquired state's `BetweenFactor`: rotation (rad), translation (m). |
+| `reacquire.sigma_per_s` | double[2] | `[0.01, 1.0]` | Added to those per second of gap. |
 
 ## `isReady()` and IMU Warmup
 
 LisoFactor overrides `isReady()` to return `false` until IMU warmup is complete (`imu_warmup_complete_` is set). This gates the `InitSequencer` state machine alongside any other plugins that require warmup (e.g. ImuFactor). IMU warmup performs stationary detection and gravity alignment identically to ImuFactor's warmup: after `warmup_samples` consecutive stationary IMU samples, a gravity-aligned initial orientation (roll + pitch, yaw = 0) is computed and used to seed the first scan's pose.
 
+Warmup also decides whether the IMU's acceleration can be used for the guess: an IMU that reports specific force reads about 1 g at rest, and taking gravity out of its forward axis would need the vehicle's pitch, so only gravity-compensated acceleration (mean |accel| under 0.5 g during warmup, as `/novatel/oem7/imu/data` is) is used. The warmup log line says which.
+
+## GICP Initial Guess
+
+The guess is dead-reckoned from the last match with all IMU samples since then (in `base_link` axes; kept for at most 300 s, see [Re-acquiring](#re-acquiring)):
+
+- **Rotation:** the last matched orientation plus the integrated gyro.
+- **Translation:** travel along `base_link` +x as the gyro turns it, at the forward speed, which the IMU's forward acceleration changes along the way (if it is gravity-compensated). Sideways and vertical speed are left out: a car has next to none. This assumes a ground vehicle whose `base_link` +x points forward.
+- **Forward speed:** after each match, the dead-reckoned speed plus how far along +x the match landed from the guess per second, low-pass filtered. The first measurement is taken whole. The time constant is 2 s when the accelerometer is used: it follows the speed changes, so the filter only averages out match noise. Without it, 0.25 s, so the filter follows acceleration itself.
+
+The guess has to be within `max_correspondence_distance` of the true pose. Holding the position still would put it one scan's travel off: 1.2 m for a 10 Hz lidar (VLS-128) at 12 m/s, and over the 2.0 m default once a single scan is skipped. Dead-reckoning continues for however long nothing matches, so the first scan after a lidar outage is guessed where the vehicle went. Dead-reckoning from LISO's own matches on the Nov 24 2026 drive (moving, gravity-compensated accel), the guess error was p95 0.71 m / max 1.45 m 2 s ahead and p95 1.31 m / max 2.41 m 5 s ahead. Without the accelerometer it was p95 3.3 m 2 s ahead, so outages of more than about a second usually re-acquire instead of matching.
+
+Once the forward speed is known, a match that ends up more than `max_correspondence_distance` from the guess is rejected like a failed one. GICP does not land that far from a good guess; it gets there by sliding, typically along a straight road, and locking on there would offset everything after it. Before the speed is known (the first scans) the guess assumes standing still and this check is off.
+
+With `submap_source: prior_map` (localization) LISO never re-acquires. Its guess is dead-reckoned there too, and a match far from the guess is rejected, so after a lidar outage long enough for dead-reckoning to be off by more than `max_correspondence_distance` it does not find the map again: on the July 7 2026 drive, 20 % of 20 s outages while moving, none of 10 s.
+
+The IMU subscription has its own callback group, so samples keep arriving while a scan is being matched.
+
+## Re-acquiring
+
+When a scan fails to match (or is rejected as above) and nothing has matched for `reacquire.gap` seconds, LISO stops trying the submap of the place where the last match was:
+
+- That scan becomes a new state at the dead-reckoned pose. Its `BetweenFactor` from the previous LISO state is the dead-reckoned motion, with sigma `reacquire.sigma` + `reacquire.sigma_per_s` × gap (by default 11 m / 0.12 rad after 10 s). GPS and loop closures can then pull it into place; without them it is where dead-reckoning says.
+- After a gap of more than 300 s the oldest IMU samples are gone, so turns and stops at its start are missing from the dead-reckoned pose. LISO then warns and leaves the link free (10 rad, 10 km): it only keeps the graph connected. A free heading alone is not enough, because a position that counts next to a heading residual near 180° makes the optimizer diverge.
+- Scans are skipped until that state is optimized. Then the submap is rebuilt from it alone: submaps never reach back past it, since the keyframes before it are only tied to it by dead-reckoning.
+- The submap is built from states with a LiDAR cloud only. When another plugin made the states of a lidar outage (the latched camera), it starts at the newest state that has one, which is where the outage began. If the vehicle is still within that submap's reach the first scan matches it. If the vehicle is farther away, the scan is guessed at the dead-reckoned pose, does not match, and LISO re-acquires there as above; it does not match the far submap.
+- A rebuild that finds nothing to build from keeps the old submap in use, so scans go on and the next one can match or re-acquire.
+- Odom-frame odometry does not jump: the next match's odometry step carries the travel during the gap.
+
+A gap that a match can bridge does not re-acquire: after it, the scan matches the old submap from the dead-reckoned guess and the map stays continuous. Re-acquiring is for outages too long for that (on the Nov 24 drive a 10 s, 103 m outage re-acquired, 2-5 s ones matched), and for GICP failing for a second with the lidar present.
+
+LISO has to keep up with the lidar, so build it optimized. small_gicp is header-only and is compiled with eidos's flags; eidos's `CMakeLists.txt` defaults to `Release` when no `CMAKE_BUILD_TYPE` is given.
+
 ## Notes
 
 - LISO is the only built-in plugin that creates new states via `produceFactor()`.
 - Implements `onTrackingBegin()` to build an initial submap from the prior map at the relocalized position.
-- Implements `onOptimizationComplete(values, graph_corrected)` to re-anchor the GICP initial guess and trigger submap rebuilds when `graph_corrected` is true (loop closure or GPS correction). A pending incremental correction is queued for the sensor thread to apply to `prev_incremental_pose_` on the next LiDAR callback, avoiding a data race between the SLAM and sensor threads.
+- Implements `onOptimizationComplete(values, graph_corrected)` to rebuild the submap. However far optimization moved the newest LISO state is applied, as a map-frame transform, to the last matched pose, the incremental odometry reference and any match not yet added to the graph. The submap and that correction are swapped in together, so a guess is never matched against a submap from the other side of a correction. The last match is not reset to the keyframe, which may be older than it.
 - Published twist is in body frame, derived from the `between()` delta of consecutive matched poses divided by dt.
-- IMU is used only for gyro integration (initial guess rotation) and warmup detection, not for preintegration factors.
+- IMU is used only for dead-reckoning the initial guess (gyro, and forward acceleration if gravity-compensated) and warmup detection, not for preintegration factors.
 
 ## Mapping vs Localization
 
