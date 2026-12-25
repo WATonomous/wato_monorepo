@@ -231,7 +231,13 @@ void LisoFactor::onTrackingBegin(const gtsam::Pose3 & initial_pose)
   {
     std::lock_guard lock(result_mtx_);
     cached_reacquire_ = false;
+    reacquire_from_.reset();
   }
+  {
+    std::unique_lock lock(submap_mtx_);
+    graph_state_.reset();
+  }
+  next_graph_state_.reset();
   reacquire_pending_ = false;
   segment_start_index_ = 0;
 
@@ -286,7 +292,7 @@ StampedFactorResult LisoFactor::produceFactor(gtsam::Key key, double /*timestamp
   map_manager_->store(key, "liso_factor/cloud", cached_pcl_cloud_);
 
   // BetweenFactor: relative LiDAR odometry from previous LISO state (dead-reckoned if re-acquired)
-  if (has_prev_liso_) {
+  if (has_prev_liso_ || (reacquired && reacquire_from_)) {
     gtsam::SharedNoiseModel noise = reacquire_noise_;
     if (!reacquired) {
       noise = gtsam::noiseModel::Diagonal::Variances((gtsam::Vector(6) << odom_pose_cov_[3],
