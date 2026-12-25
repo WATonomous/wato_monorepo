@@ -29,13 +29,23 @@ Edges and their verdicts:
   SKIP   a run was not made (shown, does not fail the check)
 A crashed or incomplete base run cannot be compared: adding the plugin passes if its own run is whole.
 
+In every configuration with a lidar outage, LISO must also make a state again within --liso-back seconds
+(default 5) of the scans' return; the accuracy metrics do not notice when the camera goes on alone.
+Variants are reported, not checked.
+
+All runs replay the same recording, so they share one INS time offset. It is fitted on one run without the
+camera (--offset-from, default the first of liso_imu_gps, liso_gps, liso_imu, liso that has a run): fitted per
+run, a camera factor that shortens the steps moves the offset instead of the error. --offset-per-run brings
+the old scoring back.
+
 A configuration's run is the first <runs-dir>/<prefix><name> with a saved map, over the prefixes in
 the order given, so new runs (reg_) can stand in front of older ones (abl_, the Nov 2026 ablation).
-Exit status 1 if any edge fails.
+Exit status 1 if any edge or LISO check fails.
 """
 
 import argparse
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -49,6 +59,7 @@ DEFAULT_TOLERANCE = {
     "live_median": 0.2,
     "final_ate_rmse": 0.2,
 }  # m; twin runs, Nov 2026
+OFFSET_RUNS = ["liso_imu_gps", "liso_gps", "liso_imu", "liso"]
 COMPLETE_FRACTION = 0.95  # of the longest drive any run covered
 SHOWN = ["live_p95", "live_max", "drift_1000m_pct", "stale_max"]
 
@@ -73,10 +84,31 @@ def find_run(runs_dir: Path, prefixes, name):
     return (crashed, "crashed") if crashed else (None, "missing")
 
 
-def score(path: Path, windows):
+def score(path: Path, windows, shift):
+    run = ev.Run(path)
+    run.calibrate(shift)
+    metrics = ev.ablation_metrics(run, windows)
+    if metrics is not None:
+        metrics["ins_offset_s"] = run.ins.shift
+    return metrics
+
+
+def fit_offset(path: Path):
     run = ev.Run(path)
     run.calibrate()
-    return ev.ablation_metrics(run, windows)
+    return run.ins.shift
+
+
+def liso_back(path: Path, returned: float):
+    """Seconds from the scans' return (bag time) to LISO's first state after it; None: it made none."""
+    run = ev.Run(path)
+    db = sqlite3.connect(f"file:{path / 'map.map'}?mode=ro&immutable=1", uri=True)
+    first = db.execute(
+        "SELECT MIN(time) FROM keyframes WHERE owner LIKE 'liso%' AND time >= ?",
+        (run.ins.t[0] + returned,),
+    ).fetchone()[0]
+    db.close()
+    return None if first is None else float(first - run.ins.t[0] - returned)
 
 
 def fmt(v, f="%.2f"):
@@ -101,6 +133,20 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--tolerance", type=parse_tolerance, default=dict(DEFAULT_TOLERANCE)
     )
+    parser.add_argument(
+        "--liso-back",
+        type=float,
+        default=5.0,
+        help="s after a lidar outage within which LISO must make a state again",
+    )
+    parser.add_argument(
+        "--offset-from",
+        metavar="CONFIG",
+        help=f"fit the INS time offset on this run (default: the first of {', '.join(OFFSET_RUNS)})",
+    )
+    parser.add_argument(
+        "--offset-per-run", action="store_true", help="fit it on every run by itself"
+    )
     parser.add_argument("--json", type=Path, help="write the metrics and verdicts here")
     args = parser.parse_args(argv)
     prefixes = args.prefix or ["reg_", "abl_"]
@@ -110,6 +156,18 @@ def main(argv=None) -> int:
     windows = [(a, b)]
     key = f"outage_{a:.0f}_{b:.0f}"
 
+    # ---- the recording's INS time offset ----
+    shift = None
+    if not args.offset_per_run:
+        for name in [args.offset_from] if args.offset_from else OFFSET_RUNS:
+            path, st = find_run(args.runs_dir, prefixes, name)
+            if st == "ok":
+                shift = fit_offset(path)
+                print(f"INS time offset {1e3 * shift:+.0f} ms, fitted on {path.name}")
+                break
+        else:
+            parser.error("no run to fit the INS time offset on (--offset-per-run)")
+
     # ---- score every configuration's run ----
     metrics, where, status = {}, {}, {}
     for c in suite["configs"]:
@@ -117,7 +175,7 @@ def main(argv=None) -> int:
         where[c["name"]] = path.name if path else "-"
         status[c["name"]] = st
         if st == "ok":
-            m = score(path, windows)
+            m = score(path, windows, shift)
             if m is None:
                 status[c["name"]] = "crashed"
             else:
@@ -248,8 +306,39 @@ def main(argv=None) -> int:
             rows,
         )
 
+    # ---- LISO after a lidar outage ----
+    back = []
+    for c in suite["configs"]:
+        if c.get("outage") != "lidar":
+            continue
+        name, after = c["name"], None
+        if status[name] == "missing":
+            verdict = "SKIP"
+        else:
+            if status[name] != "crashed":
+                after = liso_back(args.runs_dir / where[name], b)
+            verdict = (
+                "PASS" if after is not None and after <= args.liso_back else "FAIL"
+            )
+        if c.get("variant"):
+            verdict = "reported"
+        back.append({"config": name, "liso_back_s": after, "verdict": verdict})
+    ev.table(
+        f"LISO makes states again within {args.liso_back:.0f} s after the lidar outage",
+        ["config", "first LISO state after", "verdict"],
+        [
+            [
+                r["config"],
+                "never" if r["liso_back_s"] is None else f"{r['liso_back_s']:.1f} s",
+                r["verdict"],
+            ]
+            for r in back
+        ],
+    )
+
     counts = {
-        k: sum(v["verdict"] == k for v in verdicts) for k in ("PASS", "FAIL", "SKIP")
+        k: sum(v["verdict"] == k for v in verdicts + back)
+        for k in ("PASS", "FAIL", "SKIP")
     }
     print(
         f"\n{counts['PASS']} passed, {counts['FAIL']} failed, {counts['SKIP']} skipped (not run)"
@@ -259,6 +348,7 @@ def main(argv=None) -> int:
             json.dumps(
                 {
                     "tolerance": args.tolerance,
+                    "ins_offset_s": shift,
                     "runs": where,
                     "status": status,
                     "metrics": {
@@ -266,6 +356,7 @@ def main(argv=None) -> int:
                         for n, m in metrics.items()
                     },
                     "edges": verdicts,
+                    "liso_back": back,
                 },
                 indent=1,
             )

@@ -227,8 +227,12 @@ class Run:
         offset = self.offset.get(source)
         return rel if offset is None else conjugate(offset, rel)
 
-    def calibrate(self):
-        """Fit the INS time offset and the per-source rotation offsets from the keyframe steps."""
+    def calibrate(self, shift=None):
+        """Fit the INS time offset and the per-source rotation offsets from the keyframe steps.
+
+        shift: use this time offset (s) instead of fitting one. The offset belongs to the recording, so
+        runs that are compared should share it.
+        """
         steps = [
             m for m in self.measurements[VISUAL] if m.candidate_source == "consecutive"
         ]
@@ -257,8 +261,10 @@ class Run:
                 ]
             )
 
-        shifts = np.arange(-0.15, 0.1501, 0.005)
-        self.ins.shift = float(shifts[int(np.argmin([step_error(s) for s in shifts]))])
+        if shift is None:
+            shifts = np.arange(-0.15, 0.1501, 0.005)
+            shift = shifts[int(np.argmin([step_error(s) for s in shifts]))]
+        self.ins.shift = float(shift)
 
         def fit(pairs):
             # T_ins_body: the smallest rotation taking the mean body step direction onto the mean INS
