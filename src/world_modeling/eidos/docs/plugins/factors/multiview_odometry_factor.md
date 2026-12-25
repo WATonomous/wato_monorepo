@@ -69,6 +69,8 @@ States are created about one pose-service call after their time. `GpsFactor` and
 
 ## Latch mode
 
+**Latch to LISO only together with the IMU and GPS factors, with `bias.enabled: true`.** MapAnything's yaw has a constant error (0.13° per step on the July 7 2026 drive), and with the default sigmas it outweighs LISO's. Without IMU and GPS the final error of that drive rose from 3.7 to 135 m; with both it did not change (`tools/eidos_regression`).
+
 With `mode: latch` the keyframes are the states another plugin creates, e.g. `LisoFactor`'s, and the plugin adds camera factors between them:
 
 1. **Queue.** `latchFactor()` queues every new state of another plugin.
