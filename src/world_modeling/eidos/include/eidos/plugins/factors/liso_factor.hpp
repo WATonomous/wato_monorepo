@@ -123,6 +123,7 @@ public:
 
 private:
   friend struct LisoFactorTestPeer;  ///< the tests that drive LISO directly
+
   /**
    * @brief Process incoming LiDAR scan: downsample, GICP match, cache result.
    * @param msg Incoming PointCloud2 message.

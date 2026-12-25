@@ -117,6 +117,7 @@ protected:
 
 private:
   friend struct EidosNodeTestPeer;  ///< the tests that drive the SLAM loop directly
+
   // ---- SLAM loop ----
 
   /**

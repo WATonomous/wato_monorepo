@@ -162,6 +162,20 @@ Against the criteria:
 - `lout_liso_imu_gps` re-acquired a second time after a 1.01 s GICP failure streak at 2.2 km, with no harm (final ATE 0.37 m). `reacquire.gap: 1.0` is close to normal failure streaks.
 - **Without re-acquire,** LISO never recovers after the outage: the run stops at 2.2 km with a final ATE of 87 m. Re-acquire is needed.
 
+**Repeated 2026-12-25** (C++ pose service, 0.5x, shared INS time offset; the first four rows on the build with the LISO fix):
+
+| Run | live median | final ATE | live max | outage: states / max gap / held-pose max | LISO re-acq. / own cam kf | LISO back after |
+|---|---|---|---|---|---|---|
+| `lout_liso_cam_imu_gps` | 0.61 | 0.47 | 2.18 | 150 / 1.7 s / 5.89 m | 1 / 150 | 0.0 s |
+| `lout_liso_imu_gps` | 0.53 | 0.37 | 1.19 | 0 / 70.4 s / 663 m | 1 / - | 0.0 s |
+| `liso_cam_imu_gps` | 0.62 | 0.42 | 1.17 | no outage | 0 / 0 | |
+| `liso_gps` | 0.47 | 0.35 | 1.05 | no outage | 0 / - | |
+| `liso_imu_gps` | 0.58 | 0.41 | 1.42 | no outage | 0 / - | |
+| `lout_liso_gps` | 0.51 | 0.34 | 1.15 | 0 / 70.6 s / 663 m | 1 / - | 0.0 s |
+| `lout_liso_cam_imu_gps` before the fix | 0.60 | 0.43 | 2.27 | 150 / 1.2 s / 4.08 m | 0 / 357 | never |
+
+All five edges between the runs made so far pass, with either way of fitting the time offset. The other 17 edges have not been rerun on this code.
+
 **Bugs the test found, both fixed:**
 - **The runner put the lidar window into the GPS-outage slot.** Bash `read` with a tab IFS merges empty fields. `runs.tsv` now writes `-`.
 - **ImuFactor bridged the 70 s outage with one CombinedImuFactor built from its last 40 s of samples.** Its buffer holds 5000 samples. The factor turned the first state after the outage 72° from LISO+GPS, and `lout_liso_gps` + imu failed (final ATE 0.42 → 0.95 m). ImuFactor now starts a new chain when the data has a hole longer than `max_data_gap` (1 s; see `docs/plugins/factors/imu_factor.md`). No other run had a hole over 1 s.

@@ -123,6 +123,19 @@ The request time includes ROS transport of 16 JPEGs in one process. Errors are m
 - **The C++ node and the Python reference agree.** With bf16 graphs and identical decoded pixels they agree within 0.2–1.9 cm on 15–20 m steps, with and without lidar depth (which moved the result by 0.05–3.7 m). That is the bf16 graphs' own sensitivity to tiny input changes.
 - **FP8 graphs have more per-request jitter.** A change of 1e-6 in the input images moves the FP8 result by 5–27 cm on those steps, against 1–3 cm for bf16. Different JPEG decoders (nvJPEG against libjpeg: 0.3 grey levels on average) cause the same amount. The median errors above are unchanged, so the jitter is small next to the model's own error.
 
+**How fast the car may drive.** With a keyframe every 5 m, a request has to be answered before the next keyframe. Allowed here is 80 % of the time the car needs for 5 m: 0.29 s at 50 km/h, 0.18 s at 80 km/h and 0.14 s at 100 km/h. Measured on 2026-12-24 with the C++ node (RTX 4090, FP8, nothing else on the GPU; 3 × 500 requests per row, JPEGs in the request, sent from another container). Time is the 95th percentile of the whole round trip, the slowest of the three repeats:
+
+| Cameras | Lidar depth | Round trip | 50 km/h | 80 km/h | 100 km/h |
+|---|---|---|---|---|---|
+| 8 | yes | 0.219 s | yes | no | no |
+| 8 | no | 0.174 s | yes | yes | no |
+| 6 | yes | 0.143 s | yes | yes | just missed |
+| 6 | no | 0.125 s | yes | yes | yes |
+| 1 | yes | 0.025 s | yes | yes | yes |
+| 1 | no | 0.022 s | yes | yes | yes |
+
+**100 km/h is not reached with 8 cameras.** When requests take longer than the car needs from keyframe to keyframe, eidos skips keyframes (`max_lag`, see `MultiViewOdometryFactor`), so the steps get longer. The normal perception load on the same GPU was not part of this measurement.
+
 ### Live frames (zero-copy)
 
 With `frame_topic` set, the node subscribes to every camera's rectified image as an Isaac ROS `NitrosImage` and preprocesses each frame on arrival (crop, resize, normalize) into a per-camera ring of `frame_buffer_size` GPU buffers. A request can then send an image with empty `data`: camera (`frame_id`) and `header.stamp` only. The node uses its own copy of that frame. If it has none (the frame is older than the ring, or the node was started without `frame_topic`), it fails the request before any GPU work with `need_images: true`, and the client sends it again with the images. eidos' visual plugins do this with `send_image_refs: true`. The Python server always answers `need_images`.
