@@ -847,7 +847,7 @@ protected:
         add({key, *result.timestamp, t, true, result.factors});
       } else if (lidar && t >= next_other_) {
         add({key, t, t, false, {}});
-        next_other_ += 0.25;
+        next_other_ += other_period_;
       }
       std::this_thread::sleep_for(20ms);
     }
@@ -914,6 +914,7 @@ protected:
   double speed_ = 0.0;
   double range_ = 1e9;
   double next_other_ = 0.0;
+  double other_period_ = 0.25;  ///< s between the other plugin's states
   std::vector<State> states_;
   std::vector<gtsam::NonlinearFactor::shared_ptr> late_factors_;
 };
@@ -1154,6 +1155,40 @@ TEST_F(TakeOver, NotOnNoiseAfterALongBadStretchAtStandstill)
   drive(13.0, false);
   park(0.9, 0.95);  // the cameras differ by more than the motion
   drive(3.0, false);
+  EXPECT_TRUE(own(0.0).empty());
+}
+
+TEST_F(TakeOver, AStopJustShortOfTheDistanceIsNotLookedAtAllTheTime)
+{
+  begin(0.0, 1e9);
+  model_->latency = 0.02;
+  model_->set([](auto & r) { r.relative_pose.position.x = 9.9; });
+  const int before = model_->requests;
+  drive(6.0, false);
+  EXPECT_GE(model_->requests - before, 5);
+  EXPECT_LE(model_->requests - before, 13);
+  EXPECT_TRUE(own(0.0).empty());
+}
+
+TEST_F(TakeOver, OneFailedCallKeepsTheAnchor)
+{
+  begin(8.0, 1e9);
+  model_->set([](auto & r) { r.success = false; });
+  drive(1.0, false);
+  model_->set([](auto & r) { r.success = true; });
+  drive(2.0, false);
+  const auto made = own(0.0);
+  ASSERT_GT(made.size(), 1u);
+  EXPECT_TRUE(logged("rejected: pose service"));
+  EXPECT_LT(linkSigma(made.front()), 5.0);  // measured from the last LISO state
+}
+
+TEST_F(TakeOver, NotFromAHealthyLisoOnAMotorway)
+{
+  other_period_ = 0.4;  // 13 m: a scan was late
+  begin(33.0, 40.0);
+  model_->latency = 0.02;
+  drive(6.0, true);
   EXPECT_TRUE(own(0.0).empty());
 }
 

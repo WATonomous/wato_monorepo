@@ -47,6 +47,11 @@ constexpr double kLogPeriodSec = 10.0;
 constexpr double kGpsHistorySec = 120.0;
 /// When a camera has no image near the chosen time, the next attempt is this much later (s).
 constexpr double kRetryStepSec = 0.05;
+/// keyframe_trigger camera, taking over in latch mode: least time from the other plugin's state to the first
+/// look and between looks (s). A healthy LISO makes its next state sooner, also on a motorway.
+constexpr double kProbeStepSec = 0.5;
+/// The look aims this much past fallback_distance: just short of it, it would have to be repeated.
+constexpr double kProbeMargin = 1.1;
 /// Longest wall time to wait for the lidar to fire past a frame set's images (s).
 constexpr double kDepthWaitSec = 2.0;
 /// The lidar counts as silent (no point waiting for it) when its newest scan is this much older
@@ -551,9 +556,9 @@ void MultiViewOdometryFactor::logRejected(
 
 double MultiViewOdometryFactor::nextProbe(double last) const
 {
-  const double due =
-    camera_speed_ > 0.0 ? anchor_->stamp + fallback_distance_ / camera_speed_ : std::numeric_limits<double>::infinity();
-  return std::clamp(due, last + kRetryStepSec, last + keyframe_max_interval_);
+  const double due = camera_speed_ > 0.0 ? anchor_->stamp + kProbeMargin * fallback_distance_ / camera_speed_
+                                         : std::numeric_limits<double>::infinity();
+  return std::clamp(due, last + std::min(kProbeStepSec, keyframe_max_interval_), last + keyframe_max_interval_);
 }
 
 void MultiViewOdometryFactor::lookFailed(
@@ -884,8 +889,9 @@ void MultiViewOdometryFactor::latchLoop()
       if (!usable && (probing || !create_without_measurement_)) {
         // Probing, also with create_without_measurement: an unmeasured motion does not say that the vehicle drives
         ++counters_.dropped;
-        not_before = frames->stamp + kRetryStepSec;
-        lookFailed(*frames, std::move(depth), probing);
+        // A failed call says nothing about the distance: only a rejected answer starts a new anchor at once
+        lookFailed(*frames, std::move(depth), probing && proposal.keyframe.estimate.has_value());
+        not_before = frames->stamp + (probing && !candidate_ ? kProbeStepSec : kRetryStepSec);
         continue;
       }
     }

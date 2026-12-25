@@ -25,6 +25,7 @@
 #include <queue>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <unordered_set>
 #include <vector>
 
@@ -50,6 +51,8 @@ constexpr double kMaxTwistDt = 1.0;
 constexpr double kSpeedTimeConstantWithAccel = 2.0;
 constexpr double kSpeedTimeConstant = 0.25;
 constexpr double kRematchLogGap = 0.5;  // s; a match after a gap this long is logged
+constexpr double kGraphSpeedInterval = 0.3;  // s; the speed from two states closer together is mostly noise
+constexpr std::size_t kNewestStates = 10;  // a state can enter the graph this many after newer ones
 constexpr double kQuatSquaredNormMin = 0.5;
 constexpr double kGravity = 9.80665;
 constexpr float kSubmapRebuildFraction = 0.5f;
@@ -294,9 +297,10 @@ StampedFactorResult LisoFactor::produceFactor(gtsam::Key key, double /*timestamp
                                                       odom_pose_cov_[2])
                                                        .finished());
     }
+    gtsam::Key from = prev_liso_key_;
     gtsam::Pose3 relative_pose = prev_liso_pose_.between(cached_pose_);
-    result.factors.push_back(
-      gtsam::make_shared<gtsam::BetweenFactor<gtsam::Pose3>>(prev_liso_key_, key, relative_pose, noise));
+    if (reacquired && reacquire_from_) std::tie(from, relative_pose) = *reacquire_from_;
+    result.factors.push_back(gtsam::make_shared<gtsam::BetweenFactor<gtsam::Pose3>>(from, key, relative_pose, noise));
   }
   if (reacquired) {
     // The submap starts over from this state: older keyframes are where the dead-reckoning left off
@@ -354,6 +358,8 @@ void LisoFactor::onOptimizationComplete(const gtsam::Values & optimized_values, 
     }
   }
 
+  next_graph_state_ = newestGraphState(optimized_values);
+
   if (reacquire_pending_) {
     bool in_graph = false;
     {
@@ -374,6 +380,40 @@ void LisoFactor::onOptimizationComplete(const gtsam::Values & optimized_values, 
   rebuildSubmap(correction);
 }
 
+std::optional<LisoFactor::GraphState> LisoFactor::newestGraphState(const gtsam::Values & optimized_values) const
+{
+  // Only mapping starts over
+  if (submap_source_ != "recent_keyframes" || !add_factors_) return std::nullopt;
+  const auto keys = map_manager_->getKeyList();
+  const auto poses = map_manager_->getKeyPoses6D();
+  auto stampOf = [&](gtsam::Key key) -> std::optional<double> {
+    const int i = map_manager_->getCloudIndex(key);
+    if (i < 0 || i >= static_cast<int>(poses->size()) || !optimized_values.exists(key)) return std::nullopt;
+    return poses->points[i].time;
+  };
+  std::optional<gtsam::Key> newest;
+  double stamp = 0.0;
+  for (std::size_t i = 0; i < std::min(keys.size(), kNewestStates); ++i) {
+    const gtsam::Key key = keys[keys.size() - 1 - i];
+    const auto t = stampOf(key);
+    if (t && (!newest || *t > stamp)) {
+      newest = key;
+      stamp = *t;
+    }
+  }
+  if (!newest || map_manager_->getOwnerPlugin(*newest) == name_) return std::nullopt;
+  GraphState state{*newest, stamp, renormalized(optimized_values.at<gtsam::Pose3>(*newest)), 0.0};
+  for (auto it = keys.rbegin(); it != keys.rend(); ++it) {
+    const auto t = stampOf(*it);
+    if (!t || stamp - *t < kGraphSpeedInterval) continue;
+    const gtsam::Pose3 moved = optimized_values.at<gtsam::Pose3>(*it).between(state.pose);
+    const gtsam::Rot3 mid = gtsam::Rot3::Expmap(0.5 * gtsam::Rot3::Logmap(moved.rotation()));
+    state.speed = moved.translation().dot(gtsam::Point3(mid.matrix().col(0))) / (stamp - *t);
+    break;
+  }
+  return state;
+}
+
 void LisoFactor::installSubmap(
   const small_gicp::PointCloud::Ptr & submap,
   const std::shared_ptr<small_gicp::KdTree<small_gicp::PointCloud>> & tree,
@@ -384,6 +424,7 @@ void LisoFactor::installSubmap(
     cached_submap_ = submap;
     cached_submap_tree_ = tree;
   }
+  graph_state_ = next_graph_state_;
   if (correction.equals(gtsam::Pose3())) return;
 
   // A match cached since the last produceFactor() is still in the old frame
@@ -535,7 +576,19 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
   const double since_match = scan_time - last_match_time_;
   Motion motion{gtsam::Pose3(), forward_speed_};
   if (since_match > 0.0) motion = predictMotion(last_match_time_, scan_time, forward_speed_);
-  const gtsam::Pose3 predicted = renormalized(last_matched_pose_ * motion.delta);
+  gtsam::Pose3 predicted = renormalized(last_matched_pose_ * motion.delta);
+
+  // After a long gap the guess can be tens of metres off, and a match close to it is then a similar
+  // looking place, not the scan's.
+  const bool gap_too_long = max_match_gap_ > 0.0 && since_match > max_match_gap_;
+  const bool may_start_over = gap_too_long || (reacquire_gap_ > 0.0 && since_match >= reacquire_gap_);
+  // Another plugin knows better where the vehicle went, if it has made states since the last match
+  std::optional<GraphState> from;
+  if (may_start_over && graph_state_ && graph_state_->stamp > last_match_time_ && graph_state_->stamp <= scan_time) {
+    from = graph_state_;
+    motion = predictMotion(from->stamp, scan_time, from->speed);
+    predicted = renormalized(from->pose * motion.delta);
+  }
   const Eigen::Isometry3d init_guess(predicted.matrix());
 
   // GICP scan-to-submap matching
@@ -564,10 +617,6 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
   const double guess_offset = (matched_pose.translation() - predicted.translation()).norm();
   const bool slid = has_forward_speed_ && guess_offset > max_correspondence_distance_;
 
-  // After a long gap the guess can be tens of metres off, and a match close to it is then a similar
-  // looking place, not the scan's.
-  const bool gap_too_long = max_match_gap_ > 0.0 && since_match > max_match_gap_;
-
   if (!result.converged || static_cast<int>(result.num_inliers) < min_inliers_ || slid || gap_too_long) {
     RCLCPP_WARN(
       node_->get_logger(),
@@ -581,8 +630,9 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
       guess_offset,
       max_correspondence_distance_,
       since_match);
-    if (gap_too_long || (reacquire_gap_ > 0.0 && since_match >= reacquire_gap_)) {
-      reacquire(scan, pcl_cloud, scan_time, predicted, motion.speed, since_match);
+    if (may_start_over) {
+      const double gap = from ? scan_time - from->stamp : since_match;
+      reacquire(scan, pcl_cloud, scan_time, predicted, motion.speed, gap, from);
     }
     return;
   }
@@ -596,7 +646,7 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
       name_.c_str(),
       since_match,
       motion.delta.translation().norm(),
-      forward_speed_,
+      from ? from->speed : forward_speed_,
       motion.speed,
       guess_offset,
       off.x(),
@@ -646,7 +696,10 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
   // the match landed from the guess, low-pass filtered. Forward only: a car barely moves along
   // base_link y or z, so those parts of the difference are mostly match noise, which the next guess
   // would feed back magnified by 1/dt.
-  if (since_match > 0.0) {
+  if (from) {
+    forward_speed_ = motion.speed;  // the offset is the graph's drift, not a wrong speed
+    has_forward_speed_ = true;
+  } else if (since_match > 0.0) {
     const gtsam::Rot3 mid = gtsam::Rot3::Expmap(0.5 * gtsam::Rot3::Logmap(motion.delta.rotation()));
     const Eigen::Vector3d forward = mid.matrix().col(0);
     const Eigen::Vector3d offset = last_matched_pose_.between(matched_pose).translation() - motion.delta.translation();
@@ -883,7 +936,8 @@ void LisoFactor::reacquire(
   double scan_time,
   const gtsam::Pose3 & pose,
   double speed,
-  double gap)
+  double gap,
+  const std::optional<GraphState> & from)
 {
   const double sr = reacquire_sigma_[0] + reacquire_sigma_per_s_[0] * gap;
   const double st = reacquire_sigma_[1] + reacquire_sigma_per_s_[1] * gap;
@@ -903,30 +957,35 @@ void LisoFactor::reacquire(
     has_cached_result_ = true;
     cached_reacquire_ = true;
     reacquire_noise_ = noise;
+    reacquire_from_.reset();
+    if (from) reacquire_from_.emplace(from->key, from->pose.between(pose));
     // Set together with the result: if the SLAM thread optimized the new state first, nothing would
     // clear it again and every later scan would be skipped.
     reacquire_pending_ = true;
   }
 
-  const gtsam::Point3 from = last_matched_pose_.translation();
+  const gtsam::Point3 last = last_matched_pose_.translation();
+  const double since_match = scan_time - last_match_time_;
   last_matched_pose_ = pose;
   last_match_time_ = scan_time;
   forward_speed_ = speed;
+  if (from) has_forward_speed_ = true;
   ++reacquisitions_;
   // The odom-frame reference stays at the last match, so the next match's odometry step carries the
   // dead-reckoned travel and odom does not jump
 
   RCLCPP_WARN(
     node_->get_logger(),
-    "\033[33m[%s] no match for %.2f s: re-acquiring (#%zu) at the dead-reckoned pose (%.2f,%.2f,%.2f), "
+    "\033[33m[%s] no match for %.2f s: re-acquiring (#%zu) at the pose dead-reckoned from %s (%.2f,%.2f,%.2f), "
     "%.1f m from the last match, %.1f m/s; BetweenFactor sigma %.2f m / %.3f rad\033[0m",
     name_.c_str(),
-    gap,
+    since_match,
     reacquisitions_,
+    from ? gtsam::DefaultKeyFormatter(from->key).c_str() : "the last match",
     pose.x(),
     pose.y(),
     pose.z(),
-    (pose.translation() - from).norm(),
+    (pose.translation() - last).norm(),
     speed,
     st,
     sr);

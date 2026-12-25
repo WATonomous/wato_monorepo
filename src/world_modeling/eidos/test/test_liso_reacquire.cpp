@@ -28,10 +28,12 @@
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 
 #include "eidos/core/eidos_node.hpp"
@@ -86,6 +88,21 @@ struct LisoFactorTestPeer
   void scan(const sensor_msgs::msg::PointCloud2::SharedPtr & msg)
   {
     liso.lidarCallback(msg);
+  }
+
+  void imu(const sensor_msgs::msg::Imu::SharedPtr & msg)
+  {
+    liso.imuCallback(msg);
+  }
+
+  gtsam::Pose3 lastMatch() const
+  {
+    return liso.last_matched_pose_;
+  }
+
+  double lastMatchTime() const
+  {
+    return liso.last_match_time_;
   }
 
   std::size_t reacquisitions() const
@@ -347,6 +364,255 @@ Outcome run(const Drive & drive, const Options & setup)
   return out;
 }
 
+/// How the car moves in the LiDAR outage of a handoff, and until 2 s after it. Before it: rest, then kSpeed along x.
+enum class Move
+{
+  kStops,  ///< brakes to a stop, and stands still when the scans return
+  kSlowsDown,  ///< to 5 m/s, and drives on
+  kTurns  ///< around a corner to the left, with the scans back in the middle of it
+};
+
+constexpr double kHandoffStart = 7.0;  // s, the outage
+constexpr double kHandoffEnd = 19.0;
+constexpr double kCornerRadius = 15.0;  // m
+
+double handoffSpeed(Move move, double t)
+{
+  if (t < 2.0) return 0.0;
+  if (t < 4.5) return 4.0 * (t - 2.0);
+  const double braking = std::max(0.0, t - 9.0);
+  if (move == Move::kStops) return std::max(0.0, kSpeed - 2.5 * braking);
+  return std::max(5.0, kSpeed - 2.5 * braking);
+}
+
+double handoffDistance(Move move, double t)
+{
+  double s = 0.0;
+  for (int i = 0; i < std::lround(t / 0.01); ++i) s += 0.01 * handoffSpeed(move, 0.01 * i + 0.005);
+  return s;
+}
+
+/// Where the corner begins: 1.5 s before the scans return.
+double cornerStart()
+{
+  return handoffDistance(Move::kTurns, kHandoffEnd - 1.5);
+}
+
+gtsam::Pose3 handoffPose(Move move, double t)
+{
+  const double s = handoffDistance(move, t);
+  if (move != Move::kTurns || s < cornerStart()) return gtsam::Pose3(gtsam::Rot3(), gtsam::Point3(s, 0, 0));
+  const double yaw = std::min((s - cornerStart()) / kCornerRadius, M_PI / 2);
+  const double beyond = s - cornerStart() - kCornerRadius * yaw;
+  return gtsam::Pose3(
+    gtsam::Rot3::Yaw(yaw),
+    gtsam::Point3(cornerStart() + kCornerRadius * std::sin(yaw), kCornerRadius * (1.0 - std::cos(yaw)) + beyond, 0));
+}
+
+/// The street of scanFrom(), and the same one across it where the car turns, in the car's frame.
+sensor_msgs::msg::PointCloud2::SharedPtr handoffScan(Move move, double t)
+{
+  const gtsam::Pose3 car = handoffPose(move, t);
+  pcl::PointCloud<pcl::PointXYZ> all, near;
+  pcl::fromROSMsg(*scanFrom(car.x(), 0.0), all);
+  for (const auto & p : all) near.emplace_back(p.x + static_cast<float>(car.x()), p.y, p.z);
+  if (move == Move::kTurns) {
+    pcl::fromROSMsg(*scanFrom(car.y(), 0.0), all);
+    const auto x = static_cast<float>(cornerStart() + kCornerRadius);
+    for (const auto & p : all) near.emplace_back(x - p.y, p.x + static_cast<float>(car.y()), p.z);
+  }
+  pcl::PointCloud<pcl::PointXYZ> cloud;
+  for (const auto & p : near) {
+    const gtsam::Point3 q = car.transformTo(gtsam::Point3(p.x, p.y, p.z));
+    if (q.norm() < 45.0) {
+      cloud.emplace_back(static_cast<float>(q.x()), static_cast<float>(q.y()), static_cast<float>(q.z()));
+    }
+  }
+  auto msg = std::make_shared<sensor_msgs::msg::PointCloud2>();
+  pcl::toROSMsg(cloud, *msg);
+  msg->header.frame_id = "lidar";
+  msg->header.stamp = rclcpp::Time(static_cast<int64_t>(std::llround((kStart + t) * 1e9)));
+  return msg;
+}
+
+/// Camera-like: states every 0.5 s while the LiDAR is out, 0.6 s late, each measured from the one before it.
+class Camera : public FactorPlugin
+{
+public:
+  Camera(Move move, gtsam::Key * last_liso)
+  : move_(move)
+  , last_liso_(last_liso)
+  {
+    name_ = "camera";
+  }
+
+  void onInitialize() override
+  {}
+
+  void activate() override
+  {}
+
+  void deactivate() override
+  {}
+
+  StampedFactorResult produceFactor(gtsam::Key key, double now) override
+  {
+    StampedFactorResult result;
+    const double t = now - kStart - 0.6;
+    if (t < kHandoffStart + 0.45 || t > kHandoffEnd - 0.05 || t < last_ + 0.45) return result;
+    const auto from = last_ > 0.0 ? key_ : *last_liso_;
+    const double from_t = last_ > 0.0 ? last_ : liso_t;
+    const gtsam::Pose3 motion = handoffPose(move_, from_t).between(handoffPose(move_, t));
+    result.timestamp = kStart + t;
+    result.values.insert(key, handoffPose(move_, t));
+    result.factors.push_back(gtsam::make_shared<gtsam::BetweenFactor<gtsam::Pose3>>(
+      from, key, motion, gtsam::noiseModel::Isotropic::Sigma(6, 0.1)));
+    key_ = key;
+    last_ = t;
+    return result;
+  }
+
+  double liso_t = 0.0;  ///< time of *last_liso
+
+private:
+  Move move_;
+  gtsam::Key * last_liso_;
+  gtsam::Key key_ = 0;
+  double last_ = 0.0;
+};
+
+/// GNSS-like: 1 m, with every state.
+class HandoffGnss : public FactorPlugin
+{
+public:
+  explicit HandoffGnss(Move move)
+  : move_(move)
+  {
+    name_ = "gnss";
+  }
+
+  void onInitialize() override
+  {}
+
+  void activate() override
+  {}
+
+  void deactivate() override
+  {}
+
+  StampedFactorResult latchFactor(gtsam::Key key, double t) override
+  {
+    StampedFactorResult result;
+    result.factors.push_back(gtsam::make_shared<gtsam::PriorFactor<gtsam::Pose3>>(
+      key,
+      handoffPose(move_, t - kStart),
+      gtsam::noiseModel::Diagonal::Sigmas((gtsam::Vector6() << 9, 9, 9, 1, 1, 1).finished())));
+    result.correction = true;
+    return result;
+  }
+
+private:
+  Move move_;
+};
+
+struct Handoff
+{
+  std::size_t restarts = 0;
+  int liso_after = 0;  ///< LISO's states after the outage
+  double worst_liso = 0.0;  ///< m, their position error
+  double worst_camera = 0.0;  ///< m, of the camera's states
+  double last_match = 0.0;  ///< s before the end
+  double last_error = 0.0;  ///< m, of that match
+  std::vector<double> x;  ///< all LISO states
+};
+
+Handoff handoff(Move move, bool camera, bool gnss, double delay, double max_match_gap)
+{
+  rclcpp::NodeOptions options;
+  options.append_parameter_override("liso_factor.lidar_frame", "lidar");
+  options.append_parameter_override("liso_factor.num_threads", 1);
+  options.append_parameter_override("liso_factor.reacquire.gap", 1.0);
+  options.append_parameter_override("liso_factor.reacquire.max_match_gap", max_match_gap);
+  options.append_parameter_override("state_reorder_delay", delay);
+  auto node = std::make_shared<EidosNode>(options);
+  node->configure();
+  EidosNodeTestPeer peer{*node};
+
+  tf2_ros::Buffer tf(node->get_clock());
+  geometry_msgs::msg::TransformStamped mount;
+  node->get_parameter("frames.base_link", mount.header.frame_id);
+  mount.transform.rotation.w = 1.0;
+  for (const char * frame : {"lidar", "imu_link"}) {
+    mount.child_frame_id = frame;
+    tf.setTransform(mount, "test", true);
+  }
+
+  LockFreePose estimate;
+  auto liso = std::make_shared<LisoFactor>();
+  liso->initialize(
+    "liso_factor",
+    node,
+    &tf,
+    node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive),
+    &peer.map(),
+    &estimate,
+    &peer.state());
+  liso->activate();
+  gtsam::Key last_liso = 0;
+  auto cam = std::make_shared<Camera>(move, &last_liso);
+  peer.plugins() = {liso};
+  if (camera) peer.plugins().push_back(cam);
+  if (gnss) peer.plugins().push_back(std::make_shared<HandoffGnss>(move));
+  peer.begin();
+
+  Handoff out;
+  LisoFactorTestPeer scans{*liso};
+  auto isLiso = [&](gtsam::Key key) { return peer.map().getOwnerPlugin(key) == "liso_factor"; };
+  auto stampOf = [&](gtsam::Key key) {
+    return peer.map().getKeyPoses6D()->points[peer.map().getCloudIndex(key)].time - kStart;
+  };
+  for (int i = 0; 0.1 * i <= kHandoffEnd + 3.0 + 1e-6; ++i) {
+    const double t = 0.1 * i;
+    for (int j = 9; j >= 0; --j) {
+      const double ti = t - 0.01 * j;
+      auto imu = std::make_shared<sensor_msgs::msg::Imu>();
+      imu->header.stamp = rclcpp::Time(static_cast<int64_t>(std::llround((kStart + ti) * 1e9)));
+      imu->angular_velocity.z =
+        handoffPose(move, ti - 0.01).rotation().between(handoffPose(move, ti).rotation()).yaw() / 0.01;
+      imu->linear_acceleration.z = 9.81;
+      scans.imu(imu);
+    }
+    if (t < kHandoffStart + 1e-6 || t > kHandoffEnd - 1e-6) scans.scan(handoffScan(move, t));
+    peer.tick(kStart + t);
+    if (t < kHandoffStart + 1.0) {
+      for (const auto key : peer.map().getKeyList()) {
+        if (isLiso(key)) last_liso = key;
+      }
+      if (last_liso != 0) cam->liso_t = stampOf(last_liso);
+    }
+  }
+  out.restarts = scans.reacquisitions();
+  const double matched = scans.lastMatchTime() - kStart;
+  out.last_match = kHandoffEnd + 3.0 - matched;
+  out.last_error = (scans.lastMatch().translation() - handoffPose(move, matched).translation()).norm();
+  for (const auto key : peer.map().getKeyList()) {
+    const double t = stampOf(key);
+    const gtsam::Pose3 pose = peer.graph().getPose(key);
+    const double error = (pose.translation() - handoffPose(move, t).translation()).norm();
+    if (!isLiso(key)) {
+      out.worst_camera = std::max(out.worst_camera, error);
+      continue;
+    }
+    out.x.push_back(pose.x());
+    if (t < kHandoffEnd - 0.05) continue;
+    ++out.liso_after;
+    out.worst_liso = std::max(out.worst_liso, error);
+  }
+  liso->deactivate();
+  peer.plugins().clear();
+  return out;
+}
+
 class LisoReacquire : public ::testing::Test
 {
 protected:
@@ -447,6 +713,66 @@ TEST_F(LisoReacquire, ComesBackWhileAnotherPluginMakesStatesAndTheGraphIsCorrect
       }
     }
   }
+}
+
+class LisoHandoff : public LisoReacquire, public ::testing::WithParamInterface<Move>
+{};
+
+TEST_P(LisoHandoff, StartsOverWhereTheOtherPluginIs)
+{
+  for (const bool gnss : {false, true}) {
+    for (const double delay : {0.0, 0.5}) {
+      for (const double max_match_gap : {0.0, 5.0}) {
+        const auto out = handoff(GetParam(), true, gnss, delay, max_match_gap);
+        std::cout << "gnss " << gnss << ", delay " << delay << ", max_match_gap " << max_match_gap << ": "
+                  << out.restarts << " restarts, " << out.liso_after << " LISO states after it, worst "
+                  << out.worst_liso << " m, last match " << out.last_error << " m off; worst camera state "
+                  << out.worst_camera << " m\n";
+        // Without max_match_gap the first scan may match the edge of the old submap, over which the next ones can
+        // slide by up to max_correspondence_distance
+        const double limit = max_match_gap > 0.0 ? 0.1 : 3.0;
+        EXPECT_LE(out.restarts, 1u);
+        if (max_match_gap > 0.0) {
+          EXPECT_EQ(out.restarts, 1u);
+        }
+        EXPECT_GE(out.liso_after, 1);
+        EXPECT_LT(out.worst_liso, limit);
+        EXPECT_LT(out.worst_camera, 0.3);
+        EXPECT_LT(out.last_match, 0.25);  // it goes on matching
+        EXPECT_LT(out.last_error, limit);
+      }
+    }
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+  Move, LisoHandoff, ::testing::Values(Move::kStops, Move::kSlowsDown, Move::kTurns), [](const auto & info) {
+    return std::string(info.param == Move::kStops ? "Stops" : info.param == Move::kSlowsDown ? "SlowsDown" : "Turns");
+  });
+
+TEST_F(LisoReacquire, WithoutAnotherPluginStartsOverAsBefore)
+{
+  const auto out = handoff(Move::kSlowsDown, false, false, 0.0, 5.0);
+  // Written down with the code from before LISO could start over from another plugin's state
+  const std::vector<double> before{
+    0.0,
+    5.11974676326,
+    10.5797617232,
+    16.4995845136,
+    22.4994241514,
+    28.4992455205,
+    34.4991161135,
+    157.492327677,
+    162.992095329,
+    168.491979472};
+  EXPECT_EQ(out.restarts, 1u);
+  ASSERT_EQ(out.x.size(), before.size());
+  std::cout.precision(12);
+  for (std::size_t i = 0; i < before.size(); ++i) {
+    EXPECT_NEAR(out.x[i], before[i], 1e-6) << i;
+    std::cout << out.x[i] << " ";
+  }
+  std::cout << "\n";
 }
 
 TEST_F(LisoReacquire, OtherPluginsStatesDoNotUseUpTheSubmap)

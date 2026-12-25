@@ -245,8 +245,8 @@ private:
   /**
    * @brief Latch mode, keyframe_trigger camera: time of the next look from another plugin's state.
    *
-   * When the last measured speed makes fallback_distance since the anchor, but at least kRetryStepSec and at most
-   * keyframe_max_interval after `last`, the images of the look before (or the anchor).
+   * When the last measured speed makes fallback_distance and a bit since the anchor, but at least kProbeStepSec
+   * and at most keyframe_max_interval after `last`, the images of the look before (or the anchor).
    */
   double nextProbe(double last) const;
 

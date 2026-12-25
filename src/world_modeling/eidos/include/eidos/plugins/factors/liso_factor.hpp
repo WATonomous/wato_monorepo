@@ -26,9 +26,11 @@
 #include <Eigen/Geometry>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <nav_msgs/msg/odometry.hpp>
@@ -66,7 +68,8 @@ namespace eidos
  * Re-acquiring (reacquire.gap > 0): when a scan fails to match and nothing has matched for
  * reacquire.gap seconds, LISO gives up on the submap of the place of the last match. That scan
  * becomes a new state at the dead-reckoned pose, tied to the previous LISO state by a BetweenFactor
- * whose sigma grows with the gap, and the submap restarts from it alone.
+ * whose sigma grows with the gap, and the submap restarts from it alone. If another plugin has made
+ * states since the last match, the scan is dead-reckoned from the newest of those instead, and tied to it.
  *
  * Threading:
  * - LiDAR callback: GICP matching, writes lock-free poses, caches factors.
@@ -155,12 +158,25 @@ private:
    */
   Motion predictMotion(double t0, double t1, double speed) const;
 
+  /// The newest state in the graph, when another plugin made it: where LISO starts over from.
+  struct GraphState
+  {
+    gtsam::Key key;
+    double stamp;
+    gtsam::Pose3 pose;
+    double speed;  ///< forward (m/s), from the state at least kGraphSpeedInterval before it
+  };
+
+  /// @brief SLAM thread: the newest state if another plugin made it, with its optimized pose.
+  std::optional<GraphState> newestGraphState(const gtsam::Values & optimized_values) const;
+
   /**
    * @brief Start over from a scan that did not match after a gap (see reacquire.gap).
    *
-   * The scan is cached as a new state at the dead-reckoned pose, with a BetweenFactor to the previous
-   * LISO state whose sigma grows with the gap. Scans are skipped until that state is optimized and
-   * the submap is rebuilt from it alone.
+   * The scan is cached as a new state at the dead-reckoned pose, with a BetweenFactor whose sigma grows
+   * with the gap: from `from` if it is set, otherwise from the previous LISO state. Scans are skipped
+   * until that state is optimized and the submap is rebuilt from it alone.
+   * @param gap Seconds since `from`, or since the last match.
    */
   void reacquire(
     const small_gicp::PointCloud::Ptr & scan,
@@ -168,7 +184,8 @@ private:
     double scan_time,
     const gtsam::Pose3 & pose,
     double speed,
-    double gap);
+    double gap,
+    const std::optional<GraphState> & from);
 
   /**
    * @brief Rebuild the submap from recent keyframes (SLAM mode) and install it.
@@ -219,6 +236,8 @@ private:
   small_gicp::PointCloud::Ptr cached_submap_;
   std::shared_ptr<small_gicp::KdTree<small_gicp::PointCloud>> cached_submap_tree_;
   mutable std::shared_mutex submap_mtx_;
+  std::optional<GraphState> graph_state_;  ///< guarded by submap_mtx_: in the same map frame as the submap
+  std::optional<GraphState> next_graph_state_;  ///< SLAM thread: goes in with the next installSubmap()
 
   // ---- Cached GICP result for produceFactor ----
   small_gicp::RegistrationResult cached_result_;
@@ -291,6 +310,8 @@ private:
   // ---- Re-acquiring after a gap (reacquire.gap > 0) ----
   bool cached_reacquire_ = false;  ///< guarded by result_mtx_: the cached result is a re-acquired scan
   gtsam::SharedNoiseModel reacquire_noise_;  ///< guarded by result_mtx_: its BetweenFactor's noise
+  /// Guarded by result_mtx_: another plugin's state the re-acquired one starts from, and the motion since.
+  std::optional<std::pair<gtsam::Key, gtsam::Pose3>> reacquire_from_;
   std::atomic<bool> reacquire_pending_{false};  ///< until its state is optimized and the submap rebuilt
   gtsam::Key reacquire_key_ = 0;  ///< SLAM thread: that state
   std::uint64_t segment_start_index_ = 0;  ///< SLAM thread: submaps only use states from this index on
