@@ -22,6 +22,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -35,6 +36,32 @@
 
 #include "eidos/map/map_manager.hpp"
 #include "eidos/plugins/factors/imu_factor.hpp"
+
+namespace eidos
+{
+
+/// Samples without a subscription.
+struct ImuFactorTestPeer
+{
+  ImuFactor & factor;
+
+  void imu(const sensor_msgs::msg::Imu::SharedPtr & msg)
+  {
+    factor.imuCallback(msg);
+  }
+
+  std::size_t samples() const
+  {
+    return factor.buffer_.size();
+  }
+
+  double bufferMegabytes() const
+  {
+    return static_cast<double>(factor.buffer_.size() * sizeof(ImuFactor::Sample)) / 1e6;
+  }
+};
+
+}  // namespace eidos
 
 namespace
 {
@@ -156,6 +183,61 @@ TEST_F(ImuOptions, MaxBufferLimitsTheTimeBetweenTwoStates)
   samples(6.0);
   EXPECT_TRUE(between(4.5, 5.5));
   EXPECT_THROW(start({{"imu.max_buffer", 1}}), std::invalid_argument);
+}
+
+TEST_F(ImuOptions, TheDefaultBufferBridges300SecondsAt400Hz)
+{
+  // As long as LISO's own buffer: without LISO's link across a long gap this factor is all that holds the new state
+  constexpr double kFast = 400.0;
+  for (const double gap : {299.0, 302.0}) {
+    start({});
+    eidos::ImuFactorTestPeer peer{*plugin_};
+    auto msg = std::make_shared<sensor_msgs::msg::Imu>();
+    msg->linear_acceleration.z = 9.80511;
+    msg->orientation.w = 1.0;
+    for (int i = 0; i <= (2.0 + gap) * kFast; ++i) {
+      msg->header.stamp = rclcpp::Time(static_cast<int64_t>(std::llround((kStart + i / kFast) * 1e9)));
+      peer.imu(msg);
+      if (i == 2 * static_cast<int>(kFast)) {
+        ASSERT_TRUE(plugin_->isReady());
+        plugin_->onTrackingBegin(gtsam::Pose3());
+        plugin_->latchFactor(gtsam::Symbol('x', 0), kStart + 2.0);
+      }
+    }
+    const double megabytes = peer.bufferMegabytes();
+    const auto before = std::chrono::steady_clock::now();
+    result_ = plugin_->latchFactor(gtsam::Symbol('x', 1), kStart + 2.0 + gap);
+    const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - before;
+    bool bridged = false;
+    for (const auto & f : result_.factors) {
+      bridged |= dynamic_cast<const gtsam::CombinedImuFactor *>(f.get()) != nullptr;
+    }
+    std::cout << gap << " s: " << megabytes << " MB of samples, factor in " << took.count() << " ms\n";
+    EXPECT_EQ(bridged, gap < 300.0);
+  }
+}
+
+TEST_F(ImuOptions, SamplesThatArriveDuringALongFactorAreNotLost)
+{
+  // Building the factor over a long outage takes up to 0.26 s, and samples wait for it in the subscription
+  start({});
+  auto pub = node_->create_publisher<sensor_msgs::msg::Imu>("/imu", rclcpp::SensorDataQoS().keep_last(200));
+  pub->on_activate();
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (pub->get_subscription_count() == 0 && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  constexpr std::size_t kSamples = 120;  // 0.3 s at 400 Hz
+  for (std::size_t i = 0; i < kSamples; ++i) {
+    sensor_msgs::msg::Imu msg;
+    msg.header.stamp = rclcpp::Time(static_cast<int64_t>(std::llround((kStart + i / 400.0) * 1e9)));
+    pub->publish(msg);
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node_->get_node_base_interface());
+  for (std::size_t i = 0; i < 2 * kSamples; ++i) executor.spin_once(std::chrono::milliseconds(2));
+  EXPECT_EQ(eidos::ImuFactorTestPeer{*plugin_}.samples(), kSamples);
 }
 
 }  // namespace

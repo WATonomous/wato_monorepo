@@ -44,7 +44,10 @@ namespace
 // Tie of a state that no factor constrains (tieFloatingStates). It only has to remove the freedom, so its
 // sigmas are far above any sensor's (a camera or LiDAR step: below 0.5 m and 0.01 rad) and cover a guess that
 // is wrong by the whole motion since the latest state at road speed.
-constexpr double kTieRotationSigma = 1.0;  // rad
+constexpr double kTieYawSigma = 1.0;  // rad
+// Roll and pitch come from gravity and the gyro and hardly change on a road. Nothing else may hold them (GNSS
+// positions on a straight road do not hold roll), so they are tighter, but still cover a slope.
+constexpr double kTieTiltSigma = 0.1;  // rad
 constexpr double kTieTranslationSigma = 10.0;  // m
 constexpr double kTieTranslationSigmaPerSec = 30.0;  // m per second between the two states
 
@@ -594,14 +597,13 @@ void EidosNode::tieFloatingStates(
       ns.key,
       ref_pose.between(pose),
       gtsam::noiseModel::Diagonal::Sigmas(
-        (gtsam::Vector6() << gtsam::Vector3::Constant(kTieRotationSigma), gtsam::Vector3::Constant(sigma))
-          .finished())));
+        (gtsam::Vector6() << kTieTiltSigma, kTieTiltSigma, kTieYawSigma, gtsam::Vector3::Constant(sigma)).finished())));
     owners.push_back("loose_tie");
     ++loose_ties_;
     RCLCPP_WARN(
       get_logger(),
       "[LOOSE TIE] #%zu: no factor constrains the pose of state %s of %s at %.3f (%zu state(s) linked only to each "
-      "other); tied to the latest state %s (%+.3f s) with %.1f m, %.1f rad, pose %s",
+      "other); tied to the latest state %s (%+.3f s) with %.1f m, %.1f rad roll and pitch, %.1f rad yaw, pose %s",
       loose_ties_,
       gtsam::DefaultKeyFormatter(ns.key).c_str(),
       ns.owner.c_str(),
@@ -610,7 +612,8 @@ void EidosNode::tieFloatingStates(
       gtsam::DefaultKeyFormatter(ref).c_str(),
       dt,
       sigma,
-      kTieRotationSigma,
+      kTieTiltSigma,
+      kTieYawSigma,
       interpolated   ? "interpolated between its neighbours"
       : ns.predicted ? "from its initial value"
                      : "from the last motion");

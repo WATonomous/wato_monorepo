@@ -31,6 +31,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
@@ -348,6 +349,7 @@ struct Restart
   std::size_t links = 0;  ///< pose links that LISO gave the new state
   std::size_t imu_factors = 0;  ///< that reach it
   std::size_t ties = 0;  ///< by the SLAM loop, in the whole run
+  double worst_tilt = 0.0;  ///< rad, roll and pitch of LISO's states after the outage
   double imu_seconds = 0.0;  ///< of IMU samples kept once the scans match again
 };
 
@@ -389,7 +391,7 @@ public:
   std::size_t count = 0;
 };
 
-/// GNSS: a position (1 m) with every state, no orientation.
+/// GNSS: a position (1 m, `noise`: its error) with every state, no orientation.
 class PositionOnly : public FactorPlugin
 {
 public:
@@ -414,15 +416,20 @@ public:
     const double t = timestamp - kStart;
     const gtsam::Point3 at = t <= kOutage + 0.01 ? gtsam::Point3(kSpeed * t, 0, 0)
                                                  : after_.transformFrom(gtsam::Point3(speed * (t - end), 0, 0));
+    std::normal_distribution<double> error(0.0, noise);
+    const gtsam::Point3 off(error(random_), error(random_), error(random_));
     result.factors.push_back(
-      gtsam::make_shared<gtsam::GPSFactor>(key, at, gtsam::noiseModel::Isotropic::Sigma(3, 1.0)));
+      gtsam::make_shared<gtsam::GPSFactor>(key, at + off, gtsam::noiseModel::Isotropic::Sigma(3, 1.0)));
     return result;
   }
+
+  double noise = 1e-9;  ///< m
 
   double end = 0.0;  ///< of the outage
   double speed = 0.0;  ///< after it
 
 private:
+  std::mt19937 random_{3};
   const gtsam::Pose3 & after_;
 };
 
@@ -481,7 +488,9 @@ Restart restartAfter(
   const std::function<Motion(double)> & drive,
   ImuPlugin with_imu = ImuPlugin::kNone,
   bool gnss = false,
-  double camera_until = 0.0)
+  double camera_until = 0.0,
+  double gnss_noise = 0.0,
+  double after = 0.4)
 {
   rclcpp::NodeOptions options;
   options.append_parameter_override("liso_factor.lidar_frame", "lidar");
@@ -525,6 +534,7 @@ Restart restartAfter(
     peer.plugins().push_back(imu_factor);
   }
   auto position = std::make_shared<PositionOnly>(out.truth);
+  if (gnss_noise > 0.0) position->noise = gnss_noise;
   if (gnss) peer.plugins().push_back(position);
   gtsam::Pose3 at;  // the car in the outage
   if (camera_until > 0.0) peer.plugins().push_back(std::make_shared<ShortCamera>(at, camera_until));
@@ -595,12 +605,17 @@ Restart restartAfter(
     out.links = liso->links;
     out.imu_factors = imu_factor->count;
   }
-  for (int i = 1; i <= 4; ++i) {
+  for (int i = 1; i <= std::lround(after * 10.0); ++i) {
     imu(end + 0.1 * i, {});
     peek.scan(scanFrom(speed * 0.1 * i, kStart + end + 0.1 * i));
     peer.tick(kStart + end + 0.1 * i);
   }
-  imu(end + 0.5, {});
+  imu(end + after + 0.1, {});
+  for (const auto key : peer.map().getKeyList()) {
+    if (peer.map().getKeyPoses6D()->points[peer.map().getCloudIndex(key)].time < kStart + end - 0.05) continue;
+    const auto rotation = peer.graph().getPose(key).rotation();
+    out.worst_tilt = std::max(out.worst_tilt, std::hypot(rotation.roll(), rotation.pitch()));
+  }
   out.imu_seconds = peek.imuSeconds();
   out.ties = peer.ties();
   liso->deactivate();
@@ -775,6 +790,16 @@ TEST_F(LisoSubmap, ACameraThatDiedEarlyInTheOutageGetsNoLink)
   ASSERT_EQ(alive.reacquisitions, 1u);
   EXPECT_EQ(alive.links, 1u);
   EXPECT_LT(positionError(alive), 2.0);
+}
+
+TEST_F(LisoSubmap, WithGnssAloneTheTieKeepsTheCarLevel)
+{
+  // On a straight road GNSS positions do not hold roll. Without an ImuFactor only the tie does.
+  const auto out = restartAfter(6.0, [](double) { return Motion{}; }, ImuPlugin::kNone, true, 0.0, 1.4, 15.0);
+  std::cout << "worst roll and pitch " << out.worst_tilt * 180.0 / M_PI << " deg\n";
+  EXPECT_EQ(out.links, 0u);
+  EXPECT_EQ(out.ties, 1u);
+  EXPECT_LT(out.worst_tilt, 5.0 * M_PI / 180.0);
 }
 
 /// LISO alone at 10 m/s, turning by kYawRate for the gyro (the scans do not show it), IMU samples at 100 Hz.

@@ -141,7 +141,10 @@ void ImuFactor::onInitialize()
   rclcpp::SubscriptionOptions sub_opts;
   sub_opts.callback_group = callback_group_;
   imu_sub_ = node_->create_subscription<sensor_msgs::msg::Imu>(
-    imu_topic_, rclcpp::SensorDataQoS(), std::bind(&ImuFactor::imuCallback, this, std::placeholders::_1), sub_opts);
+    imu_topic_,
+    rclcpp::SensorDataQoS().keep_last(kImuQueue),
+    std::bind(&ImuFactor::imuCallback, this, std::placeholders::_1),
+    sub_opts);
 
   odom_pub_ = node_->create_publisher<nav_msgs::msg::Odometry>(odom_topic, 10);
 
