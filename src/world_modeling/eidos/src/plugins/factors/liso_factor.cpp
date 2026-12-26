@@ -52,6 +52,7 @@ constexpr double kFreeTranslationSigma = 1.0e4;
 // IMU factor knows the motion better than LISO's dead-reckoning, which would pull against it; without an IMU factor the
 // SLAM loop ties the state loosely. Up to this the link's heading is still tight enough to help GNSS without an IMU factor.
 constexpr double kMaxLinkedGap = 5.0;
+constexpr double kClockJump = 1.0;  // s; an IMU sample this much older than the newest: the recording started again
 constexpr double kMaxImuStep = 0.5;  // s; a longer gap between IMU samples is crossed at zero rates
 constexpr double kMaxTwistDt = 1.0;
 // Forward speed filter over the match-vs-guess error (s). With the accelerometer following speed
@@ -233,6 +234,12 @@ void LisoFactor::onTrackingBegin(const gtsam::Pose3 & initial_pose)
   has_last_factor_ = false;
   has_prev_liso_ = false;
   unoptimized_.clear();
+  {
+    // The recording may have started again: its stamps can be older than all of these
+    std::lock_guard lock(imu_mtx_);
+    imu_buffer_.clear();
+    last_match_time_ = 0.0;
+  }
   forward_speed_ = 0.0;
   has_forward_speed_ = false;
   {
@@ -858,10 +865,12 @@ void LisoFactor::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
   const Eigen::Vector3d accel_imu(msg->linear_acceleration.x, msg->linear_acceleration.y, msg->linear_acceleration.z);
   {
     std::lock_guard lock(imu_mtx_);
+    if (!imu_buffer_.empty() && current_time < imu_buffer_.back().t - kClockJump) imu_buffer_.clear();
     if (imu_buffer_.empty() || current_time > imu_buffer_.back().t) {
       imu_buffer_.push_back({current_time, R_base_imu_ * gyro_imu, (R_base_imu_ * accel_imu).x()});
       const double keep_from = std::max(last_match_time_.load(), current_time - kImuBufferSeconds);
-      while (imu_buffer_.front().t < keep_from) imu_buffer_.pop_front();
+      // A sample can be older than the last match (a late IMU, or a burst after a stall): the newest one stays
+      while (imu_buffer_.size() > 1 && imu_buffer_.front().t < keep_from) imu_buffer_.pop_front();
     }
   }
 
