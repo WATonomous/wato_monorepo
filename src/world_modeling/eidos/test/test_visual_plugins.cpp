@@ -1148,6 +1148,12 @@ TEST_F(TakeOver, AtSpeedTheFirstLookIsShortEnoughToMatch)
   EXPECT_LT(made.front().made - last_other_, 1.5);
   EXPECT_GE((made.front().stamp - last_other_) * speed_, 9.0);
   EXPECT_LT(linkSigma(made.front()), 5.0);  // measured, not a loose link
+  // The first look aims a little past the distance: just short of it, it would have to be repeated
+  double first_look = 0.0;
+  for (const auto & [from, to] : asked()) {
+    if (first_look == 0.0 && std::abs(from - last_other_) < 0.03 && to > last_other_ + 0.3) first_look = to - from;
+  }
+  EXPECT_GT(first_look * speed_, 10.45);
   expectAllHeld();
 }
 
@@ -1205,6 +1211,25 @@ TEST_F(TakeOver, NotOnNoiseAfterALongBadStretchAtStandstill)
   EXPECT_TRUE(own(0.0).empty());
 }
 
+TEST_F(TakeOver, NotOnOneStretchedLookAtStandstill)
+{
+  // LISO makes no states while the car is parked. The motion of the first look that works is held over the whole time
+  // since the last one that did, and 0.3 m of noise then became 6 m or more.
+  begin(0.0, 1e9);
+  model_->latency = 0.02;
+  model_->set([](auto & r) { r.cameras = 1; });
+  drive(20.0, false);
+  park(0.3, 0.05);
+  drive(3.0, false);
+  EXPECT_TRUE(own(0.0).empty());
+  // Real motion is still seen after such a stretch: 4 m a look
+  model_->set([](auto & r) { r.cameras = 1; });
+  drive(6.0, false);
+  park(4.0, 0.1);
+  drive(3.0, false);
+  EXPECT_FALSE(own(0.0).empty());
+}
+
 TEST_F(TakeOver, AStopJustShortOfTheDistanceIsNotLookedAtAllTheTime)
 {
   begin(0.0, 1e9);
@@ -1221,7 +1246,10 @@ TEST_F(TakeOver, OneFailedCallKeepsTheAnchor)
 {
   begin(8.0, 1e9);
   model_->set([](auto & r) { r.success = false; });
+  model_->latency = 0.02;
+  const int before = model_->requests;
   drive(1.0, false);
+  EXPECT_LE(model_->requests - before, 3);  // a server that fails is not asked at every image
   model_->set([](auto & r) { r.success = true; });
   drive(2.0, false);
   const auto made = own(0.0);

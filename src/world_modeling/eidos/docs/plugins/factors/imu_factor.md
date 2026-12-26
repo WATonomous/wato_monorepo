@@ -109,5 +109,5 @@ When two plugins create states, some of them are only milliseconds apart. The in
 
 ## Notes
 
-- Buffers up to 5000 IMU samples (40 s at 125 Hz). States may be created up to that long after their time, e.g. by `MultiViewOdometryFactor`, which creates a state once its camera measurement is back. States further apart start a new chain (see above).
+- Buffers up to `max_buffer` IMU samples. States may be created up to that long after their time, e.g. by `MultiViewOdometryFactor`, which creates a state once its camera measurement is back. States further apart start a new chain (see above).
 - A state that is not later than the previous one, or has no IMU data since it, gets no IMU factor and no velocity or bias; the next IMU factor then spans from the previous state with one.

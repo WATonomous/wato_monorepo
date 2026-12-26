@@ -62,6 +62,9 @@ constexpr double kGiveUpSec = 10.0;
 /// A new anchor is looked for after this many failed looks in a row from one this old (s of data time).
 constexpr std::size_t kNewAnchorLooks = 3;
 constexpr double kNewAnchorAgeSec = 2.0;
+/// The speed after a gap counts as travel over at most this much of it (s): over a long one the noise of a single look
+/// at a parked vehicle would become a long way. Taking over from there needs 2 m/s with the default fallback_distance.
+constexpr double kMaxCountedGapSec = 5.0;
 /// Sigmas of the link to a new anchor. Its motion is the speed after the gap held over all of it.
 constexpr double kLooseRotationSigma = 1.0;  // rad
 constexpr double kLooseTranslationSigma = 10.0;  // m
@@ -623,15 +626,17 @@ std::optional<MultiViewOdometryFactor::Keyframe> MultiViewOdometryFactor::tryCan
   const double gap = candidate_->stamp - (reached_ ? reached_->stamp : anchor_->stamp);
   const gtsam::Pose3 reached = reached_ ? reached_->motion : gtsam::Pose3();
   const gtsam::Point3 step = estimate->a_from_b.translation();
+  const auto held = [&](double seconds) {
+    return reached * gtsam::Pose3(gtsam::Rot3(), step * (seconds / (frames->stamp - candidate_->stamp)));
+  };
   Keyframe keyframe;
   keyframe.frames = *candidate_;
   keyframe.reject = "new anchor";
-  keyframe.loose = LooseLink{
-    reached * gtsam::Pose3(gtsam::Rot3(), step * (gap / (frames->stamp - candidate_->stamp))),
-    kLooseTranslationSigma + kLooseTranslationSigmaPerSec * gap};
+  keyframe.loose = LooseLink{held(gap), kLooseTranslationSigma + kLooseTranslationSigmaPerSec * gap};
   // A step the cameras disagree about by as much as its length does not show that the vehicle moves
   const bool moves = step.norm() > estimate->trans_spread;
-  keyframe.loose->travelled = (moves ? keyframe.loose->motion * estimate->a_from_b : reached).translation().norm();
+  keyframe.loose->travelled =
+    (moves ? held(std::min(gap, kMaxCountedGapSec)) * estimate->a_from_b : reached).translation().norm();
   return keyframe;
 }
 
