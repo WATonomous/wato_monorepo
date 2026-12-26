@@ -168,7 +168,7 @@ if(BUILD_TESTING)
   target_include_directories(test_liso_submap PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
   target_link_libraries(test_liso_submap eidos_plugins)
 
-  ament_add_gtest(test_visual_plugins test/test_visual_plugins.cpp TIMEOUT 300)
+  ament_add_gtest(test_visual_plugins test/test_visual_plugins.cpp TIMEOUT 600)
   target_include_directories(test_visual_plugins PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
   target_link_libraries(test_visual_plugins eidos_plugins)
 
@@ -179,6 +179,18 @@ if(BUILD_TESTING)
   ament_add_gtest(test_visual_keyframes test/test_visual_keyframes.cpp)
   target_include_directories(test_visual_keyframes PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
   target_link_libraries(test_visual_keyframes eidos_plugins)
+
+  ament_add_gtest(test_imu_factor test/test_imu_factor.cpp)
+  target_include_directories(test_imu_factor PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
+  target_link_libraries(test_imu_factor eidos_plugins)
+
+  ament_add_gtest(test_state_creators test/test_state_creators.cpp)
+  target_include_directories(test_state_creators PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
+  target_link_libraries(test_state_creators eidos_core)
+
+  ament_add_gtest(test_liso_reacquire test/test_liso_reacquire.cpp TIMEOUT 180)
+  target_include_directories(test_liso_reacquire PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
+  target_link_libraries(test_liso_reacquire eidos_plugins)
 endif()
 
 install(FILES

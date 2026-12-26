@@ -109,6 +109,8 @@ public:
   static gtsam::Key biasKey(gtsam::Key state);
 
 private:
+  friend struct ImuFactorTestPeer;  ///< the tests that feed samples directly
+
   struct Sample
   {
     double t;
@@ -197,7 +199,8 @@ private:
   std::atomic<bool> active_{false};
   std::atomic<bool> add_factors_{true};
 
-  static constexpr size_t kMaxImuBuffer = 5000;
+  double min_position_sigma_ = 0.0;  ///< m, added to every IMU factor's position noise (see the docs)
+  int max_buffer_ = 5000;  ///< IMU samples kept; must cover the longest time between two states
   static constexpr double kMaxImuDt = 0.1;
 };
 

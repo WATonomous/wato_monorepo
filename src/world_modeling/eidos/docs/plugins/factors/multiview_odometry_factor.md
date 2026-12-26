@@ -14,7 +14,7 @@ This is an **experiment**: MapAnything's odometry is about 5–7 % per step, aga
    - the first one as soon as tracking begins;
    - then the first time the GPS (`gps_topic`) shows `keyframe_distance` of travel since the previous keyframe, or `keyframe_max_interval` after it, whichever comes first.
 
-   The GPS only times the keyframes; it does not enter this plugin's factors. A keyframe is skipped if a camera has no image within `frame_tolerance` of it; the next frame is tried.
+   The GPS only times the keyframes; it does not enter this plugin's factors. With `keyframe_trigger: camera` no GPS is read: the speed of the last accepted measurement predicts when `keyframe_distance` is covered. A keyframe is skipped if a camera has no image within `frame_tolerance` of it; the next frame is tried.
 2. **Measure.** The pose service returns the rig's motion from the previous keyframe's images to the new one's, and with `cloud.enabled` the new keyframe's points in the rig frame (one per `cloud.voxel`, up to `cloud.max_range` from their camera). One request takes about 0.7 s for two sets of 8 images on an RTX 4090, 3.5 s with the points.
 3. **Check.** A measurement is rejected when fewer than `min_cameras` cameras contributed, or when they disagree by more than `max_trans_spread` / `max_rot_spread`.
 4. **Create.** `produceFactor()` creates the state at the images' time with:
@@ -46,7 +46,7 @@ A measurement that failed or was rejected adds no factor:
 - with `create_without_measurement: true`, the state is still created, and other plugins (e.g. `ImuFactor`) must constrain it;
 - otherwise the keyframe is dropped and the next one is measured from the previous keyframe.
 
-**A new anchor.** The images of two keyframes get harder to match the further apart they are. After 3 failed measurements in a row from a previous keyframe at least 2 s old, the plugin therefore measures between newer images. Once that works, the older of the two becomes a state, and the chain goes on from there. Nothing measured the motion over the gap, so that state only gets a loose link to the previous one: the speed after the gap held over all of it, with 1 rad and 10 m plus 30 m per second as sigmas. Without other sensors the map is only roughly right across such a gap. While nothing can be measured, no state is made. This also applies to own keyframes in latch mode, and not with `create_without_measurement`, where every keyframe becomes a state anyway.
+**A new anchor.** The images of two keyframes get harder to match the further apart they are. After 3 failed measurements in a row from a previous keyframe at least 2 s old, the plugin therefore measures between newer images. Once that works, the older of the two becomes a state, and the chain goes on from there. Nothing measured the motion over the gap, so that state only gets a loose link to the previous one: the speed after the gap held over all of it, with 1 rad and 10 m plus 30 m per second as sigmas. Without other sensors the map is only roughly right across such a gap. While nothing can be measured, no state is made. This also applies to own keyframes in latch mode, and not with `create_without_measurement`, where every keyframe becomes a state anyway. With `keyframe_trigger: camera` in latch mode, taking over from another plugin always needs a measurement, so there it applies with `create_without_measurement` too. It then starts after the first measurement that is rejected (a failed service call does not count), whatever the age of the previous state, and makes a state once the travel reaches `fallback_distance`: the last measurement from that state that worked, plus the speed after it. A step no longer than the disagreement between the cameras counts as standing still. With one camera there is no such disagreement, and this check does nothing.
 
 **Slower than the keyframes.** When a due keyframe is more than `max_lag` behind the newest images, the plugin skips to those and warns with the lag, so states are at most about `max_lag` plus two measurements old. In latch mode it skips to the newest waiting state once the waiting states span more than `max_lag`; the measurement then goes across the skipped states, which keep the factors of the plugin that made them. A shorter lag, e.g. after one slow answer, is caught up without skipping. If the warning keeps coming, use fewer cameras, a faster server or a larger `keyframe_distance`.
 
@@ -57,7 +57,7 @@ With `add_factors: false` (shadow mode) every keyframe becomes a state without a
 - **Another plugin creates states too** (e.g. `LisoFactor`): that plugin tracks alone, and the camera joins when the service is up.
 - **The service disappears later:** states go on without measurements if `create_without_measurement` or shadow mode allows it, otherwise no camera states are made meanwhile. Measuring starts again when it is back.
 
-**Create mode next to another creating plugin is not safe yet.** Keyframes of two plugins reach the graph out of time order, and the camera's first one has no factor of its own; eidos can then stop with an `IndeterminantLinearSystemException`. Use latch mode next to `LisoFactor`.
+**Create mode next to another creating plugin** (e.g. `LisoFactor`) needs `ImuFactor`, `state_reorder_delay` above the usual time from an image to its measured keyframe, so that states enter the graph in time order (a model slower than the keyframes makes that up to `max_lag` plus two measurements), and `imu_factor.min_position_sigma: 0.001`, because states of two plugins can be less than a millisecond apart. A state that still comes too late and has no measurement, such as the camera's first one, gets a loose tie to the latest state (see the eidos README). Our replays used 0.5 s.
 
 An answer that is not a finite pose counts as failed.
 
@@ -82,7 +82,9 @@ With `mode: latch` the keyframes are the states another plugin creates, e.g. `Li
 
 An own keyframe is measured before it becomes a state. If another plugin created a newer state while it was being measured, the SLAM loop drops it, and that state is measured instead, so states stay in time order. With `create_without_measurement`, an own keyframe whose measurement failed is still created; `ImuFactor` must then constrain it.
 
-While parked, LISO creates no states but the GPS shows no travel either, so the plugin adds nothing. Without a `gps_topic` it never creates states.
+Own keyframes do not work with `state_reorder_delay` above 0, and the plugin refuses that combination at start-up. It learns of a state when the state enters the graph, so during the delay it would take over from a healthy LISO and not hand back. Set `state_reorder_delay` or `fallback_distance` to 0.
+
+While parked, LISO creates no states but the GPS shows no travel either, so the plugin adds nothing. Without a `gps_topic` it never creates states, unless `keyframe_trigger` is `camera`: then it measures the motion since the last state when the last measured speed makes `fallback_distance` (and a tenth more), but not within 0.5 s and at least once every `keyframe_max_interval`, and makes a keyframe once the measured motion reaches `fallback_distance`. LISO must therefore make its states well within that time. Every rejected look is logged with its reason, length and the disagreement between the cameras.
 
 **Lidar outages.** The camera worker waits for the lidar to fire past each image's time only while the lidar keeps up; a lidar more than 0.5 s behind the images is taken to be out. Images then go without depth instead of holding up every measurement for 2 s.
 
@@ -95,7 +97,7 @@ On the July 7 2026 drive, see `tools/eidos_regression/README.md` for the configu
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `mode` | string | `"create"` | `create`: the plugin makes the keyframes. `latch`: camera factors between other plugins' states, own keyframes only while there are none (see Latch mode). |
-| `fallback_distance` | double | `10.0` | Latch mode: GPS travel without any new state before the plugin makes keyframes itself (m). `0`: never. With LISO making one every 5 m, 10 m means two are missing. |
+| `fallback_distance` | double | `10.0` | Latch mode: GPS travel without any new state before the plugin makes keyframes itself (m). `0`: never. With LISO making one every 5 m, 10 m means two are missing. Needs `state_reorder_delay: 0`. |
 | `max_frame_wait` | double | `0.5` | Latch mode: a camera silent this long (s) after a state no longer delays measuring it. |
 | `cameras` | string[] | `[]` | Camera names. A keyframe's time is its first camera's image stamp. |
 | `image_topic` | string | `"/{camera}/image_rect_compressed"` | `sensor_msgs/CompressedImage` per camera; `header.frame_id` must be the camera's optical frame. |
@@ -106,10 +108,11 @@ On the July 7 2026 drive, see `tools/eidos_regression/README.md` for the configu
 | `send_image_refs` | bool | `false` | Send camera + stamp only, and the images only if the server answers `need_images`. Needs the C++ map_anything node with live frames (`ros2 launch map_anything map_anything.launch.yaml container:=perception_container`); saves the JPEG transfer and decode (about 50 ms per request). |
 | `time_offset` | double | `0.0` | An image was taken at its stamp + this (s). States are created at that time, and lidar depth is moved to it. |
 | `gps_topic` | string | `"/novatel/oem7/fix"` | `sensor_msgs/NavSatFix` timing the keyframes. Empty: by time only. |
+| `keyframe_trigger` | string | `"gps"` | What tells the distance travelled: `gps` (`gps_topic`), or `camera`, the plugin's own measurements (`gps_topic` is then not read; needs `keyframe_max_interval`). |
 | `keyframe_distance` | double | `5.0` | GPS travel between keyframes (m); in latch mode, between own keyframes. |
 | `keyframe_max_interval` | double | `1.0` | Longest time between keyframes (s), e.g. when stopped; in latch mode, between own keyframes. `0`: none (needs `gps_topic`). |
 | `add_factors` | bool | `true` | `false` = shadow mode: create the states, measure and publish, add no factors. |
-| `create_without_measurement` | bool | `false` | Create the state when its measurement failed or was rejected. Only safe if another plugin constrains every state. |
+| `create_without_measurement` | bool | `false` | Create the state when its measurement failed or was rejected. Another plugin should constrain every state; one that none does gets a loose tie to the latest state (see the eidos README). |
 | `cloud.enabled` | bool | `true` | Ask for and store each keyframe's dense points. |
 | `cloud.voxel` | double | `0.2` | One point per voxel of this size (m). |
 | `cloud.max_range` | double | `40.0` | Drop points farther than this from their camera (m). |
