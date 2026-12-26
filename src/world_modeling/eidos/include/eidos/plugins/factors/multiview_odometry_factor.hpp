@@ -142,14 +142,15 @@ private:
   {
     gtsam::Pose3 motion;
     double sigma = 0.0;  ///< m
-    double travelled = 0.0;  ///< m from the anchor to the newest images; a step within its noise does not count
   };
 
-  /// Latch mode, keyframe_trigger camera: the last look from the anchor that worked but was too short for a state.
+  /// Latch mode, keyframe_trigger camera: how far the looks have followed the vehicle without making a state.
   struct Reached
   {
     double stamp = 0.0;
     gtsam::Pose3 motion;  ///< since the anchor
+    gtsam::Pose3 travelled;  ///< the same, with only kMaxCountedGapSec of each stretch that no look covers
+    double unseen = 0.0;  ///< s since the anchor that no look covers
   };
 
   /// A keyframe that has been measured and waits to become a state.
@@ -259,9 +260,11 @@ private:
    * If it can be measured, the candidate becomes a keyframe with a LooseLink to the anchor, otherwise the newer images
    * become the candidate. So no state is made while nothing can be measured.
    * @param not_before As for nextKeyframeTime().
+   * @param distance Travel since the anchor (m) that the new keyframe needs. Short of it, the next look goes on from the
+   *   newer images if the vehicle moves and the anchor is too far back, so slow driving adds up; else from the anchor.
    * @return The new keyframe, or nullopt.
    */
-  std::optional<Keyframe> tryCandidate(double & not_before);
+  std::optional<Keyframe> tryCandidate(double & not_before, double distance);
 
   /// @brief Forget the candidate and all looks from the anchor: there is a new one.
   void clearCandidate();

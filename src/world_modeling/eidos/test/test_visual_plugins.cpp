@@ -133,6 +133,7 @@ public:
           response.relative_pose.position.x = speed * (b - a);
           if (speed * (b - a) > range) response.cameras = 1;
         }
+        if (alternate && requests % 2 == 0) response.relative_pose.position.x *= -1.0;
         if (latency > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(latency));
         pose_->send_response(*id, response);
       });
@@ -161,6 +162,7 @@ public:
   rclcpp::Node::SharedPtr node_;
   std::atomic<bool> silent{false};
   std::atomic<int> requests{0};
+  std::atomic<bool> alternate{false};  ///< every second motion points backwards
   std::atomic<double> speed{0.0};  ///< m/s; 0: always the same `answer`
   std::atomic<double> range{1e9};  ///< m
   std::atomic<double> latency{0.0};  ///< s
@@ -1110,7 +1112,7 @@ TEST_F(Drive, AParkedVehicleGetsNoStatesAfterFailedLooks)
 class TakeOver : public Drive
 {
 protected:
-  void begin(double speed, double range)
+  void begin(double speed, double range, double distance = 10.0)
   {
     range_ = range;
     start(
@@ -1118,7 +1120,7 @@ protected:
       speed,
       {{"mv.keyframe_trigger", std::string("camera")},
        {"mv.keyframe_max_interval", 1.0},
-       {"mv.fallback_distance", 10.0}});
+       {"mv.fallback_distance", distance}});
     model_->latency = 0.15;
     drive(2.0, true);
     ASSERT_TRUE(own(0.0).empty());
@@ -1228,6 +1230,52 @@ TEST_F(TakeOver, NotOnOneStretchedLookAtStandstill)
   park(4.0, 0.1);
   drive(3.0, false);
   EXPECT_FALSE(own(0.0).empty());
+}
+
+TEST_F(TakeOver, SlowDrivingAddsUpAfterALongBadStretch)
+{
+  // At 1.5 m/s the anchor is out of reach after the bad stretch, and no single step is long enough: they add up.
+  begin(1.5, 0.0);
+  drive(8.0, false);
+  EXPECT_TRUE(own(0.0).empty());
+  model_->range = 8.0;
+  const double works = now_;
+  drive(6.0, false);
+  const auto made = own(0.0);
+  ASSERT_FALSE(made.empty());
+  std::cout << "first state made " << made.front().made - works << " s after the looks work again\n";
+  EXPECT_LT(made.front().made - works, 5.0);
+  EXPECT_GT(linkSigma(made.front()), 200.0);  // the 8 s nobody saw stay in the link
+  expectAllHeld();
+}
+
+TEST_F(TakeOver, NotOnTheDriftOfManyLooksAtStandstill)
+{
+  // Looks at a standing car drift, always the same way: by up to 0.05 m in the recorded data. Here it is three times as
+  // much, and a shorter distance, to keep the test short.
+  begin(0.0, 1e9, 2.0);
+  model_->latency = 0.02;
+  park(0.0, 0.0);
+  drive(1.0, true);  // the last measured speed is that of a standing car
+  model_->set([](auto & r) { r.cameras = 1; });
+  drive(8.0, false);
+  park(0.15, 0.0);
+  drive(16.0, false);
+  EXPECT_TRUE(own(0.0).empty());
+}
+
+TEST_F(TakeOver, NotOnNoiseBackAndForthAtStandstill)
+{
+  begin(0.0, 1e9, 5.0);
+  model_->latency = 0.02;
+  park(0.0, 0.0);
+  drive(1.0, true);  // the last measured speed is that of a standing car
+  model_->set([](auto & r) { r.cameras = 1; });
+  drive(8.0, false);
+  park(0.4, 0.05);
+  model_->alternate = true;
+  drive(14.0, false);
+  EXPECT_TRUE(own(0.0).empty());
 }
 
 TEST_F(TakeOver, AStopJustShortOfTheDistanceIsNotLookedAtAllTheTime)

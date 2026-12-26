@@ -63,8 +63,11 @@ constexpr double kGiveUpSec = 10.0;
 constexpr std::size_t kNewAnchorLooks = 3;
 constexpr double kNewAnchorAgeSec = 2.0;
 /// The speed after a gap counts as travel over at most this much of it (s): over a long one the noise of a single look
-/// at a parked vehicle would become a long way. Taking over from there needs 2 m/s with the default fallback_distance.
+/// at a parked vehicle would become a long way.
 constexpr double kMaxCountedGapSec = 5.0;
+/// A step slower than this (m/s) is noise. Recorded looks at a standing vehicle drift by up to 0.05 m a second, always
+/// the same way, so they would add up.
+constexpr double kMinCountedSpeed = 0.2;
 /// Sigmas of the link to a new anchor. Its motion is the speed after the gap held over all of it.
 constexpr double kLooseRotationSigma = 1.0;  // rad
 constexpr double kLooseTranslationSigma = 10.0;  // m
@@ -602,7 +605,8 @@ void MultiViewOdometryFactor::lookFailed(
   candidate_depth_ = std::move(depth);
 }
 
-std::optional<MultiViewOdometryFactor::Keyframe> MultiViewOdometryFactor::tryCandidate(double & not_before)
+std::optional<MultiViewOdometryFactor::Keyframe> MultiViewOdometryFactor::tryCandidate(
+  double & not_before, double distance)
 {
   const auto t = nextKeyframeTime(candidate_->stamp, not_before, keyframe_distance_, keyframe_max_interval_);
   if (!t) {
@@ -623,20 +627,35 @@ std::optional<MultiViewOdometryFactor::Keyframe> MultiViewOdometryFactor::tryCan
     return std::nullopt;
   }
   // From the last look that worked, or the anchor, the speed after the gap held over it
-  const double gap = candidate_->stamp - (reached_ ? reached_->stamp : anchor_->stamp);
-  const gtsam::Pose3 reached = reached_ ? reached_->motion : gtsam::Pose3();
+  const Reached from = reached_.value_or(Reached{anchor_->stamp, {}, {}, 0.0});
+  const double gap = candidate_->stamp - from.stamp;
+  const double unseen = from.unseen + gap;
+  const double seconds = frames->stamp - candidate_->stamp;
   const gtsam::Point3 step = estimate->a_from_b.translation();
-  const auto held = [&](double seconds) {
-    return reached * gtsam::Pose3(gtsam::Rot3(), step * (seconds / (frames->stamp - candidate_->stamp)));
-  };
+  const auto held = [&](double t) { return gtsam::Pose3(gtsam::Rot3(), step * (t / seconds)); };
+  const gtsam::Pose3 motion = from.motion * held(gap);
+  // A step the cameras disagree about by as much as its length does not show that the vehicle moves
+  const bool moves = step.norm() > std::max(estimate->trans_spread, kMinCountedSpeed * seconds);
+  const gtsam::Pose3 travelled =
+    moves ? from.travelled * held(std::min(gap, kMaxCountedGapSec)) * estimate->a_from_b : from.travelled;
+  if (travelled.translation().norm() < distance) {
+    failed_looks_ = 0;
+    if (moves && unseen > kMaxCountedGapSec) {
+      reached_ = Reached{frames->stamp, motion * estimate->a_from_b, travelled, unseen};
+      candidate_ = *frames;
+      candidate_depth_ = std::move(depth);
+    } else {
+      // Not far from the anchor yet (parked, say): keep it
+      not_before = nextProbe(candidate_->stamp);
+      candidate_.reset();
+      candidate_depth_.clear();
+    }
+    return std::nullopt;
+  }
   Keyframe keyframe;
   keyframe.frames = *candidate_;
   keyframe.reject = "new anchor";
-  keyframe.loose = LooseLink{held(gap), kLooseTranslationSigma + kLooseTranslationSigmaPerSec * gap};
-  // A step the cameras disagree about by as much as its length does not show that the vehicle moves
-  const bool moves = step.norm() > estimate->trans_spread;
-  keyframe.loose->travelled =
-    (moves ? held(std::min(gap, kMaxCountedGapSec)) * estimate->a_from_b : reached).translation().norm();
+  keyframe.loose = LooseLink{motion, kLooseTranslationSigma + kLooseTranslationSigmaPerSec * unseen};
   return keyframe;
 }
 
@@ -685,7 +704,7 @@ void MultiViewOdometryFactor::workLoop()
     }
 
     if (candidate_) {
-      auto keyframe = tryCandidate(not_before);
+      auto keyframe = tryCandidate(not_before, 0.0);
       if (!keyframe) continue;
       anchor_ = std::move(candidate_);
       anchor_depth_ = std::move(candidate_depth_);
@@ -866,16 +885,8 @@ void MultiViewOdometryFactor::latchLoop()
     std::optional<VisualFrameSet> frames;
     std::vector<sensor_msgs::msg::PointCloud2> depth;
     if (candidate_) {
-      auto keyframe = tryCandidate(not_before);
+      auto keyframe = tryCandidate(not_before, probing ? fallback_distance_ : 0.0);
       if (!keyframe) continue;
-      if (probing && keyframe->loose->travelled < fallback_distance_) {
-        // The vehicle has not come far since the anchor (parked, say): keep the anchor
-        not_before = nextProbe(candidate_->stamp);
-        failed_looks_ = 0;
-        candidate_.reset();
-        candidate_depth_.clear();
-        continue;
-      }
       proposal.keyframe = std::move(*keyframe);
       frames = candidate_;
       depth = candidate_depth_;
@@ -902,7 +913,8 @@ void MultiViewOdometryFactor::latchLoop()
       }
       if (probing && usable && proposal.keyframe.estimate->a_from_b.translation().norm() < fallback_distance_) {
         failed_looks_ = 0;
-        reached_ = Reached{frames->stamp, proposal.keyframe.estimate->a_from_b};
+        const gtsam::Pose3 & seen = proposal.keyframe.estimate->a_from_b;
+        reached_ = Reached{frames->stamp, seen, seen, 0.0};
         not_before = nextProbe(frames->stamp);
         continue;
       }
