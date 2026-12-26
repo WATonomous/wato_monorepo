@@ -102,6 +102,11 @@ struct LisoFactorTestPeer
     liso.imuCallback(msg);
   }
 
+  std::size_t imuSamples() const
+  {
+    return liso.imu_buffer_.size();
+  }
+
   double imuSeconds() const
   {
     return liso.imu_buffer_.back().t - liso.imu_buffer_.front().t;
@@ -525,6 +530,122 @@ TEST_F(LisoSubmap, BeyondTheImuBufferTheLinkIsFree)
   ASSERT_GT(beyond.sigmas.size(), 0);
   EXPECT_GE(beyond.sigmas(2), 10.0);
   EXPECT_GE(beyond.sigmas(5), 1.0e4);
+}
+
+/// LISO alone at 10 m/s, turning by kYawRate for the gyro (the scans do not show it), IMU samples at 100 Hz.
+struct ImuDelivery
+{
+  static constexpr double kYawRate = 0.1;  // rad/s
+
+  ImuDelivery()
+  {
+    rclcpp::NodeOptions options;
+    options.append_parameter_override("liso_factor.lidar_frame", "lidar");
+    options.append_parameter_override("liso_factor.num_threads", 1);
+    node = std::make_shared<EidosNode>(options);
+    node->configure();
+    tf = std::make_unique<tf2_ros::Buffer>(node->get_clock());
+    geometry_msgs::msg::TransformStamped mount;
+    node->get_parameter("frames.base_link", mount.header.frame_id);
+    mount.transform.rotation.w = 1.0;
+    for (const auto * frame : {"lidar", "imu_link"}) {
+      mount.child_frame_id = frame;
+      tf->setTransform(mount, "test", true);
+    }
+    EidosNodeTestPeer peer{*node};
+    liso = std::make_shared<LisoFactor>();
+    liso->initialize(
+      "liso_factor",
+      node,
+      tf.get(),
+      node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive),
+      &peer.map(),
+      &estimate,
+      &peer.state());
+    liso->activate();
+    peer.plugins() = {liso};
+  }
+
+  ~ImuDelivery()
+  {
+    liso->deactivate();
+    EidosNodeTestPeer{*node}.plugins().clear();
+  }
+
+  void begin()
+  {
+    EidosNodeTestPeer{*node}.begin();
+  }
+
+  void imu(double t)
+  {
+    auto msg = std::make_shared<sensor_msgs::msg::Imu>();
+    msg->header.stamp = rclcpp::Time(static_cast<int64_t>(std::llround((kStart + t) * 1e9)));
+    msg->orientation.w = 1.0;
+    msg->angular_velocity.z = kYawRate;
+    LisoFactorTestPeer{*liso}.imu(msg);
+  }
+
+  void scan(double t, double x)
+  {
+    LisoFactorTestPeer{*liso}.scan(scanFrom(x, kStart + t));
+    EidosNodeTestPeer{*node}.tick(kStart + t);
+  }
+
+  double turnSeen(double from, double to) const
+  {
+    return LisoFactorTestPeer{*liso}.predict(kStart + from, kStart + to, 0.0).rotation().yaw();
+  }
+
+  std::shared_ptr<EidosNode> node;
+  std::unique_ptr<tf2_ros::Buffer> tf;
+  LockFreePose estimate;
+  std::shared_ptr<LisoFactor> liso;
+};
+
+TEST_F(LisoSubmap, ImuSamplesOlderThanTheLastMatchDoNotEmptyTheBuffer)
+{
+  // Every sample arrives 30 ms after the scan of the same time, which is matched by then
+  constexpr double kLate = 0.03;
+  ImuDelivery car;
+  for (int i = -100; i <= 0; ++i) car.imu(0.01 * i - kLate);
+  car.begin();
+  for (int i = 1; i <= 30; ++i) {
+    car.scan(0.1 * i, kSpeed * 0.1 * i);
+    for (int k = 1; k <= 10; ++k) {
+      car.imu(0.1 * i + 0.01 * k - kLate);
+      ASSERT_GE(LisoFactorTestPeer{*car.liso}.imuSamples(), 1u);
+    }
+  }
+  EXPECT_NEAR(car.turnSeen(3.0, 3.07), 0.07 * ImuDelivery::kYawRate, 1e-4);
+}
+
+TEST_F(LisoSubmap, AnImuBurstAfterAStallDoesNotEmptyTheBuffer)
+{
+  for (const double stall : {0.15, 0.25}) {
+    ImuDelivery car;
+    for (int i = -100; i <= 0; ++i) car.imu(0.01 * i);
+    car.begin();
+    std::vector<double> held;
+    for (int i = 1; i <= 30; ++i) {
+      for (int k = 9; k >= 0; --k) {
+        const double t = 0.1 * i - 0.01 * k;
+        if (t > 2.0 + 1e-6 && t < 2.0 + stall - 1e-6) {
+          held.push_back(t);
+          continue;
+        }
+        for (const double h : held) {
+          car.imu(h);
+          ASSERT_GE(LisoFactorTestPeer{*car.liso}.imuSamples(), 1u) << stall;
+        }
+        held.clear();
+        car.imu(t);
+      }
+      car.scan(0.1 * i, kSpeed * 0.1 * i);
+    }
+    for (int k = 1; k <= 50; ++k) car.imu(3.0 + 0.01 * k);
+    EXPECT_NEAR(car.turnSeen(3.0, 3.5), 0.5 * ImuDelivery::kYawRate, 1e-4) << stall;
+  }
 }
 
 }  // namespace

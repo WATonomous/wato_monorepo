@@ -781,7 +781,8 @@ void LisoFactor::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
     if (imu_buffer_.empty() || current_time > imu_buffer_.back().t) {
       imu_buffer_.push_back({current_time, R_base_imu_ * gyro_imu, (R_base_imu_ * accel_imu).x()});
       const double keep_from = std::max(last_match_time_.load(), current_time - kImuBufferSeconds);
-      while (imu_buffer_.front().t < keep_from) imu_buffer_.pop_front();
+      // A sample can be older than the last match (a late IMU, or a burst after a stall): the newest one stays
+      while (imu_buffer_.size() > 1 && imu_buffer_.front().t < keep_from) imu_buffer_.pop_front();
     }
   }
 
