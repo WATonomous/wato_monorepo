@@ -43,14 +43,9 @@ namespace eidos
 
 constexpr double kInitialHessianScale = 100.0;
 constexpr double kImuBufferSeconds = 300.0;  // dead-reckoning reaches back to the last match, but not further than this
-// Sigmas (rad, m) of a re-acquired state's link to another plugin's state older than that. The turns before the
-// buffer are then missing from the guess, and its heading can be wrong by any angle. A residual that close to
-// 180 deg makes the optimizer diverge if the position counts next to it, so the link is left free.
-constexpr double kFreeRotationSigma = 10.0;
-constexpr double kFreeTranslationSigma = 1.0e4;
-// Starting over alone, LISO links the new state to its old one only after a gap up to this (s). Across a longer one the
-// IMU factor knows the motion better than LISO's dead-reckoning, which would pull against it; without an IMU factor the
-// SLAM loop ties the state loosely. Up to this the link's heading is still tight enough to help GNSS without an IMU factor.
+// LISO links a state it starts over with only if the state before it, its own or another plugin's, is at most this
+// much older (s). Across a longer time the IMU factor knows the motion better than LISO's dead-reckoning, which would
+// pull against it; without an IMU factor the SLAM loop ties the state loosely.
 constexpr double kMaxLinkedGap = 5.0;
 constexpr double kClockJump = 1.0;  // s; an IMU sample this much older than the newest: the recording started again
 constexpr double kMaxImuStep = 0.5;  // s; a longer gap between IMU samples is crossed at zero rates
@@ -253,9 +248,9 @@ void LisoFactor::onTrackingBegin(const gtsam::Pose3 & initial_pose)
   }
   {
     std::unique_lock lock(submap_mtx_);
-    graph_state_.reset();
+    graph_states_.clear();
   }
-  next_graph_state_.reset();
+  next_graph_states_.clear();
   reacquire_pending_ = false;
   segment_start_index_ = 0;
 
@@ -382,7 +377,7 @@ void LisoFactor::onOptimizationComplete(const gtsam::Values & optimized_values, 
     }
   }
 
-  next_graph_state_ = newestGraphState(optimized_values);
+  next_graph_states_ = newestGraphStates(optimized_values);
 
   if (reacquire_pending_) {
     bool in_graph = false;
@@ -404,10 +399,11 @@ void LisoFactor::onOptimizationComplete(const gtsam::Values & optimized_values, 
   rebuildSubmap(correction);
 }
 
-std::optional<LisoFactor::GraphState> LisoFactor::newestGraphState(const gtsam::Values & optimized_values) const
+std::vector<LisoFactor::GraphState> LisoFactor::newestGraphStates(const gtsam::Values & optimized_values) const
 {
+  std::vector<GraphState> states;
   // Only mapping starts over
-  if (submap_source_ != "recent_keyframes" || !add_factors_) return std::nullopt;
+  if (submap_source_ != "recent_keyframes" || !add_factors_) return states;
   const auto keys = map_manager_->getKeyList();
   const auto poses = map_manager_->getKeyPoses6D();
   auto stampOf = [&](gtsam::Key key) -> std::optional<double> {
@@ -415,27 +411,31 @@ std::optional<LisoFactor::GraphState> LisoFactor::newestGraphState(const gtsam::
     if (i < 0 || i >= static_cast<int>(poses->size()) || !optimized_values.exists(key)) return std::nullopt;
     return poses->points[i].time;
   };
-  std::optional<gtsam::Key> newest;
-  double stamp = 0.0;
   for (std::size_t i = 0; i < std::min(keys.size(), kNewestStates); ++i) {
     const gtsam::Key key = keys[keys.size() - 1 - i];
-    const auto t = stampOf(key);
-    if (t && (!newest || *t > stamp)) {
-      newest = key;
-      stamp = *t;
+    if (const auto t = stampOf(key)) {
+      states.push_back({key, *t, renormalized(optimized_values.at<gtsam::Pose3>(key)), 0.0});
     }
   }
-  if (!newest || map_manager_->getOwnerPlugin(*newest) == name_) return std::nullopt;
-  GraphState state{*newest, stamp, renormalized(optimized_values.at<gtsam::Pose3>(*newest)), 0.0};
-  for (auto it = keys.rbegin(); it != keys.rend(); ++it) {
-    const auto t = stampOf(*it);
-    if (!t || stamp - *t < kGraphSpeedInterval) continue;
-    const gtsam::Pose3 moved = optimized_values.at<gtsam::Pose3>(*it).between(state.pose);
-    const gtsam::Rot3 mid = gtsam::Rot3::Expmap(0.5 * gtsam::Rot3::Logmap(moved.rotation()));
-    state.speed = moved.translation().dot(gtsam::Point3(mid.matrix().col(0))) / (stamp - *t);
-    break;
+  // By time, not by key: a state can enter the graph after newer ones
+  std::stable_sort(states.begin(), states.end(), [](const auto & a, const auto & b) { return a.stamp > b.stamp; });
+  states.erase(
+    std::find_if(
+      states.begin(),
+      states.end(),
+      [&](const GraphState & state) { return map_manager_->getOwnerPlugin(state.key) == name_; }),
+    states.end());
+  for (auto & state : states) {
+    for (auto it = keys.rbegin(); it != keys.rend(); ++it) {
+      const auto t = stampOf(*it);
+      if (!t || state.stamp - *t < kGraphSpeedInterval) continue;
+      const gtsam::Pose3 moved = optimized_values.at<gtsam::Pose3>(*it).between(state.pose);
+      const gtsam::Rot3 mid = gtsam::Rot3::Expmap(0.5 * gtsam::Rot3::Logmap(moved.rotation()));
+      state.speed = moved.translation().dot(gtsam::Point3(mid.matrix().col(0))) / (state.stamp - *t);
+      break;
+    }
   }
-  return state;
+  return states;
 }
 
 void LisoFactor::installSubmap(
@@ -448,7 +448,7 @@ void LisoFactor::installSubmap(
     cached_submap_ = submap;
     cached_submap_tree_ = tree;
   }
-  graph_state_ = next_graph_state_;
+  graph_states_ = next_graph_states_;
   if (correction.equals(gtsam::Pose3())) return;
 
   // A match cached since the last produceFactor() is still in the old frame
@@ -606,10 +606,13 @@ void LisoFactor::lidarCallback(const sensor_msgs::msg::PointCloud2::SharedPtr ms
   // looking place, not the scan's.
   const bool gap_too_long = max_match_gap_ > 0.0 && since_match > max_match_gap_;
   const bool may_start_over = gap_too_long || (reacquire_gap_ > 0.0 && since_match >= reacquire_gap_);
-  // Another plugin knows better where the vehicle went, if it has made states since the last match
+  // Another plugin knows better where the vehicle went, if it has made states since the last match. Its newest one
+  // can be later than a scan that took long to arrive.
+  const auto newest = std::find_if(
+    graph_states_.begin(), graph_states_.end(), [&](const GraphState & state) { return state.stamp <= scan_time; });
   std::optional<GraphState> from;
-  if (may_start_over && graph_state_ && graph_state_->stamp > last_match_time_ && graph_state_->stamp <= scan_time) {
-    from = graph_state_;
+  if (may_start_over && newest != graph_states_.end() && newest->stamp > last_match_time_) {
+    from = *newest;
     motion = predictMotion(from->stamp, scan_time, from->speed);
     predicted = renormalized(from->pose * motion.delta);
   }
@@ -966,11 +969,9 @@ void LisoFactor::reacquire(
   double gap,
   const std::optional<GraphState> & from)
 {
-  double sr = reacquire_sigma_[0] + reacquire_sigma_per_s_[0] * gap;
-  double st = reacquire_sigma_[1] + reacquire_sigma_per_s_[1] * gap;
+  const double sr = reacquire_sigma_[0] + reacquire_sigma_per_s_[0] * gap;
+  const double st = reacquire_sigma_[1] + reacquire_sigma_per_s_[1] * gap;
   if (gap > kImuBufferSeconds) {
-    sr = std::max(sr, kFreeRotationSigma);
-    st = std::max(st, kFreeTranslationSigma);
     RCLCPP_WARN(
       node_->get_logger(),
       "[%s] the gap of %.0f s is longer than the %.0f s of IMU samples kept: turns before that are missing from the "
@@ -980,7 +981,7 @@ void LisoFactor::reacquire(
       kImuBufferSeconds);
   }
   // GTSAM Pose3 tangent order: [rot, trans]
-  const bool linked = from || gap <= kMaxLinkedGap;
+  const bool linked = gap <= kMaxLinkedGap;
   const auto noise = gtsam::noiseModel::Diagonal::Sigmas((gtsam::Vector6() << sr, sr, sr, st, st, st).finished());
   {
     // Replaces a match not yet in the graph, if any: the BetweenFactor still starts at the previous state
@@ -998,7 +999,7 @@ void LisoFactor::reacquire(
     reacquire_noise_ = noise;
     reacquire_linked_ = linked;
     reacquire_from_.reset();
-    if (from) reacquire_from_.emplace(from->key, from->pose.between(pose));
+    if (from && linked) reacquire_from_.emplace(from->key, from->pose.between(pose));
     // Set together with the result: if the SLAM thread optimized the new state first, nothing would
     // clear it again and every later scan would be skipped.
     reacquire_pending_ = true;

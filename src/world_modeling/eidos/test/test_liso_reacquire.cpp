@@ -469,8 +469,8 @@ public:
   StampedFactorResult produceFactor(gtsam::Key key, double now) override
   {
     StampedFactorResult result;
-    const double t = now - kStart - 0.6;
-    if (t < kHandoffStart + 0.45 || t > kHandoffEnd - 0.05 || t < last_ + 0.45) return result;
+    const double t = now - kStart - latency;
+    if (t < first || t > until || t < last_ + 0.45) return result;
     const auto from = last_ > 0.0 ? key_ : *last_liso_;
     const double from_t = last_ > 0.0 ? last_ : liso_t;
     const gtsam::Pose3 motion = handoffPose(move_, from_t).between(handoffPose(move_, t));
@@ -484,6 +484,9 @@ public:
   }
 
   double liso_t = 0.0;  ///< time of *last_liso
+  double latency = 0.6;  ///< s
+  double first = kHandoffStart + 0.45;  ///< the first state's time, at least
+  double until = kHandoffEnd - 0.05;  ///< the last state's time, at most
 
 private:
   Move move_;
@@ -538,7 +541,8 @@ struct Handoff
   std::size_t ties = 0;  ///< by the SLAM loop
 };
 
-Handoff handoff(Move move, bool camera, bool gnss, double delay, double max_match_gap)
+/// `lidar_late`: the scans arrive this much after their time, and the camera's states at once
+Handoff handoff(Move move, bool camera, bool gnss, double delay, double max_match_gap, double lidar_late = 0.0)
 {
   rclcpp::NodeOptions options;
   options.append_parameter_override("liso_factor.lidar_frame", "lidar");
@@ -572,6 +576,11 @@ Handoff handoff(Move move, bool camera, bool gnss, double delay, double max_matc
   liso->activate();
   gtsam::Key last_liso = 0;
   auto cam = std::make_shared<Camera>(move, &last_liso);
+  if (lidar_late > 0.0) {
+    cam->latency = 0.0;
+    cam->first = kHandoffStart + 0.65;  // so that one falls between the first scan and its arrival
+    cam->until = kHandoffEnd + lidar_late;
+  }
   peer.plugins() = {liso};
   if (camera) peer.plugins().push_back(cam);
   if (gnss) peer.plugins().push_back(std::make_shared<HandoffGnss>(move));
@@ -594,7 +603,8 @@ Handoff handoff(Move move, bool camera, bool gnss, double delay, double max_matc
       imu->linear_acceleration.z = 9.81;
       scans.imu(imu);
     }
-    if (t < kHandoffStart + 1e-6 || t > kHandoffEnd - 1e-6) scans.scan(handoffScan(move, t));
+    const double seen = t - lidar_late;
+    if (seen > -1e-6 && (seen < kHandoffStart + 1e-6 || seen > kHandoffEnd - 1e-6)) scans.scan(handoffScan(move, seen));
     peer.tick(kStart + t);
     if (t < kHandoffStart + 1.0) {
       for (const auto key : peer.map().getKeyList()) {
@@ -725,6 +735,21 @@ TEST_F(LisoReacquire, ComesBackWhileAnotherPluginMakesStatesAndTheGraphIsCorrect
         EXPECT_LT(out.worst(), 0.5) << gap << " " << max_match_gap << " " << delay;
       }
     }
+  }
+}
+
+TEST_F(LisoReacquire, StartsOverFromAnOlderStateWhenTheNewestIsLaterThanTheScan)
+{
+  // The scans are 0.3 s late: when the first one after the outage arrives, the camera has made a state after it
+  for (const auto move : {Move::kStops, Move::kSlowsDown}) {
+    const auto out = handoff(move, true, false, 0.0, 5.0, 0.3);
+    std::cout << out.restarts << " restarts, " << out.liso_after << " LISO states after it, worst " << out.worst_liso
+              << " m, last match " << out.last_error << " m off\n";
+    EXPECT_EQ(out.restarts, 1u);
+    EXPECT_EQ(out.ties, 0u);  // linked to the camera's state
+    EXPECT_GE(out.liso_after, 1);
+    EXPECT_LT(out.worst_liso, 0.3);
+    EXPECT_LT(out.last_error, 0.3);
   }
 }
 

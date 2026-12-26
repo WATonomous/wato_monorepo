@@ -159,7 +159,7 @@ private:
    */
   Motion predictMotion(double t0, double t1, double speed) const;
 
-  /// The newest state in the graph, when another plugin made it: where LISO starts over from.
+  /// A state of another plugin in the graph: where LISO starts over from.
   struct GraphState
   {
     gtsam::Key key;
@@ -168,15 +168,15 @@ private:
     double speed;  ///< forward (m/s), from the state at least kGraphSpeedInterval before it
   };
 
-  /// @brief SLAM thread: the newest state if another plugin made it, with its optimized pose.
-  std::optional<GraphState> newestGraphState(const gtsam::Values & optimized_values) const;
+  /// @brief SLAM thread: the other plugins' states since LISO's newest one, with their optimized poses. Newest first.
+  std::vector<GraphState> newestGraphStates(const gtsam::Values & optimized_values) const;
 
   /**
    * @brief Start over from a scan that did not match after a gap (see reacquire.gap).
    *
    * The scan is cached as a new state at the dead-reckoned pose, with a BetweenFactor whose sigma grows
-   * with the gap: from `from` if it is set, otherwise from the previous LISO state, but not across a gap
-   * longer than kMaxLinkedGap. Scans are skipped until that state is optimized and the submap is rebuilt
+   * with the gap: from `from` if it is set, otherwise from the previous LISO state, but in neither case
+   * across a gap longer than kMaxLinkedGap. Scans are skipped until that state is optimized and the submap is rebuilt
    * from it alone.
    * @param gap Seconds since `from`, or since the last match.
    */
@@ -238,8 +238,8 @@ private:
   small_gicp::PointCloud::Ptr cached_submap_;
   std::shared_ptr<small_gicp::KdTree<small_gicp::PointCloud>> cached_submap_tree_;
   mutable std::shared_mutex submap_mtx_;
-  std::optional<GraphState> graph_state_;  ///< guarded by submap_mtx_: in the same map frame as the submap
-  std::optional<GraphState> next_graph_state_;  ///< SLAM thread: goes in with the next installSubmap()
+  std::vector<GraphState> graph_states_;  ///< guarded by submap_mtx_: in the same map frame as the submap
+  std::vector<GraphState> next_graph_states_;  ///< SLAM thread: goes in with the next installSubmap()
 
   // ---- Cached GICP result for produceFactor ----
   small_gicp::RegistrationResult cached_result_;
