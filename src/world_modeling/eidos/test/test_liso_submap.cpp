@@ -648,5 +648,38 @@ TEST_F(LisoSubmap, AnImuBurstAfterAStallDoesNotEmptyTheBuffer)
   }
 }
 
+TEST_F(LisoSubmap, TrackingAgainOnARestartedRecordingUsesTheGyro)
+{
+  // The recording starts over 100 s or, too short to be taken for a restart of the clock, 0.5 s earlier
+  for (const double back : {100.0, 0.5}) {
+    ImuDelivery car;
+    for (int i = -100; i <= 0; ++i) car.imu(0.01 * i);
+    car.begin();
+    for (int i = 1; i <= 10; ++i) {
+      for (int k = 9; k >= 0; --k) car.imu(0.1 * i - 0.01 * k);
+      car.scan(0.1 * i, kSpeed * 0.1 * i);
+    }
+    const double start = 1.0 - back;
+    car.begin();
+    // Until the first scan the samples since the start are kept: the last match belongs to the old recording
+    for (int k = 1; k <= 20; ++k) car.imu(start + 0.01 * k);
+    EXPECT_EQ(LisoFactorTestPeer{*car.liso}.imuSamples(), 20u) << back;
+    car.scan(start + 0.2, 0.0);
+    for (int k = 21; k <= 45; ++k) car.imu(start + 0.01 * k);
+    EXPECT_NEAR(car.turnSeen(start + 0.2, start + 0.45), 0.25 * ImuDelivery::kYawRate, 1e-4) << back;
+  }
+}
+
+TEST_F(LisoSubmap, ImuSamplesAreTakenAgainAfterAJumpBackOfTheClock)
+{
+  ImuDelivery car;
+  for (int i = 0; i <= 100; ++i) car.imu(0.01 * i);
+  car.imu(0.95);  // out of order: not used
+  EXPECT_EQ(LisoFactorTestPeer{*car.liso}.imuSamples(), 101u);
+  for (int i = 0; i <= 50; ++i) car.imu(-50.0 + 0.01 * i);
+  EXPECT_EQ(LisoFactorTestPeer{*car.liso}.imuSamples(), 51u);
+  EXPECT_NEAR(car.turnSeen(-50.0, -49.5), 0.5 * ImuDelivery::kYawRate, 1e-4);
+}
+
 }  // namespace
 }  // namespace eidos

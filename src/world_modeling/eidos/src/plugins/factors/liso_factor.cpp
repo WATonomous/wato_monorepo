@@ -45,6 +45,7 @@ constexpr double kImuBufferSeconds = 300.0;  // dead-reckoning reaches back to t
 // optimizer diverge if the position counts next to it, so the link only keeps the graph connected.
 constexpr double kFreeRotationSigma = 10.0;
 constexpr double kFreeTranslationSigma = 1.0e4;
+constexpr double kClockJump = 1.0;  // s; an IMU sample this much older than the newest: the recording started again
 constexpr double kMaxImuStep = 0.5;  // s; a longer gap between IMU samples is crossed at zero rates
 constexpr double kMaxTwistDt = 1.0;
 // Forward speed filter over the match-vs-guess error (s). With the accelerometer following speed
@@ -219,6 +220,12 @@ void LisoFactor::onTrackingBegin(const gtsam::Pose3 & initial_pose)
   has_last_match_ = false;
   has_last_factor_ = false;
   has_prev_liso_ = false;
+  {
+    // The recording may have started again: its stamps can be older than all of these
+    std::lock_guard lock(imu_mtx_);
+    imu_buffer_.clear();
+    last_match_time_ = 0.0;
+  }
   forward_speed_ = 0.0;
   has_forward_speed_ = false;
   {
@@ -778,6 +785,7 @@ void LisoFactor::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
   const Eigen::Vector3d accel_imu(msg->linear_acceleration.x, msg->linear_acceleration.y, msg->linear_acceleration.z);
   {
     std::lock_guard lock(imu_mtx_);
+    if (!imu_buffer_.empty() && current_time < imu_buffer_.back().t - kClockJump) imu_buffer_.clear();
     if (imu_buffer_.empty() || current_time > imu_buffer_.back().t) {
       imu_buffer_.push_back({current_time, R_base_imu_ * gyro_imu, (R_base_imu_ * accel_imu).x()});
       const double keep_from = std::max(last_match_time_.load(), current_time - kImuBufferSeconds);
