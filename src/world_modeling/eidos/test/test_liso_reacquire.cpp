@@ -31,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <rclcpp/rclcpp.hpp>
@@ -109,6 +110,25 @@ struct LisoFactorTestPeer
   double lastMatchTime() const
   {
     return liso.last_match_time_;
+  }
+
+  /// Stamps of the other plugins' states it could start over from
+  std::vector<double> startStamps() const
+  {
+    std::vector<double> stamps;
+    for (const auto & state : liso.graph_states_) stamps.push_back(state.stamp);
+    return stamps;
+  }
+
+  bool nothingToStartFrom() const
+  {
+    return liso.graph_states_.empty() && liso.next_graph_states_.empty();
+  }
+
+  /// Forward speed for the next guess, if it is known
+  std::optional<double> speed() const
+  {
+    return liso.has_forward_speed_ ? std::optional<double>(liso.forward_speed_) : std::nullopt;
   }
 
   std::size_t reacquisitions() const
@@ -751,6 +771,140 @@ TEST_F(LisoReacquire, StartsOverFromAnOlderStateWhenTheNewestIsLaterThanTheScan)
     EXPECT_LT(out.worst_liso, 0.3);
     EXPECT_LT(out.last_error, 0.3);
   }
+}
+
+/// Another plugin's states at given times on the street, held there. At 10 m/s, `ahead` m in front of the car.
+class Scripted : public FactorPlugin
+{
+public:
+  Scripted(std::vector<double> stamps, double ahead)
+  : stamps_(std::move(stamps))
+  , ahead_(ahead)
+  {
+    name_ = "scripted";
+  }
+
+  void onInitialize() override
+  {}
+
+  void activate() override
+  {}
+
+  void deactivate() override
+  {}
+
+  StampedFactorResult produceFactor(gtsam::Key key, double now) override
+  {
+    StampedFactorResult result;
+    if (next_ == stamps_.size() || *std::max_element(stamps_.begin(), stamps_.begin() + next_ + 1) > now - kStart) {
+      return result;
+    }
+    const double t = stamps_[next_++];
+    const gtsam::Pose3 pose(gtsam::Rot3(), gtsam::Point3(kSpeed * t + ahead_, 0, 0));
+    result.timestamp = kStart + t;
+    result.values.insert(key, pose);
+    result.factors.push_back(
+      gtsam::make_shared<gtsam::PriorFactor<gtsam::Pose3>>(key, pose, gtsam::noiseModel::Isotropic::Sigma(6, 0.01)));
+    return result;
+  }
+
+private:
+  std::vector<double> stamps_;
+  double ahead_;
+  std::size_t next_ = 0;
+};
+
+/// LISO and Scripted on the street at 10 m/s, without an IMU.
+struct TwoCreators
+{
+  TwoCreators(std::vector<double> stamps, double ahead, double max_match_gap)
+  {
+    rclcpp::NodeOptions options;
+    options.append_parameter_override("liso_factor.lidar_frame", "lidar");
+    options.append_parameter_override("liso_factor.num_threads", 1);
+    options.append_parameter_override("liso_factor.reacquire.gap", 1.0);
+    options.append_parameter_override("liso_factor.reacquire.max_match_gap", max_match_gap);
+    node = std::make_shared<EidosNode>(options);
+    node->configure();
+    tf = std::make_unique<tf2_ros::Buffer>(node->get_clock());
+    geometry_msgs::msg::TransformStamped mount;
+    node->get_parameter("frames.base_link", mount.header.frame_id);
+    mount.child_frame_id = "lidar";
+    mount.transform.rotation.w = 1.0;
+    tf->setTransform(mount, "test", true);
+    EidosNodeTestPeer peer{*node};
+    liso = std::make_shared<LisoFactor>();
+    liso->initialize(
+      "liso_factor",
+      node,
+      tf.get(),
+      node->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive),
+      &peer.map(),
+      &estimate,
+      &peer.state());
+    liso->activate();
+    peer.plugins() = {liso, std::make_shared<Scripted>(std::move(stamps), ahead)};
+    peer.begin();
+  }
+
+  ~TwoCreators()
+  {
+    liso->deactivate();
+    EidosNodeTestPeer{*node}.plugins().clear();
+  }
+
+  /// Ticks every 0.1 s, with a scan each time if `scans`.
+  void drive(double from, double to, bool scans)
+  {
+    for (int i = static_cast<int>(std::lround(from * 10)); i <= std::lround(to * 10); ++i) {
+      if (scans) LisoFactorTestPeer{*liso}.scan(scanFrom(kSpeed * 0.1 * i, kStart + 0.1 * i));
+      EidosNodeTestPeer{*node}.tick(kStart + 0.1 * i);
+    }
+  }
+
+  std::shared_ptr<EidosNode> node;
+  std::unique_ptr<tf2_ros::Buffer> tf;
+  LockFreePose estimate;
+  std::shared_ptr<LisoFactor> liso;
+};
+
+TEST_F(LisoReacquire, TheOtherPluginsStatesAreTakenByTimeAndForgottenWithTheTracking)
+{
+  TwoCreators car({1.0, 1.5, 1.2, 2.0, 1.8}, 0.0, 0.0);  // some of them late
+  car.drive(0.1, 2.5, false);
+  LisoFactorTestPeer peer{*car.liso};
+  EXPECT_EQ(
+    peer.startStamps(), (std::vector<double>{kStart + 2.0, kStart + 1.8, kStart + 1.5, kStart + 1.2, kStart + 1.0}));
+  EidosNodeTestPeer{*car.node}.begin();
+  EXPECT_TRUE(peer.nothingToStartFrom());
+}
+
+TEST_F(LisoReacquire, AMatchFromTheOtherPluginsStateKeepsItsSpeed)
+{
+  // The graph is 1 m ahead of the street, and the scan matches 1 m behind the guess: that says nothing about the speed
+  TwoCreators car({3.3, 3.8, 4.3, 4.8}, 1.0, 0.0);
+  car.drive(0.0, 3.0, true);
+  car.drive(3.1, 4.9, false);
+  LisoFactorTestPeer peer{*car.liso};
+  peer.scan(scanFrom(kSpeed * 5.0, kStart + 5.0));
+  EXPECT_EQ(peer.reacquisitions(), 0u);
+  EXPECT_NEAR(peer.lastMatchTime(), kStart + 5.0, 1e-6);
+  ASSERT_TRUE(peer.speed());
+  EXPECT_NEAR(*peer.speed(), kSpeed, 0.1);
+}
+
+TEST_F(LisoReacquire, StartingOverFromTheOtherPluginGivesASpeedToALisoWithout)
+{
+  // One scan only before the outage, so LISO has not seen the car move
+  TwoCreators car({1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5}, 0.0, 3.0);
+  car.drive(0.0, 0.0, true);
+  car.drive(0.1, 4.6, false);
+  LisoFactorTestPeer peer{*car.liso};
+  EXPECT_FALSE(peer.speed());
+  peer.scan(scanFrom(kSpeed * 4.7, kStart + 4.7));
+  EXPECT_EQ(peer.reacquisitions(), 1u);
+  ASSERT_TRUE(peer.speed());
+  EXPECT_NEAR(*peer.speed(), kSpeed, 0.1);
 }
 
 class LisoHandoff : public LisoReacquire, public ::testing::WithParamInterface<Move>
