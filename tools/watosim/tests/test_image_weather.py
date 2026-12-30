@@ -112,3 +112,51 @@ def test_socket_preserves_tick_and_environment(monkeypatch):
     camera = socket_camera("sensor")
     assert camera(SimpleNamespace(state=lambda: state))["front"].shape == (512, 640, 3)
     assert calls[0]["tick"] == 135 and calls[0]["environment"] == state["environment"]
+
+
+def test_cpu_preview_does_not_import_torch(monkeypatch):
+    import sys
+
+    from watosim.cpu_view import PreviewScene
+
+    def raster(pose, k, w, h):
+        pixels = np.zeros((h, w, 5), dtype="f")
+        pixels[:, :, :3] = 0.25
+        pixels[:, :, 3:] = (1.0, 30.0)
+        return pixels
+
+    monkeypatch.setitem(sys.modules, "torch", None)
+    scene = PreviewScene.__new__(PreviewScene)
+    scene.raster = raster
+    sensor = Front.__new__(Front)
+    sensor.scene = scene
+    state = {"x": 0.0, "y": 0.0, "z": 0.0, "yaw": 0.0, "tick": 75}
+    assert np.all(sensor.frame(state) == 64)
+    assert np.all(sensor.frame(dict(state, environment={"visibility": 34.0})) > 150)
+
+
+def test_camera_server_survives_disconnected_clients(monkeypatch, tmp_path):
+    import io
+    from unittest.mock import MagicMock
+
+    from watosim import drive_render
+
+    bad, good = MagicMock(), MagicMock()
+    for connection in (bad, good):
+        connection.makefile.return_value = io.BytesIO(b"{}\n")
+    bad.sendall.side_effect = BrokenPipeError
+    server = MagicMock()
+    server.__enter__.return_value = server
+    server.accept.side_effect = [(bad, None), (good, None), KeyboardInterrupt]
+    monkeypatch.setattr(drive_render.socket, "socket", lambda *_: server)
+    pixels = np.zeros((1, 1, 3), dtype="u1")
+    monkeypatch.setattr(
+        drive_render, "Front", lambda _: SimpleNamespace(frame=lambda state: pixels)
+    )
+    filename = tmp_path / "sensor.sock"
+    filename.touch()
+    with pytest.raises(KeyboardInterrupt):
+        drive_render.serve_sensor(tmp_path, filename)
+    bad.sendall.assert_called_once()
+    good.sendall.assert_called_once_with(pixels.tobytes())
+    assert not filename.exists()

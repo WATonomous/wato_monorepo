@@ -14,6 +14,7 @@
 """Render physical states from drive.py. No timestamp lookup on the recorded path."""
 
 import json
+import logging
 import socket
 import subprocess
 import sys
@@ -38,36 +39,45 @@ class Front:
         self.scene = LearnedScene(Path(tile) / "scene.ply")
 
     def frame(self, state):
-        import torch
+        from .cpu_view import PreviewScene
 
         w, h = 640, 512
         c2w = camera_pose(state)
         K = intrinsics(w, h)
-        with torch.no_grad():
-            raw, a, depth = self.scene.render(c2w, K, w, h)
-            raw = raw + torch.tensor([0.49, 0.69, 0.91], device=raw.device) * (1 - a)
-            image = (raw.clamp(0.0, 1.0) * 255 + 0.5).byte().cpu().numpy()
-            z = (
-                depth.cpu().numpy()
-                if state.get("barrier")
-                or state.get("actors")
-                or state.get("signal")
-                or active(state.get("environment"))
-                else None
-            )
-            effects = z.copy() if active(state.get("environment")) else None
-            if state.get("barrier"):
-                image = overlay(image, c2w, K, state["barrier"], z)
-            if state.get("actors") or state.get("signal"):
-                image = overlay_actors(
-                    image,
-                    c2w,
-                    K,
-                    state.get("actors", []),
-                    z,
-                    signal=state.get("signal"),
-                    output_depth=effects,
+        sky = [0.49, 0.69, 0.91]
+        if isinstance(self.scene, PreviewScene):
+            raster = self.scene.raster(c2w, K, w, h)
+            raw = raster[:, :, :3] + np.asarray(sky, dtype="f") * (1 - raster[:, :, 3:4])
+            image = (raw.clip(0, 1) * 255 + 0.5).astype(np.uint8)
+            z = raster[:, :, 4]
+        else:
+            import torch
+
+            with torch.no_grad():
+                raw, a, depth = self.scene.render(c2w, K, w, h)
+                raw = raw + torch.tensor(sky, device=raw.device) * (1 - a)
+                image = (raw.clamp(0.0, 1.0) * 255 + 0.5).byte().cpu().numpy()
+                z = (
+                    depth.cpu().numpy()
+                    if state.get("barrier")
+                    or state.get("actors")
+                    or state.get("signal")
+                    or active(state.get("environment"))
+                    else None
                 )
+        effects = z.copy() if active(state.get("environment")) else None
+        if state.get("barrier"):
+            image = overlay(image, c2w, K, state["barrier"], z)
+        if state.get("actors") or state.get("signal"):
+            image = overlay_actors(
+                image,
+                c2w,
+                K,
+                state.get("actors", []),
+                z,
+                signal=state.get("signal"),
+                output_depth=effects,
+            )
         return apply_camera(image, effects, state, c2w, K)
 
     def __call__(self, sim):
@@ -87,14 +97,17 @@ def serve_sensor(tile, filename):
             print("ready", flush=True)
             while True:
                 conn, _ = server.accept()
-                with conn:
-                    conn.settimeout(10)
-                    req = conn.makefile("rb").readline(65536)
-                    if not req:
-                        continue
-                    state = json.loads(req)
-                    image = cam.frame(state)
-                    conn.sendall(image.tobytes())
+                try:
+                    with conn, conn.makefile("rb") as stream:
+                        conn.settimeout(10)
+                        req = stream.readline(65536)
+                        if not req:
+                            continue
+                        state = json.loads(req)
+                        image = cam.frame(state)
+                        conn.sendall(image.tobytes())
+                except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+                    logging.getLogger(__name__).warning("Camera request failed: %s", exc)
         finally:
             Path(filename).unlink(missing_ok=True)
 
