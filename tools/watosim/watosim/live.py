@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import queue
+import secrets
 import tempfile
 import threading
 import time
@@ -39,17 +40,21 @@ ACTIONS = ["play", "pause", "step", "reset", "scene", "status"]
 REQUEST = {
     "type": "object",
     "properties": {
+        "token": {"type": "string"},
         "action": {"type": "string", "enum": ACTIONS},
         "scene": {"type": "string", "enum": list(MODES)},
         "weather": {"type": "string", "enum": list(WEATHER_PRESETS)},
     },
-    "required": ["action"],
+    "required": ["action", "token"],
     "additionalProperties": False,
 }
 STATE = {
     "type": "object",
     "properties": {
-        **{k: {"type": "string"} for k in ("scene", "reason", "owner", "end", "camera_error")},
+        **{
+            k: {"type": "string"}
+            for k in ("scene", "reason", "owner", "end", "camera_error", "clock_error")
+        },
         **{
             k: {"type": "number"}
             for k in (
@@ -221,6 +226,10 @@ class Live:
         self.epoch = self.generation = 0
         self.owner = "browser"
         self.running = False
+        self.clock_error = ""
+        # The SDK accepts browser connections regardless of Origin. Never send
+        # this value in WebSocket advertisements, telemetry or service replies.
+        self.control_token = secrets.token_urlsafe(24)
         self.last_browser = 0.0
         self.radar = Radar(sim.seed)
         self.camera = None
@@ -268,7 +277,13 @@ class Live:
     def _service(self, req):
         if req.encoding != "json" or len(req.payload) > 512:
             raise ValueError("Expected a short JSON simulation control")
-        return json.dumps(self.control(json.loads(req.payload)), allow_nan=False).encode()
+        packet = json.loads(req.payload)
+        token = packet.pop("token", None) if isinstance(packet, dict) else None
+        if not isinstance(token, str) or not secrets.compare_digest(
+            token.encode(), self.control_token.encode()
+        ):
+            raise ValueError("Copy the control token from the WATOSim connection dialog")
+        return json.dumps(self.control(packet), allow_nan=False).encode()
 
     def status(self):
         s = self.sim.state()
@@ -294,6 +309,7 @@ class Live:
             "contacts": len(s["contacts"]),
             "reason": s["reason"],
             "end": s["ended"],
+            "clock_error": self.clock_error,
             "camera_error": self.camera.error if self.camera else "",
             "camera_frames": self.camera.frames if self.camera else 0,
             "camera_skipped": self.camera.skipped if self.camera else 0,
@@ -318,18 +334,21 @@ class Live:
             raise ValueError("Unexpected fields")
         with self.lock:
             if action != "status":
-                self.epoch += 1
-                self.owner = "foxglove"
-                self.running = action == "play" and not self.sim.finished
                 if action in ("reset", "scene"):
                     step(self.sim, reset, self.trace)
                     self.new_run()
+                elif self.clock_error and action in ("step", "play"):
+                    raise ValueError("Reset the simulation after a clock error")
+                self.epoch += 1
+                self.owner = "foxglove"
+                self.running = action == "play" and not self.sim.finished
                 if action == "step":
                     self._advance(1)
                 self.publish(True)
             return self.status()
 
     def new_run(self):
+        self.clock_error = ""
         self.generation += 1
         self.ws.clear_session("watosim-" + str(self.generation))
 
@@ -340,6 +359,8 @@ class Live:
             state = snapshot(self.sim, True)
             state["superseded"] = True
         else:
+            if self.clock_error and packet.get("ticks") and not packet.get("reset"):
+                raise ValueError("Reset the simulation after a clock error")
             modifying = bool(packet.get("ticks") or packet.get("reset") or packet.get("takeover"))
             before = self.owner, self.running, self.last_browser
             if modifying:
@@ -348,7 +369,7 @@ class Live:
                 self.last_browser = time.monotonic() if packet.get("ticks") else 0.0
             try:
                 state = step(self.sim, packet, self.trace, self.publish)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, RuntimeError):
                 self.owner, self.running, self.last_browser = before
                 raise
             if packet.get("reset"):
@@ -409,17 +430,29 @@ class Live:
         while not self.stop_event.wait(0.006):
             now = time.monotonic()
             with self.lock:
-                if self.running:
-                    credit = min(6.0, credit + 60 * (now - last))
-                    if credit >= 1:
-                        self._advance(int(credit))
-                        credit -= int(credit)
-                        heartbeat = now
-                else:
+                try:
+                    if self.running:
+                        credit = min(6.0, credit + 60 * (now - last))
+                        if credit >= 1:
+                            self._advance(int(credit))
+                            credit -= int(credit)
+                            heartbeat = now
+                    else:
+                        credit = 0.0
+                        if now - heartbeat >= 0.5 and now - self.last_browser > 0.32:
+                            heartbeat = now
+                            if self.clock_error:
+                                self.info.log(self.status(), log_time=self.sim.state()["time_ns"])
+                            else:
+                                self.publish(True)
+                except Exception as exc:
+                    # Keep the clock thread available for a reset. Do not retry
+                    # a partially advanced tick or publish its sensor messages.
+                    self.running = False
+                    self.last_browser = 0.0
+                    self.clock_error = f"{type(exc).__name__}: {exc}"[:185]
                     credit = 0.0
-                    if now - heartbeat >= 0.5 and now - self.last_browser > 0.32:
-                        self.publish(True)
-                        heartbeat = now
+                    heartbeat = now
             last = now
 
     def close(self):

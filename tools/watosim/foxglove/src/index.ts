@@ -13,6 +13,7 @@ type State = {
   end: string;
   epoch: number;
   generation: number;
+  clock_error?: string;
   rain?: number;
   visibility_m?: number;
   twilight?: number;
@@ -47,7 +48,7 @@ function initPanel(ctx: PanelExtensionContext) {
         height: 100%;
         box-sizing: border-box;
       }
-      .watosim-controls :is(button, select) {
+      .watosim-controls :is(button, select, input) {
         font: inherit;
         cursor: pointer;
         color: #F6F8FA;
@@ -88,6 +89,13 @@ function initPanel(ctx: PanelExtensionContext) {
   detail.style.cssText = "color:#D3E3F3;margin-bottom:4px";
   const conditions = add("div", "");
   conditions.style.cssText = "color:#BCCEE0;margin-bottom:14px";
+  const token = add("input", "");
+  token.type = "password";
+  token.autocomplete = "off";
+  token.placeholder = "Paste WATOSim control token";
+  token.setAttribute("aria-label", "WATOSim control token");
+  token.style.cssText = "width:100%;box-sizing:border-box;margin-bottom:8px";
+  token.oninput = () => enable();
   const actions = add("div", "");
   actions.style.cssText = "display:flex;gap:6px;flex-wrap:wrap";
   const presets = add("select", "");
@@ -121,7 +129,7 @@ function initPanel(ctx: PanelExtensionContext) {
     armed = "",
     timer: number | undefined;
   function enable() {
-    const locked = busy || !current || !ctx.callService;
+    const locked = busy || !current || !ctx.callService || !token.value.trim();
     for (const b of buttons) b.disabled = locked;
     presets.disabled = weather.disabled = locked;
   }
@@ -144,7 +152,7 @@ function initPanel(ctx: PanelExtensionContext) {
       " · " +
       s.travel_m.toFixed(1) +
       " m · " +
-      (s.end || (s.running ? s.reason : "paused")) +
+      (s.clock_error || s.end || (s.running ? s.reason : "paused")) +
       " · " +
       s.owner;
     conditions.textContent =
@@ -184,9 +192,11 @@ function initPanel(ctx: PanelExtensionContext) {
       try {
         const ans = await ctx.callService(
           "/watosim/control",
-          action === "scene"
-            ? { action, scene: presets.value, ...(weather.value ? { weather: weather.value } : {}) }
-            : { action },
+          {
+            action,
+            token: token.value.trim(),
+            ...(action === "scene" ? { scene: presets.value, ...(weather.value ? { weather: weather.value } : {}) } : {}),
+          },
         );
         paint(ans as State);
       } catch (e) {

@@ -1555,6 +1555,7 @@ body.resizing {
   font-size: 22px;
 }
 #copyWs,
+#copyToken,
 #openFox {
   color: var(--accent-text);
   font-weight: 550;

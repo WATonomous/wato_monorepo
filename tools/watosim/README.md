@@ -123,7 +123,7 @@ Open `drive.mcap` in Foxglove, or connect to `ws://127.0.0.1:8811` using **Foxgl
 | Image | Select `/camera_pano_nn/image_rect_compressed` for the optional live roof camera. The first subscriber needs a local C++17 compiler. The headless example records no images. |
 | Raw Messages | Watch the tick, owner and contacts on `/watosim/state` during a live drive. |
 
-Use the [optional control panel](foxglove/README.md) or the built-in service controls. The loopback connection allows clients to advance and reset the simulation. Keep it local.
+Use the [optional control panel](foxglove/README.md) or the built-in service controls. Choose **Copy control token** in the browser’s Foxglove connection dialog and paste the token in the panel to enable control for this server session. The SDK accepts connections from other browser origins. Anyone who can reach the loopback socket can subscribe to sensor data. Omit `--foxglove-port` when working with sensitive recordings.
 
 ## Test from a clean checkout
 

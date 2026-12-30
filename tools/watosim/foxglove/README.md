@@ -2,6 +2,8 @@
 
 [Launch the simulator](../README.md#drive-ring-road) with `--foxglove-port 8811`. Connect to `ws://127.0.0.1:8811` and import [the layout](WATOSim-Live.json) in a new tab. The standard panels can inspect a live run and call the simulator without an extension.
 
+In WATOSim, open **Foxglove connection** and choose **Copy control token**. Paste it in the extension’s password field or the `token` field in each **Call Service** panel you use. The token changes when the server restarts. Clear tokens before sharing layouts. Sensor topics remain readable without the token.
+
 ## Embedded viewer
 
 [Reality View](../README.md#native-panels-inside-reality-view) uses the official `@foxglove/embed` SDK. The local SDK bundle and [starter layout](../watosim/web/foxglove-layout.json) ship with the Python package. The hosted viewer runs in a separate frame and requires Foxglove sign-in. Only the desktop connection can call the simulator service.
@@ -25,5 +27,5 @@ Press **Drive** in the browser to take control back. Reset and scene selection c
 Choose **Dynamic crossing** and **Rain at dusk**, then **Load scene**. The panel displays the current rain, visibility and twilight. **Keep weather** preserves the existing schedule. For the same action in a desktop service panel, call `/watosim/control` with the following JSON.
 
 ```json
-{"action": "scene", "scene": "dynamic", "weather": "dusk"}
+{"token": "PASTE_SESSION_TOKEN", "action": "scene", "scene": "dynamic", "weather": "dusk"}
 ```

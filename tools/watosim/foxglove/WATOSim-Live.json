@@ -137,21 +137,21 @@
     "CallService!wrplay": {
       "layout": "vertical",
       "timeoutSeconds": 8,
-      "requestPayload": "{\n  \"action\": \"play\"\n}",
+      "requestPayload": "{\n  \"action\": \"play\",\n  \"token\": \"\"\n}",
       "serviceName": "/watosim/control",
       "foxglovePanelTitle": "Drive"
     },
     "CallService!wrpause": {
       "layout": "vertical",
       "timeoutSeconds": 8,
-      "requestPayload": "{\n  \"action\": \"pause\"\n}",
+      "requestPayload": "{\n  \"action\": \"pause\",\n  \"token\": \"\"\n}",
       "serviceName": "/watosim/control",
       "foxglovePanelTitle": "Pause"
     },
     "CallService!wrstep": {
       "layout": "vertical",
       "timeoutSeconds": 8,
-      "requestPayload": "{\n  \"action\": \"step\"\n}",
+      "requestPayload": "{\n  \"action\": \"step\",\n  \"token\": \"\"\n}",
       "serviceName": "/watosim/control",
       "foxglovePanelTitle": "Single step"
     }

@@ -390,7 +390,7 @@ function updateLink(link)
   linked = link.owner === 'foxglove';
   external = linked && link.running;
   $('connection').classList.toggle('linked', linked);
-  $('foxSummary').textContent = link.camera_error ||
+  $('foxSummary').textContent = link.clock_error || link.camera_error ||
     'Controller · ' + (linked ? 'Foxglove' : 'WATOSim') + ' / Tick ' + link.tick + ' / ' + link.camera_frames +
       ' camera frames sent';
 }
@@ -433,6 +433,15 @@ function setupFoxglove()
   $('connection').onclick = () => $('foxInfo').showModal();
   $('openFox').href = 'foxglove://open?ds=foxglove-websocket&ds.url=' + encodeURIComponent(ws);
   $('closeFox').onclick = () => $('foxInfo').close();
+  $('copyToken').onclick = async () => {
+    try {
+      const {token} = await (await fetch('/control-token')).json();
+      await navigator.clipboard.writeText(token);
+      $('copyToken').textContent = 'Token copied';
+    } catch {
+      $('copyToken').textContent = 'Copy failed. Check clipboard access.';
+    }
+  };
   $('copyWs').onclick = async () => {
     try {
       await navigator.clipboard.writeText(ws);

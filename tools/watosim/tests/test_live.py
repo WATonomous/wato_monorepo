@@ -16,6 +16,7 @@
 import json
 import struct
 import time
+from types import SimpleNamespace
 
 import pytest
 from mcap_ros2._dynamic import generate_dynamic
@@ -57,6 +58,41 @@ def test_browser_cannot_replay_stale_controls(bridge):
             bridge.control(packet)
     result = bridge.control({"action": "scene", "scene": "merge"})
     assert result["generation"] == 1 and not bridge.trace and result["tick"] == 0
+
+
+def test_control_token_is_required_before_mutating_the_run(bridge):
+    bridge.control({"action": "step"})
+    before = bridge.status()
+    assert bridge.control_token not in json.dumps(before)
+    for fields in ({}, {"token": None}, {"token": "incorrect"}):
+        req = SimpleNamespace(
+            encoding="json", payload=json.dumps({"action": "reset", **fields}).encode()
+        )
+        with pytest.raises(ValueError, match="control token"):
+            bridge._service(req)
+        assert bridge.status() == before
+
+
+def test_clock_errors_pause_and_allow_reset(bridge, monkeypatch):
+    def fail():
+        raise RuntimeError("Outside measured surface")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bridge.sim, "advance", fail)
+        assert bridge.control({"action": "play"})["running"]
+        deadline = time.monotonic() + 5
+        while (status := bridge.control({"action": "status"}))["running"]:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        assert "Outside measured surface" in status["clock_error"]
+        assert bridge.thread.is_alive()
+    assert not bridge.control({"action": "reset"})["clock_error"]
+    bridge.control({"action": "play"})
+    deadline = time.monotonic() + 5
+    while not bridge.control({"action": "status"})["tick"]:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    assert bridge.control({"action": "pause"})["tick"] > 0
 
 
 def test_real_websocket(bridge):
@@ -116,7 +152,7 @@ def test_real_websocket(bridge):
             ws.send(
                 struct.pack("<BIII", 2, service, number, 4)
                 + b"json"
-                + json.dumps({"action": action}).encode()
+                + json.dumps({"action": action, "token": bridge.control_token}).encode()
             )
             while len(replies) < number:
                 assert time.monotonic() < end
@@ -178,6 +214,18 @@ def test_only_live_view_permits_the_official_embed(demo_tile):
                     assert response.headers["Content-Type"] == "text/javascript"
                     assert "foxglove.dev" not in response.headers["Content-Security-Policy"]
                 if http.live:
+                    from urllib.error import HTTPError
+                    from urllib.request import Request
+
+                    with urlopen(origin + "/control-token", timeout=5) as response:
+                        assert json.load(response)["token"] == http.live.control_token
+                        assert response.headers["Cache-Control"] == "no-store"
+                    request = Request(
+                        origin + "/control-token", headers={"Origin": "https://unrelated.invalid"}
+                    )
+                    with pytest.raises(HTTPError) as caught:
+                        urlopen(request, timeout=5)
+                    assert caught.value.code == 403
                     http.live.control({"action": "step"})
                     with urlopen(origin + "/live?cloud=0", timeout=5) as response:
                         assert "cloud" not in json.load(response)["state"]
