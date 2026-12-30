@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Full circuit · WATOSim</title>
+    <link rel="icon" href="/wato-mark.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/lap.css" />
+    <script type="module" src="/lap.js"></script>
+  </head>
+  <body class="lap">
+    <header>
+      <div class="brand">
+        <img src="/wato-mark.png" alt="WATonomous" />
+        <strong>SIM</strong>
+      </div>
+      <span class="divide"></span><i data-icon="Route"></i><b>Ring Road</b
+      ><span class="light">Full circuit</span>
+      <div class="spacer"></div>
+      <label
+        id="trafficChoice"
+        title="Restart with eight cars and a LiDAR gap controller"
+        ><input id="lapTraffic" type="checkbox" />Traffic</label
+      >
+      <button id="tips" title="Controls and coverage">
+        <i data-icon="Keyboard"></i><span>Controls</span>
+      </button>
+      <a href="/" title="Open the editable scene"
+        ><i data-icon="PanelLeft"></i>Editor</a
+      >
+    </header>
+    <main>
+      <section id="driving" class="panel">
+        <div class="panelHead">
+          <i data-icon="Box"></i>
+          <h2 id="kind">Road mesh</h2>
+          <div class="spacer"></div>
+          <div class="segment">
+            <button id="chase" aria-pressed="true" class="on">Chase</button
+            ><button id="roof" aria-pressed="false">Roof</button>
+          </div>
+          <button
+            id="splats"
+            class="active"
+            aria-pressed="true"
+            title="Use Gaussian scenes where supported"
+          >
+            <i data-icon="Camera"></i><span>Splats</span>
+          </button>
+          <button
+            id="plan"
+            class="active"
+            aria-pressed="true"
+            title="Toggle lane reference"
+            aria-label="Lane reference"
+          >
+            <i data-icon="Route"></i>
+          </button>
+          <button
+            id="wide"
+            class="square"
+            aria-label="Maximize view"
+            title="Toggle side panels"
+          >
+            <i data-icon="Maximize2"></i>
+          </button>
+        </div>
+        <div id="driveView">
+          <canvas id="lapBackground"></canvas>
+          <div id="lapSplats"></div>
+          <canvas id="lapCars" hidden></canvas
+          ><canvas id="lapBoxes" hidden></canvas>
+          <canvas id="lapOverlay"></canvas>
+          <div id="overlayInfo">
+            <div id="lapState">
+              <i data-icon="Pause"></i><span id="action">Paused</span>
+            </div>
+            <span id="provenance"></span>
+            <div id="numbers">
+              <div><strong id="lapSpeed">0</strong> km/h</div>
+              <div id="lapError"></div>
+            </div>
+            <div id="event" role="status" hidden></div>
+            <div id="startup">Loading road geometry…</div>
+          </div>
+          <div id="pedals" hidden>
+            <button data-control="KeyA" aria-label="Left">←</button>
+            <button data-control="KeyD" aria-label="Right">→</button>
+            <button data-control="KeyS">Brake</button>
+            <button data-control="KeyW">Gas</button>
+          </div>
+        </div>
+      </section>
+      <aside>
+        <section id="routePanel" class="panel">
+          <div class="panelHead">
+            <i data-icon="Map"></i>
+            <h2>Route</h2>
+            <div class="spacer"></div>
+            <span class="light" id="support"></span>
+          </div>
+          <div id="mapBox">
+            <canvas
+              id="loop"
+              aria-label="Route map, click the line to relocate EVE"
+              title="Click a section of road to move EVE"
+            ></canvas>
+            <span id="north">↑ N</span>
+            <span id="mapTip" hidden></span>
+          </div>
+          <div id="legendRow">
+            <span><i class="measured"></i>Measured</span
+            ><span><i class="inferred"></i>Inferred</span
+            ><span><i class="window"></i>Splats</span>
+          </div>
+        </section>
+        <section id="scanPanel" class="panel">
+          <div class="panelHead">
+            <i data-icon="Scan"></i>
+            <h2>LiDAR</h2>
+            <span class="light" id="hits"></span>
+            <div class="spacer"></div>
+            <button id="orthographic" title="Switch projection">2D</button
+            ><button id="recenter" class="square" aria-label="Recenter LiDAR">
+              <i data-icon="Crosshair"></i>
+            </button>
+          </div>
+          <div id="lidarBox">
+            <canvas
+              id="lapCloud"
+              aria-label="Live simulated LiDAR. Drag to orbit and scroll to zoom."
+            ></canvas>
+          </div>
+        </section>
+        <section class="panel" id="statistics">
+          <div><span>Distance</span><output id="elapsed"></output></div>
+          <div><span>Stopped / missed</span><output id="stops"></output></div>
+          <div><span>Next stop</span><output id="next"></output></div>
+          <div
+            id="followRow"
+            hidden
+            title="Bumper clearance estimated from lane returns"
+          >
+            <span>LiDAR gap / min</span><output id="lapGap"></output>
+          </div>
+          <label
+            title="Restart here with single-pass obstacle candidates included"
+            ><input id="strict" type="checkbox" />Include ambiguous
+            obstacles</label
+          >
+        </section>
+      </aside>
+    </main>
+    <footer>
+      <div id="station">
+        <label for="jump">Station</label>
+        <output id="location"></output>
+        <div id="strip">
+          <canvas id="coverage"></canvas
+          ><input
+            type="range"
+            min="0"
+            max="2630"
+            step=".1"
+            id="jump"
+            title="Move start station"
+            disabled
+          /><span id="thumb"></span>
+        </div>
+        <span id="total"></span>
+      </div>
+      <div class="transport">
+        <div id="clock">
+          <i data-icon="Flag"></i><span id="number">Lap 1</span
+          ><span id="clockTime">00:00.0</span>
+        </div>
+        <div class="middle">
+          <button
+            id="rewind"
+            title="Restart at last spawn (R)"
+            aria-label="Reset"
+          >
+            <i data-icon="RotateCcw"></i>
+          </button>
+          <button id="driveLap" class="primary" aria-label="Drive" disabled>
+            <i data-icon="Play"></i><span>Drive</span>
+          </button>
+          <button
+            id="single"
+            title="Advance one tick"
+            aria-label="Advance one tick"
+          >
+            <i data-icon="StepForward"></i>
+          </button>
+        </div>
+        <div class="choice">
+          <select
+            id="paceLap"
+            title="Simulation rate"
+            aria-label="Simulation rate"
+          >
+            <option value=".5">0.5×</option>
+            <option selected value="1">1×</option>
+            <option value="2">2×</option>
+            <option value="4">4×</option>
+            <option value="10">10×</option>
+          </select>
+          <select
+            id="direction"
+            aria-label="Travel direction"
+            title="Switch to the other lane and reset here"
+          >
+            <option value="forward">Forward</option>
+            <option value="reverse">Reverse</option>
+          </select>
+          <div class="segment">
+            <button class="on" id="automatic" aria-pressed="true">Auto</button
+            ><button id="manual" aria-pressed="false">Manual</button>
+          </div>
+        </div>
+      </div>
+    </footer>
+    <dialog id="helpLap">
+      <div>
+        <strong>Full circuit controls</strong
+        ><button id="hideTips" aria-label="Close"><i data-icon="X"></i></button>
+      </div>
+      <dl>
+        <dt>Drive / pause</dt>
+        <dd>P</dd>
+        <dt>Restart at spawn</dt>
+        <dd>R</dd>
+        <dt>Accelerate / brake</dt>
+        <dd>W / S or Space</dd>
+        <dt>Steer left / right</dt>
+        <dd>A / D or ← / →</dd>
+        <dt>Resume lane tracking</dt>
+        <dd>M</dd>
+        <dt>Chase / roof</dt>
+        <dd>1 / 2</dd>
+      </dl>
+      <p>
+        Click the route or drag the station slider to move EVE. A new station,
+        direction or obstacle setting starts a fresh run. The editor has its own
+        session.
+      </p>
+      <p>
+        Auto uses an ideal pose to follow the lane and stop at eight mapped
+        lines. Manual input takes over immediately. Contact pauses the trial.
+      </p>
+      <p>
+        Traffic adds eight vehicles. Auto adjusts speed from LiDAR returns along
+        the mapped lane. The gap readout estimates current and minimum front
+        clearance. Pink dots mark cars on the route.
+      </p>
+      <p id="coverageSummary"></p>
+      <p>
+        Violet bands show Gaussian views for the selected direction. Switch
+        between Forward and Reverse to see each recorded pass. Camera
+        alignment can drift from measured road geometry. LiDAR always samples
+        the road and available roadside cells.
+      </p>
+      <a href="/circuit" target="_blank" rel="noopener"
+        >Inspect map evidence ↗</a
+      >
+    </dialog>
+  </body>
+</html>
