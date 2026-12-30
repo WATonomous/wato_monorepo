@@ -10,7 +10,7 @@ Run these commands from the monorepo root with the simulator changes committed. 
 
 ```bash
 git archive HEAD src/action src/perception src/infrastructure src/world_modeling \
-  tools/watosim/watosim tools/watosim/tools/eve.Dockerfile \
+  tools/watosim/CMakeLists.txt tools/watosim/watosim tools/watosim/tools/eve.Dockerfile \
   | docker build --progress=plain -t watosim:eve26 -f tools/watosim/tools/eve.Dockerfile -
 
 git archive HEAD src/perception/bevfusion tools/watosim/tools/eve-bev.Dockerfile \
@@ -21,6 +21,8 @@ mkdir -p runs
 ```
 
 The second command targets an L40. Set CUDA_ARCH to the GPU’s compute capability without the decimal point. The GPU image uses CUDA 13, TensorRT 11 and WATO’s BEVFusion vendor. The first image alone is sufficient for the LiDAR profile.
+
+The base image also builds and loads `libwatosim_trajectory.so` for the separate `watosim drive --stack` and `--eve` bridge modes. It links the installed WATO trajectory planner component. When building a custom Jazzy image, source the EVE workspace, configure `tools/watosim` with `-DWATOSIM_BUILD_TRAJECTORY=ON` and install the library into that workspace’s library path. The headless loop below uses the ROS planner node directly.
 
 ## Run the eight-camera stack
 
@@ -61,7 +63,7 @@ This profile clusters Patchwork++ returns against the static map and sends boxes
 
 ## Verify and inspect
 
-Check `report.json` for publisher names, detections, holds, position error and distance. A successful run also writes `replay.json`. To verify it independently, use the same image and host architecture.
+Check `report.json` for publisher names, detections, holds, position error and distance. A replay mismatch sets `passed` and `replay_verified` to false and records the first mismatch in `failures`. A successful replay also writes `replay.json`. To verify it independently, use the same image and host architecture.
 
 ```bash
 docker run --rm --network none --entrypoint python3 \

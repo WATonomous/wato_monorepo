@@ -65,7 +65,13 @@ class WatoPlan:
     def __init__(self):
         d = ctypes.c_double
         i = ctypes.c_int
-        self.compute = ctypes.CDLL("/ws/libtrajectory.so").velocity_plan
+        try:
+            self.compute = ctypes.CDLL("libwatosim_trajectory.so").velocity_plan
+        except (OSError, AttributeError) as exc:
+            raise RuntimeError(
+                "The drive bridge needs libwatosim_trajectory.so. Rebuild and source the EVE "
+                "image as described in docs/eve.md."
+            ) from exc
         matrix = np.ctypeslib.ndpointer(dtype=np.float64, flags="C_CONTIGUOUS")
         self.compute.argtypes = [
             matrix,
@@ -83,6 +89,11 @@ class WatoPlan:
         self.compute.restype = i
 
     def __call__(self, xy, p, grid, origin, limit):
+        xy = np.asarray(xy, dtype=np.float64)
+        if xy.ndim != 2 or xy.shape[1] != 2 or len(xy) < 2 or not np.isfinite(xy).all():
+            raise ValueError("Expected at least two finite XY waypoints")
+        if grid.ndim != 2 or not grid.size or len(origin) != 2:
+            raise ValueError("Expected a nonempty occupancy grid and XY origin")
         steps = np.diff(xy, axis=0)
         yaw = np.arctan2(steps[:, 1], steps[:, 0])
         line = np.ascontiguousarray(np.column_stack((xy, np.r_[yaw, yaw[-1]])), np.float64)

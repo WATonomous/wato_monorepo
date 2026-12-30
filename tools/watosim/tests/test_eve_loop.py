@@ -13,13 +13,14 @@
 # limitations under the License.
 """Admission of measured EVE feedback, independent of the ROS executor."""
 
+import json
 import math
 from types import SimpleNamespace
 
 import pytest
 
 from watosim.eve_loop import EXPIRY_MS, MPC, STOP, Gate, in_map, in_tile
-from watosim.eve_run import run
+from watosim.eve_run import drive, run
 from watosim.types import Command, Pose
 
 T = 3_000_000_000
@@ -89,6 +90,38 @@ def test_launch_refuses_nonisolated_graph(monkeypatch):
     monkeypatch.setattr("socket.if_nameindex", lambda: [(1, "lo"), (2, "eth0")])
     with pytest.raises(SystemExit, match="network none"):
         run(SimpleNamespace())
+
+
+@pytest.mark.parametrize("mismatch", [False, True])
+def test_drive_report_includes_replay_outcome(demo_tile, tmp_path, mismatch):
+    from watosim.drive import TileDrive
+
+    sim = TileDrive(demo_tile, initial_speed=4.0)
+    config = sim.config()
+    if mismatch:
+        config["initial_speed"] = 0.0
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    loop = SimpleNamespace(
+        sim=sim,
+        gate=ready(),
+        t=T,
+        camera=None,
+        pose=None,
+        path=[],
+        stats={},
+        publish=lambda index: None,
+        spin=lambda timeout: None,
+        endpoints=lambda topic: [MPC],
+        diagnostics=lambda: {"controller": "mpc"},
+    )
+    passed = drive(loop, SimpleNamespace(seconds=1), tmp_path)
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert report["controller"] == "mpc" and report["ticks"] == 60
+    assert passed is report["passed"] is report["replay_verified"] is (not mismatch)
+    if mismatch:
+        assert "tick 0.speed mismatch" in report["failures"][0]
+    else:
+        assert json.loads((tmp_path / "replay.json").read_text())["verified"]
 
 
 def test_sensor_warmup_has_distinct_reproducible_exposures():

@@ -74,5 +74,13 @@ RUN set -e; source /opt/ros/jazzy/setup.bash; source /ws/install/setup.bash; \
     colcon build --merge-install --packages-select ackermann_pure_pursuit \
     --cmake-args -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
 WORKDIR /app
+COPY tools/watosim/CMakeLists.txt .
+COPY tools/watosim/watosim/native watosim/native
+RUN source /opt/ros/jazzy/setup.bash && source /ws/install/setup.bash && \
+    cmake -S . -B /ws/build/watosim -DWATOSIM_BUILD_TRAJECTORY=ON -DCMAKE_BUILD_TYPE=Release && \
+    cmake --build /ws/build/watosim --target watosim_trajectory && \
+    cmake --install /ws/build/watosim --prefix /ws/install
 COPY tools/watosim/watosim watosim
+RUN source /opt/ros/jazzy/setup.bash && source /ws/install/setup.bash && \
+    python3 -c 'from watosim.wato_pipeline import WatoPlan; WatoPlan()'
 ENTRYPOINT ["/bin/bash", "-c", "source /opt/ros/jazzy/setup.bash && source /ws/install/setup.bash && exec python3 -m watosim.eve_run \"$@\"", "watosim"]

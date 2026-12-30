@@ -78,6 +78,10 @@ def run(
     device="cpu",
     own_tf=True,
 ):
+    if policy == "ros":
+        from .wato_bridge import _require_isolation
+
+        _require_isolation()
     if policy == "cautious":
         opts = replace(opts, cautious=True)
     sim = Simulator(s, opts)

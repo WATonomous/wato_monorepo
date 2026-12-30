@@ -42,6 +42,8 @@ For ROS 2 perception through control, use the [EVE integration guide](eve.md). T
 
 ## Isolated ROS 2 controller bridge
 
+The same isolation checks apply to `watosim run --policy ros`. Run it inside the offline container described below. For a recording without a live ROS graph, use `--mcap` with the built-in policy.
+
 Use an offline Linux container with ROS 2 Jazzy, WATOSim, `rclpy`, `ackermann_msgs`, `behaviour_msgs`, `wato_trajectory_msgs` and the compiled WATO controller already installed and sourced. Supply your own image as `WATO_IMAGE`. Its entrypoint must source the ROS and WATO environments before running the supplied command.
 
 ```bash

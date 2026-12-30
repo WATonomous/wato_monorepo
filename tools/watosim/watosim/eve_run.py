@@ -566,15 +566,19 @@ def drive(loop, args, out):
         end=sim.finished,
         contacts=list(sim.contacts),
         position_rmse_m=math.sqrt(sum(x * x for x in errors) / len(errors)) if errors else None,
-        passed=not failures,
-        failures=failures,
+        replay_verified=False,
     )
     if ticks:
         from .replay_drive import replay
 
-        check = replay(sim.tile, out / "states.jsonl")
-        dump(out / "replay.json", check)
-        result["replay_verified"] = check["verified"]
+        try:
+            check = replay(sim.tile, out / "states.jsonl")
+        except (TypeError, ValueError, RuntimeError, OSError) as exc:
+            failures.append(f"replay failed: {exc}")
+        else:
+            dump(out / "replay.json", check)
+            result["replay_verified"] = check["verified"]
+    result.update(passed=not failures, failures=failures)
     dump(out / "report.json", result)
     print(json.dumps(result), flush=True)
     return result["passed"]

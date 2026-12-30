@@ -70,6 +70,15 @@ def test_loopback_opt_in_only(monkeypatch):
         _require_isolation()
 
 
+def test_ros_policy_checks_isolation_before_creating_a_run(monkeypatch, tmp_path):
+    from watosim.cli import run
+
+    monkeypatch.delenv("WATOSIM_ISOLATED_TEST", raising=False)
+    with pytest.raises(SystemExit, match="--network none"):
+        run(None, None, tmp_path / "run", policy="ros")
+    assert not (tmp_path / "run").exists()
+
+
 def _xyz_cloud(ns, points):
     from types import SimpleNamespace
 
