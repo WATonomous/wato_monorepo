@@ -1,0 +1,36 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+build/
+dist/
+runs/
+*.so
+*.dylib
+.DS_Store
+.cuda/
+.prep/
+work/
+exports/
+py312/
+
+node_modules/
+ring-road/
+reports/
+*.foxe
+*.mcap
+*.ply
+*.pt
+*.ckpt
+*.zip
+
+# Local WATonomous typography for Reality View
+.wato-fonts/
+
+# Private EVE exports and GPU-specific TensorRT engines
+.eve-engines/
+*.plan
+*.onnx
+resnet50_trt11_int8*/

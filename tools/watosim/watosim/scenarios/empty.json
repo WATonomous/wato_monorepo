@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "name": "empty",
+  "duration": 9,
+  "seed": 37,
+  "map": "polyline",
+  "centerline": [
+    [
+      -40,
+      0
+    ],
+    [
+      0,
+      0
+    ],
+    [
+      220,
+      0
+    ]
+  ],
+  "ego": {
+    "s": 40,
+    "speed": 7.5,
+    "cruise": 7.5
+  },
+  "actors": []
+}
