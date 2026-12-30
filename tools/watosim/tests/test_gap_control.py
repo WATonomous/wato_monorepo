@@ -114,6 +114,21 @@ def test_stationary_barrier_never_releases_on_repeated_hits():
     assert tracker.resumes == 0
 
 
+def test_distant_parked_car_after_crossing_allows_restart():
+    tracker = GapControl()
+    tracker.observe(0, 10.0)
+    assert tracker.plan(MOVING, 10.0, CRUISE) == (0, "yielding")
+    # A parked car is visible beyond the crossing. Replanning the same
+    # scan cannot count toward the seven fresh scans needed for release.
+    for i in range(1, 7):
+        tracker.observe(i * FRAME, 20.0)
+        for _ in range(6):
+            assert tracker.plan(STOPPED, 20.0, CRUISE) == (0, "yielding")
+    tracker.observe(7 * FRAME, 20.0)
+    assert tracker.plan(STOPPED, 20.0, CRUISE) == (CRUISE, "follow lane")
+    assert tracker.resumes == 1
+
+
 def test_stale_or_duplicate_clears_cannot_release_a_stop():
     tracker = GapControl()
     tracker.observe(0, 10.0)
@@ -165,3 +180,30 @@ def test_empty_source_scan_is_not_clearance(tile):
         tile.update_plan()
         assert tile.control().speed == 0
     assert track.holding and track.empty == 0 and track.resumes == 0
+
+
+def test_traffic_off_requires_fresh_clear_scans_after_intervention(tile):
+    tile.reset(traffic="off")
+    clear = tile.last_scan.points
+    obstacle = np.array([[4.0, y, 0.9, 1.0] for y in (-0.2, 0.0, 0.2)], np.float32)
+
+    def scan(i, points):
+        tile.last_scan = Scan(i * FRAME, points)
+        tile.scan_heights = tile.lidar.above_ground(tile.scan_pose, tile.last_scan)
+        tile.update_plan()
+
+    scan(1, obstacle)
+    assert tile.control().speed == 0 and tile.plan.reason == "obstacle"
+    tile.control("manual", steer=0.5, throttle=0.5)
+    for i in range(2, 6):
+        scan(i, clear)
+        assert tile.control().speed == 0
+    scan(6, clear[:0])
+    assert tile.control().speed == 0 and tile.plan.reason == "waiting for LiDAR"
+    for i in range(7, 13):
+        scan(i, clear)
+        for _ in range(6):
+            tile.update_plan()
+            assert tile.control().speed == 0
+    scan(13, clear)
+    assert tile.control().speed == CRUISE and tile.plan.reason == "follow lane"

@@ -101,6 +101,24 @@ def test_lidar_triggers_stop_before_barrier(demo_tile):
     assert not sim.finished and not sim.contacts
 
 
+def test_lidar_dropout_stops_even_with_traffic_off(demo_tile):
+    sim = _drive(demo_tile, initial_speed=8.0, barrier=48, sensors={"dropout": 1.0})
+    for _ in range(3 * TICK_HZ):
+        assert sim.control().speed == 0 and sim.plan.reason == "waiting for LiDAR"
+        sim.advance()
+    assert sim.vehicle.pose.speed == 0 and not sim.contacts
+
+
+def test_outside_surface_preserves_serializable_state(demo_tile, monkeypatch):
+    sim = _drive(demo_tile)
+    last_height = sim.z
+    monkeypatch.setattr(sim.terrain, "height", lambda x, y: math.nan)
+    with pytest.raises(RuntimeError, match="Outside measured surface"):
+        sim.sample()
+    assert sim.z == last_height
+    json.dumps(sim.state(), allow_nan=False)
+
+
 def test_end_of_tile_requests_stop_on_empty_road(demo_tile):
     sim = _drive(demo_tile, initial_speed=8.0, start=110)
     assert sim.control().speed > 0

@@ -19,11 +19,18 @@ from collections import deque
 import numpy as np
 
 
+def _stopping_distance(speed, lead=0.0):
+    closing = max(speed - lead, 0.0)
+    return 6.1 + 0.32 * speed + closing * closing / 8.8
+
+
 class GapControl:
     def __init__(self):
         self.hits = deque(maxlen=7)
         self.last_ns = -1
         self.empty = 0
+        self.clear_ns = -1
+        self.clear_scans = 0
         self.holding = False
         self.stopped = False
         self.rest_ns = None
@@ -31,6 +38,16 @@ class GapControl:
         self.resumes = 0
         self.side_history = deque(maxlen=4)
         self.entry_x = None
+
+    def confirmed_clear(self, stamp_ns, clear):
+        """Require seven consecutive fresh scans, even when replanning at 60 Hz."""
+        if not clear or stamp_ns - self.clear_ns > 250_000_000:
+            self.clear_scans = 0
+        if stamp_ns > self.clear_ns:
+            self.clear_ns = stamp_ns
+            if clear:
+                self.clear_scans += 1
+        return self.clear_scans >= 7
 
     def observe_sides(self, stamp_ns, ego, points, heights, path):
         """Estimate lateral approach from compact off-path returns in world coordinates.
@@ -130,6 +147,12 @@ class GapControl:
         if entering:
             self.holding = True
             self.empty = 0
+        # Clearance must hold at cruise speed. Using the reduced braking
+        # distance at rest would let us restart into the same barrier.
+        clear = self.confirmed_clear(
+            self.last_ns,
+            not entering and (near is None or near > _stopping_distance(max(v, cruise))),
+        )
         if self.holding:
             # Never release while rolling. Allow numerical noise in the multibody
             # speed estimate and require at least two fresh 10 Hz intervals.
@@ -140,7 +163,8 @@ class GapControl:
             else:
                 self.rest_ns = None
                 self.stopped = False
-            if self.stopped and (self.empty >= 7 or (near is not None and near > 8 and lead > 1.0)):
+            moving_away = near is not None and near > 8 and lead > 1.0
+            if self.stopped and not entering and (clear or moving_away):
                 self.holding = self.stopped = False
                 self.rest_ns = None
                 self.resumes += 1
@@ -148,8 +172,7 @@ class GapControl:
                 return 0.0, "yielding"
         if near is None:
             return cruise, "follow lane"
-        closing = max(v - lead, 0.0)
-        if near < 6.1 + 0.32 * v + closing * closing / 8.8:
+        if near < _stopping_distance(v, lead):
             self.holding = True
             return 0.0, "yielding"
         if lead > 0:

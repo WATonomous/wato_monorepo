@@ -124,12 +124,12 @@ class Planner:
             return Plan(path, 0.0, "no_fresh_scan")
         # Cap cruise before sharp bends and stop at the end of open roads.
         bends = np.diff(np.unwrap(np.arctan2(*np.diff(coords, axis=0).T[::-1])))
-        curvature = float(np.max(np.abs(bends[:25]))) / 2
-        # Sampled arcs consist of many small heading changes. Use the
-        # accumulated turn over three metres to bound lateral acceleration.
+        # Average over 3 m (six 0.5 m intervals) to avoid spurious spikes
+        # at polyline vertices, even on gentle curves. Retain a 2 m bound
+        # for isolated corners whose neighbours turn in the opposite direction.
+        isolated = float(np.max(np.abs(bends[:25]))) / 2
         sustained = float(np.max(np.abs(np.convolve(bends[:25], np.ones(6), "valid")))) / 3
-        if sustained > 0.09:
-            curvature = max(curvature, sustained)
+        curvature = max(isolated, sustained)
         limit_v = min(self.speed_limit, math.sqrt(2.25 / max(0.001, curvature)))
         if not self.route.loop:
             limit_v = min(limit_v, math.sqrt(max(0.0, 5 * (self.route.length - s - 2.5))))

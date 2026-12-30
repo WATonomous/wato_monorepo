@@ -108,6 +108,10 @@ def corridor_distance(pose, points, heights, path):
     return float(d[ids[0]]) if len(ids) else None
 
 
+def _obstacle_distance(speed):
+    return 4.6 + 0.22 * speed + speed**2 / 10.0
+
+
 class TileDrive:
     def __init__(
         self,
@@ -233,9 +237,10 @@ class TileDrive:
         self.environment = weather_at(self.weather_profile, self.tick)
         p = self.vehicle.pose
         self.estimate = Pose(p.x, p.y, p.yaw, p.speed)
-        self.z = float(self.terrain.height(p.x, p.y))
-        if not math.isfinite(self.z):
+        height = float(self.terrain.height(p.x, p.y))
+        if not math.isfinite(height):
             raise RuntimeError("Outside measured surface")
+        self.z = height
         c, s = math.cos(p.yaw), math.sin(p.yaw)
         n = self.terrain.normal(p.x, p.y)
         grade = math.atan2(-n[0] * c - n[1] * s, n[2])
@@ -295,40 +300,40 @@ class TileDrive:
         self.near = corridor_distance(q, points, h, self.plan_line)
         if self.near is not None:
             self.near = max(0.0, self.near + q.x - p.x)
-        if (
-            self.traffic_mode != "off"
-            and self.stop_reason != "end of tile"
-            and self.finish - p.x >= 2.0 + 0.42 * p.speed + p.speed**2 / 7.0
-        ):
-            tracker = self.gaps[segmented is not None]
-            ns = self.last_scan.time_ns if segmented is None else segmented[3]
-            # Empty non-ground output may be legitimate, an empty source scan
-            # cannot establish clearance. Require fresh returns after a gap.
-            if not len(self.last_scan.points):
-                tracker.empty = 0
-                self.plan = Plan(tuple(map(tuple, self.plan_line)), 0.0, "waiting for LiDAR")
-                return
+        tracker = self.gaps[segmented is not None]
+        ns = self.last_scan.time_ns if segmented is None else segmented[3]
+        if self.finish - p.x < 2.0 + 0.42 * p.speed + p.speed**2 / 7.0:
+            self.stop_reason = "end of tile"
+        if self.stop_reason == "end of tile":
+            # Keep the end stop latched as the braking distance drops toward zero.
+            target, reason = 0.0, self.stop_reason
+        elif not len(self.last_scan.points):
+            # Empty non-ground output may be legitimate. An empty source scan
+            # cannot establish clearance in either the raw or segmented stream.
+            for gap in self.gaps.values():
+                gap.empty = 0
+                gap.confirmed_clear(self.last_scan.time_ns, False)
+            target, reason = 0.0, "waiting for LiDAR"
+        elif self.traffic_mode != "off":
             if ns > tracker.last_ns:
                 tracker.observe_sides(ns, q, points, h, self.plan_line)
             tracker.observe(ns, None if self.near is None else p.x + self.near)
             target, reason = tracker.plan(p, self.near, self.speed)
             if not getattr(self, "measured_signals", False) and getattr(self, "signal", None):
                 target, reason = self.traffic.obey_signal(p, target, reason)
-            self.stop = False
             self.stop_reason = ""
-            self.plan = Plan(tuple(map(tuple, self.plan_line)), target, reason)
-            return
-        if not self.stop:
-            # Preserve the first trigger as the braking distance drops toward zero.
-            self.stop_reason = ""
-            if self.finish - p.x < 2.0 + 0.42 * p.speed + p.speed**2 / 7.0:
-                self.stop_reason = "end of tile"
-            elif self.near is not None and self.near < 4.6 + 0.22 * p.speed + p.speed**2 / 10.0:
+        else:
+            clear = tracker.confirmed_clear(
+                ns, self.near is None or self.near > _obstacle_distance(max(p.speed, self.speed))
+            )
+            if self.near is not None and self.near < _obstacle_distance(p.speed):
                 self.stop_reason = "obstacle"
-            self.stop = bool(self.stop_reason)
-        speed = 0.0 if self.stop else self.speed
-        reason = self.stop_reason or "follow lane"
-        self.plan = Plan(tuple(map(tuple, self.plan_line)), speed, reason)
+            elif clear:
+                self.stop_reason = ""
+            target = 0.0 if self.stop_reason else self.speed
+            reason = self.stop_reason or "follow lane"
+        self.stop = bool(self.stop_reason)
+        self.plan = Plan(tuple(map(tuple, self.plan_line)), target, reason)
 
     def control(
         self, mode="auto", steer=0.0, throttle=0.0, brake=0.0, target_offset=0.0, external=None

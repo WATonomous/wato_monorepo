@@ -16,10 +16,24 @@
 from dataclasses import replace
 
 import numpy as np
+import pytest
 
+from watosim.autonomy import Planner
+from watosim.perception import LocalWorld
+from watosim.route import Route
 from watosim.runtime import Simulator
 from watosim.scenario import Scenario
 from watosim.types import Scan
+
+
+def test_gentle_arc_respects_lateral_acceleration_limit():
+    radius = 12.5  # 0.08 / m, below the old 0.09 threshold.
+    angles = np.linspace(0, 3.0, 751)
+    route = Route(radius * np.column_stack([np.sin(angles), 1 - np.cos(angles)]))
+    model = LocalWorld()
+    model.last = 0.0
+    plan = Planner(route, speed_limit=12.0).plan(route.pose(0), model, 0.0)
+    assert plan.target_speed**2 / radius == pytest.approx(2.25, rel=1e-3)
 
 
 def test_ringroad_hairpin_visits_both_legs(monkeypatch):
