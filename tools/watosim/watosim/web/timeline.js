@@ -172,9 +172,12 @@ export function createTimeline(api)
         const response = await fetch('/experiment.json');
         const {states} = await response.json();
         if (k !== version) return;
-        if (states.length !== current.tick) throw Error('Live session changed. Refresh to reconnect.');
+        if (
+          states.length !== current.tick + (current.ended ? 1 : 0) ||
+          (current.ended && states.at(-1).ended !== current.ended))
+          throw Error('Live session changed. Refresh to reconnect.');
         parked = current;
-        recording = [...states, current];
+        recording = current.ended ? states : [...states, current];
         dirty = true;
       })();
       try {

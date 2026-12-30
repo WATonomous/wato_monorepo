@@ -61,7 +61,56 @@ def test_invalid_tick_does_not_change_state(drive, bad):
     assert drive.state() == before
 
 
-def test_local_scene_and_trace(drive, tmp_path):
+def test_failed_scene_sample_preserves_the_running_scene(drive, monkeypatch):
+    trace = []
+    before = step(drive, {"ticks": 3, "cloud": True}, trace)
+    config = drive.config()
+    original = drive.last_scan
+    with monkeypatch.context() as patch:
+
+        def fail(self):
+            assert self.traffic_source == "junction" and self.last_scan is None
+            raise RuntimeError("Outside measured surface")
+
+        patch.setattr(type(drive), "sample", fail)
+        with pytest.raises(RuntimeError, match="Outside measured surface"):
+            step(
+                drive,
+                {
+                    "reset": True,
+                    "traffic": "junction",
+                    "mesh_lidar": True,
+                    "environment": {"rain": 0.5},
+                    "sensors": {"lidar_hz": 20},
+                },
+                trace,
+            )
+    assert drive.config() == config and drive.last_scan is original
+    assert step(drive, {"cloud": True}, trace) == before
+    assert len(trace) == 3
+    assert step(drive, {"reset": True}, trace)["traffic"] == "off"
+    assert not trace
+
+
+def test_terminal_contact_is_recorded_once_and_replays(demo_tile):
+    from watosim.drive import TileDrive
+    from watosim.replay_drive import replay
+
+    sim = TileDrive(demo_tile, initial_speed=8, barrier=35)
+    trace = []
+    for _ in range(10):
+        state = step(sim, {"ticks": 10, "mode": "manual", "throttle": 1}, trace)
+        if state["ended"]:
+            break
+    assert state["ended"] == "contact" and state["contacts"]
+    step(sim, {"ticks": 10}, trace)
+    assert len(trace) == state["tick"] + 1
+    assert json.loads(trace[-1])["contacts"] == list(state["contacts"])
+    report = replay(demo_tile, trace, sim.config())
+    assert report["verified"] and report["end"] == "contact"
+
+
+def test_local_scene_and_trace(drive, tmp_path, monkeypatch):
     with server(drive, 0) as http:
         task = threading.Thread(target=http.serve_forever, daemon=True)
         task.start()
@@ -99,6 +148,14 @@ def test_local_scene_and_trace(drive, tmp_path):
             records = read_states(log)
             assert len(records) == 30 and records[-1]["x"] > records[0]["x"]
             assert len([r for r in records if "scan_sha256" in r]) == 5
+
+            def fail():
+                raise RuntimeError("Outside measured surface")
+
+            monkeypatch.setattr(drive, "advance", fail)
+            code, row = call("/step", b'{"ticks":1}', {"Content-Type": "application/json"})
+            assert code == 500 and json.loads(row) == {"error": "Outside measured surface"}
+            assert call("/states.jsonl")[1] == log.read_bytes()
         finally:
             http.shutdown()
             task.join(timeout=2)

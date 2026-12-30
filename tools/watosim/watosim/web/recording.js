@@ -52,7 +52,9 @@ function valid(s, i, models)
 
 export function readRecording(doc, models)
 {
-  if (doc?.version !== 1 || !Array.isArray(doc.states) || doc.states.length < 2 || doc.states.length > 21600)
+  if (
+    doc?.version !== 1 || !Array.isArray(doc.states) || doc.states.length < 2 ||
+    doc.states.length > 21600 + (doc.states.at(-1)?.ended ? 1 : 0))
     throw Error('Choose a saved WATOSim run with 2 to 21,600 ticks.');
   for (const [i, s] of doc.states.entries()) {
     if (!valid(s, i, models)) throw Error('Malformed recorded state at tick ' + i);

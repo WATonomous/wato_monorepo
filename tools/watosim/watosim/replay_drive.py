@@ -107,8 +107,10 @@ def replay(tile, trace, config=None):
         max_position_error = 0.0
         for i, record in enumerate(trace):
             where = f"tick {i}"
-            if i >= 360 * TICK_HZ or sim.tick != i:
+            if i > 360 * TICK_HZ or sim.tick != i:
                 raise ValueError(f"{where} past the end of the simulation")
+            if i == 360 * TICK_HZ and not sim.finished:
+                sim.finished = "timeout"
             row = json.loads(record) if isinstance(record, str | bytes) else record
             if not isinstance(row, dict):
                 raise ValueError(f"{where} needs a state object")

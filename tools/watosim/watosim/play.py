@@ -21,6 +21,7 @@ import math
 import os
 import threading
 import webbrowser
+from copy import copy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -38,6 +39,13 @@ def snapshot(sim, lidar=False):
         view = np.column_stack([pts[mask, :2] * 10, h[mask] * 10])
         state["cloud"] = np.rint(view[:: max(1, len(view) // 2200)]).astype(int).ravel().tolist()
     return state
+
+
+def _trace_row(sim):
+    row = sim.state()
+    if sim.tick % sim.scan_period == 0:
+        row["scan_sha256"] = hashlib.sha256(sim.last_scan.points.tobytes()).hexdigest()
+    return json.dumps(row, allow_nan=False, separators=(",", ":")).encode() + b"\n"
 
 
 def step(sim, packet, trace=None, notify=None):
@@ -66,10 +74,15 @@ def step(sim, packet, trace=None, notify=None):
         use_mesh = packet.get("mesh_lidar", sim.lidar.mesh_actors)
         if type(use_mesh) is not bool:
             raise ValueError("Expected a boolean for mesh_lidar")
-        sim.weather_profile = conditions
-        sim.sensors = instruments
-        sim.lidar.mesh_actors = use_mesh
-        sim.reset(traffic=traffic)
+        # Reset replaces the per-run state. Share the static tile geometry, but
+        # keep all changes private until the new scene's first scan succeeds.
+        candidate = copy(sim)
+        candidate.weather_profile = conditions
+        candidate.sensors = instruments
+        candidate.lidar = copy(sim.lidar)
+        candidate.lidar.mesh_actors = use_mesh
+        candidate.reset(traffic=traffic)
+        vars(sim).update(vars(candidate))
         if trace is not None:
             trace.clear()
     for _ in range(count):
@@ -77,15 +90,19 @@ def step(sim, packet, trace=None, notify=None):
             break
         sim.control(mode, **args)
         if trace is not None:
-            row = sim.state()
-            if sim.tick % sim.scan_period == 0:
-                row["scan_sha256"] = hashlib.sha256(sim.last_scan.points.tobytes()).hexdigest()
-            trace.append(json.dumps(row, allow_nan=False, separators=(",", ":")).encode() + b"\n")
+            tick = sim.tick
+            row = _trace_row(sim)
         sim.advance()
-        if notify:
-            notify()
         if sim.tick >= 360 * 60 and not sim.finished:
             sim.finished = "timeout"
+        if trace is not None:
+            # A coverage failure can stop the vehicle without advancing the clock.
+            if sim.tick != tick:
+                trace.append(row)
+            if sim.finished:
+                trace.append(_trace_row(sim))
+        if notify:
+            notify()
     return snapshot(
         sim, packet.get("cloud") and packet.get("last", -1) != sim.tick // sim.scan_period
     )
@@ -298,6 +315,8 @@ def server(sim, port, live_port=None, live_camera=False):
             path = urlsplit(self.path).path
             if path == "/lap-map":
                 return self.reply(lap_session.map())
+            if path == "/control-token" and live:
+                return self.reply({"token": live.control_token})
             if path == "/live" and live:
                 with lock:
                     result = live.status()
@@ -446,6 +465,8 @@ def server(sim, port, live_port=None, live_camera=False):
                     result = live.browser(packet) if live else step(sim, packet, trace)
             except (ValueError, TypeError, OverflowError, RecursionError) as e:
                 return self.reply({"error": str(e)[:160] or "Invalid simulation request"}, code=400)
+            except RuntimeError as e:
+                return self.reply({"error": str(e)[:160] or "Simulation failed"}, code=500)
             return self.reply(result)
 
     live = None
