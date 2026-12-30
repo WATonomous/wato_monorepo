@@ -217,74 +217,94 @@ def parser():
     root.add_argument("--version", action="version", version=__version__)
     subs = root.add_subparsers(dest="action", required=True)
     subs.add_parser("list", help="list bundled scenarios")
-    cmd = subs.add_parser("drive", help="run a 60 Hz driving experiment")
-    cmd.add_argument("tile", type=Path)
-    cmd.add_argument("--physics", choices=("bicycle", "chrono"), default="bicycle")
-    cmd.add_argument("--speed", type=float, default=8.0, help="cruise speed in m/s")
-    cmd.add_argument("--initial-speed", type=float, default=0.0)
-    cmd.add_argument("--start", type=float, default=27.0, help="spawn X in local metres")
-    cmd.add_argument("--offset", type=float, default=0.0, help="spawn lateral offset in metres")
-    cmd.add_argument("--barrier", type=float, help="insert an obstacle at local X in metres")
-    group = cmd.add_mutually_exclusive_group()
-    group.add_argument("--traffic", choices=MODES, default="off")
-    group.add_argument(
-        "--scene", type=Path, help="Load traffic and optional weather from scene JSON"
-    )
-    cmd.add_argument("--seed", type=int, default=0)
-    environment = cmd.add_mutually_exclusive_group()
-    environment.add_argument(
-        "--weather",
-        choices=tuple(WEATHER_PRESETS),
-        help="Weather preset on the simulation clock",
-    )
-    environment.add_argument(
-        "--weather-file", type=Path, help="Environment JSON with optional transition"
-    )
-    cmd.add_argument("--rain", type=float, help="Fixed rain intensity (0 to 1)")
-    cmd.add_argument("--visibility", type=float, help="Fixed visibility in metres (20 to 2000)")
-    cmd.add_argument("--exposure", type=float, help="Fixed exposure in EV (-2 to 2)")
-    cmd.add_argument("--twilight", type=float, help="Fixed lighting from day (0) to twilight (1)")
-    cmd.add_argument("--lidar-hz", type=int, choices=(5, 10, 15, 20), default=10)
-    cmd.add_argument("--camera-hz", type=int, choices=(5, 10, 15, 20), default=10)
-    cmd.add_argument("--range-m", type=float, default=65.0)
-    cmd.add_argument("--dropout", type=float, default=0.0)
-    cmd.add_argument(
-        "--mesh-lidar", action="store_true", help="Ray trace moving vehicle and person meshes"
-    )
-    cmd.add_argument(
-        "--forecast",
-        action="store_true",
-        help="Evaluate learned 400 ms occupancy in shadow mode",
-    )
-    cmd.add_argument("--out", type=Path, required=True)
-    cmd.add_argument("--seconds", type=float, default=12.0)
-    cmd.add_argument("--scenario", choices=("auto", "intervene", "turn", "brake"), default="auto")
-    cmd.add_argument("--mcap", action="store_true")
-    cmd.add_argument(
-        "--imagine",
-        action="store_true",
-        help="Log four 5 Hz action branches using --camera or --socket",
-    )
-    cmd.add_argument("--controller", choices=("pure-pursuit", "mpc"))
-    cmd.add_argument("--patchwork", action="store_true")
-    cmd.add_argument(
-        "--eve",
-        action="store_true",
-        help="Isolated EVE graph with WATO tracking, main behaviour tree and measurement-based signals",
-    )
-    cmd.add_argument(
-        "--stack",
-        action="store_true",
-        help="Use isolated WATO Patchwork, Eidos, TrajectoryCore and MPC",
-    )
-    camera = cmd.add_mutually_exclusive_group()
-    camera.add_argument("--camera", action="store_true", help="render a CUDA roof camera")
-    camera.add_argument(
-        "--cpu-camera",
-        action="store_true",
-        help="CPU Gaussian camera with per-ray traffic occlusion",
-    )
-    camera.add_argument("--socket", type=Path, help="use a local CUDA camera service")
+    for name, help_text in (
+        ("drive", "run a 60 Hz driving experiment"),
+        ("play", "drive a scene in a local browser"),
+    ):
+        cmd = subs.add_parser(name, help=help_text)
+        cmd.add_argument("tile", type=Path)
+        cmd.add_argument("--physics", choices=("bicycle", "chrono"), default="bicycle")
+        cmd.add_argument("--speed", type=float, default=8.0, help="cruise speed in m/s")
+        cmd.add_argument("--initial-speed", type=float, default=0.0)
+        cmd.add_argument("--start", type=float, default=27.0, help="spawn X in local metres")
+        cmd.add_argument("--offset", type=float, default=0.0, help="spawn lateral offset in metres")
+        cmd.add_argument("--barrier", type=float, help="insert an obstacle at local X in metres")
+        group = cmd.add_mutually_exclusive_group()
+        group.add_argument("--traffic", choices=MODES, default="off")
+        group.add_argument(
+            "--scene", type=Path, help="Load traffic and optional weather from scene JSON"
+        )
+        cmd.add_argument("--seed", type=int, default=0)
+        environment = cmd.add_mutually_exclusive_group()
+        environment.add_argument(
+            "--weather",
+            choices=tuple(WEATHER_PRESETS),
+            help="Weather preset on the simulation clock",
+        )
+        environment.add_argument(
+            "--weather-file", type=Path, help="Environment JSON with optional transition"
+        )
+        cmd.add_argument("--rain", type=float, help="Fixed rain intensity (0 to 1)")
+        cmd.add_argument("--visibility", type=float, help="Fixed visibility in metres (20 to 2000)")
+        cmd.add_argument("--exposure", type=float, help="Fixed exposure in EV (-2 to 2)")
+        cmd.add_argument(
+            "--twilight", type=float, help="Fixed lighting from day (0) to twilight (1)"
+        )
+        cmd.add_argument("--lidar-hz", type=int, choices=(5, 10, 15, 20), default=10)
+        cmd.add_argument("--camera-hz", type=int, choices=(5, 10, 15, 20), default=10)
+        cmd.add_argument("--range-m", type=float, default=65.0)
+        cmd.add_argument("--dropout", type=float, default=0.0)
+        cmd.add_argument(
+            "--mesh-lidar", action="store_true", help="Ray trace moving vehicle and person meshes"
+        )
+        cmd.add_argument(
+            "--forecast",
+            action="store_true",
+            help="Evaluate learned 400 ms occupancy in shadow mode",
+        )
+        if name == "play":
+            cmd.add_argument("--port", type=int, default=8765)
+            cmd.add_argument("--no-open", action="store_true")
+            cmd.add_argument("--foxglove-port", type=int, help="Loopback-only live Foxglove socket")
+            cmd.add_argument(
+                "--live-camera",
+                nargs="?",
+                const="preview",
+                choices=("preview", "synthesis"),
+                help="CPU Gaussian roof camera. Synthesis adds per-ray traffic occlusion.",
+            )
+        else:
+            cmd.add_argument("--out", type=Path, required=True)
+            cmd.add_argument("--seconds", type=float, default=12.0)
+            cmd.add_argument(
+                "--scenario", choices=("auto", "intervene", "turn", "brake"), default="auto"
+            )
+            cmd.add_argument("--mcap", action="store_true")
+            cmd.add_argument(
+                "--imagine",
+                action="store_true",
+                help="Log four 5 Hz action branches using --camera or --socket",
+            )
+            cmd.add_argument("--controller", choices=("pure-pursuit", "mpc"))
+            cmd.add_argument("--patchwork", action="store_true")
+            cmd.add_argument(
+                "--eve",
+                action="store_true",
+                help="Isolated EVE graph with WATO tracking, main behaviour tree and measurement-based signals",
+            )
+            cmd.add_argument(
+                "--stack",
+                action="store_true",
+                help="Use isolated WATO Patchwork, Eidos, TrajectoryCore and MPC",
+            )
+            camera = cmd.add_mutually_exclusive_group()
+            camera.add_argument("--camera", action="store_true", help="render a CUDA roof camera")
+            camera.add_argument(
+                "--cpu-camera",
+                action="store_true",
+                help="CPU Gaussian camera with per-ray traffic occlusion",
+            )
+            camera.add_argument("--socket", type=Path, help="use a local CUDA camera service")
     clip = subs.add_parser("drive-video", help="render a physical state trace on CUDA")
     clip.add_argument("tile", type=Path)
     clip.add_argument("drive", type=Path)
@@ -371,7 +391,7 @@ def execute(a):
         from .drive_render import movie
 
         return movie(a.tile, a.drive, a.output, a.view, a.fps, a.scale, not a.no_hud)
-    if a.action == "drive":
+    if a.action in ("drive", "play"):
         from .conditions import WEATHER_PRESETS
         from .drive import TileDrive, record_drive
         from .reactive import validate_scene_file
@@ -398,6 +418,10 @@ def execute(a):
                 raise ValueError("Expected an environment object")
         elif not environment:
             environment = scene_weather
+        if a.action == "play":
+            from .play import check_scene
+
+            check_scene(a.tile, a.forecast)
         sim = TileDrive(
             a.tile,
             physics=a.physics,
@@ -413,6 +437,12 @@ def execute(a):
             environment=environment,
             forecast=a.forecast,
         )
+        if a.action == "play":
+            from .play import serve
+
+            if a.live_camera and a.foxglove_port is None:
+                raise ValueError("--live-camera requires --foxglove-port")
+            return serve(sim, a.port, not a.no_open, a.foxglove_port, a.live_camera)
         if a.eve:
             a.stack = True
             if sim.signal and not (a.socket or a.camera or a.cpu_camera):
