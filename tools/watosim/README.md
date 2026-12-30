@@ -10,3 +10,5 @@ uv run --locked --python 3.11 --extra drive python -m watosim.replay_drive runs/
 ```
 
 Use a fresh output directory for each run. Add `--mcap` to the drive command to record sensor topics.
+
+For the isolated ROS bridge, see [integrations](docs/integrations.md) and the [EVE closed loop](docs/eve.md).

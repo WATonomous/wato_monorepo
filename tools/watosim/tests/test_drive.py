@@ -228,3 +228,62 @@ def test_recording_sensor_payloads_and_clock(demo_tile, tmp_path):
     assert info.k[0] == pytest.approx(766.2778 / 8)
     assert info.p[6] == pytest.approx(401.9297 / 8)
     np.testing.assert_allclose(np.asarray(Image.open(BytesIO(bytes(image.data)))), front, atol=3)
+
+
+def test_bridge_expires_last_controller_command(demo_tile):
+    from collections import Counter
+    from types import SimpleNamespace
+
+    from watosim.drive_ros import Bridge
+
+    # Exercise the adapter without creating a DDS node.
+    sim = _drive(demo_tile)
+    bridge = Bridge.__new__(Bridge)
+    bridge.last = -999
+    bridge.expiry_starts = []
+    bridge.count = Counter()
+    bridge.segmenter = None
+    motion = Command(5.0, 0.03)
+    inputs = iter([None, motion] + [None] * 20)
+    bridge.sensors = SimpleNamespace(command=lambda: next(inputs))
+    bridge.command(sim)
+    assert sim.cmd == Command(0.0, 0.0)
+    sim.advance()
+    bridge.command(sim)
+    assert sim.cmd == motion
+    for _ in range(17):
+        sim.advance()
+        bridge.command(sim)
+    assert sim.cmd == Command(0.0, 0.0)
+    assert bridge.count["moving_commands"] == 1
+    assert bridge.count["expired_ticks"] == 2
+    assert bridge.expiry_starts == [17]
+
+
+def test_out_of_order_patchwork_scan_cannot_replace_newer_observation():
+    from types import SimpleNamespace
+
+    from watosim.drive_ros import Segmentation
+    from watosim.types import Pose, Scan
+
+    def message(ns):
+        return SimpleNamespace(
+            header=SimpleNamespace(frame_id="lidar_cc", stamp=SimpleNamespace(sec=0, nanosec=ns)),
+            fields=[SimpleNamespace(name=k, offset=i * 4, datatype=7) for i, k in enumerate("xyz")],
+            width=1,
+            height=1,
+            point_step=12,
+            is_bigendian=False,
+            data=np.array([8.0, 0.0, -1.0], dtype="<f4").tobytes(),
+        )
+
+    adapter = Segmentation()
+    pose = Pose(28.0, 6.0, 0.0)
+    for ns in (0, 100_000_000):
+        adapter.observe(Scan(ns, np.empty((0, 4))), pose)
+    adapter.nonground(message(100_000_000))
+    adapter.nonground(message(0))
+    ns, capture_pose, points = adapter.output
+    assert ns == 100_000_000
+    assert capture_pose == pose
+    np.testing.assert_allclose(points, [[8.0, 0.0, 1.11]], atol=1e-6)

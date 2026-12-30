@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from contextlib import ExitStack, closing
 from dataclasses import replace
 from pathlib import Path
@@ -77,6 +78,10 @@ def run(
     device="cpu",
     own_tf=True,
 ):
+    if policy == "ros":
+        from .wato_bridge import _require_isolation
+
+        _require_isolation()
     if policy == "cautious":
         opts = replace(opts, cautious=True)
     sim = Simulator(s, opts)
@@ -109,20 +114,34 @@ def run(
     n_predictions = 0
     with ExitStack() as stack:
         trace = stack.enter_context((out / "trace.jsonl").open("w")) if out else None
-        recorder = None
+        recorder = live = None
         if bag:
             from .ros import RosBag
 
             recorder = stack.enter_context(
                 closing(RosBag(str(out / "sensors.mcap"), publish_estimate=own_tf))
             )
+        if policy == "ros":
+            from .ros import LiveRos
+
+            live = stack.enter_context(closing(LiveRos(publish_estimate=own_tf, timeout_sec=0.001)))
+
+            def external(tick):
+                return live.command()
+
         if policy == "constant":
 
             def external(tick):
                 return Command(s.cruise, 0.0)
 
+        started = time.monotonic()
         stream = stack.enter_context(closing(sim.frames(external)))
         for frame in stream:
+            if live:
+                wait = started + frame.time_ns * 1e-9 - time.monotonic()
+                if wait > 0:
+                    time.sleep(wait)
+                live.write(frame)
             if recorder:
                 recorder.write(frame)
             score.add(frame)
@@ -246,6 +265,18 @@ def parser():
         action="store_true",
         help="Log four 5 Hz action branches using --camera or --socket",
     )
+    cmd.add_argument("--controller", choices=("pure-pursuit", "mpc"))
+    cmd.add_argument("--patchwork", action="store_true")
+    cmd.add_argument(
+        "--eve",
+        action="store_true",
+        help="Isolated EVE graph with WATO tracking, main behaviour tree and measurement-based signals",
+    )
+    cmd.add_argument(
+        "--stack",
+        action="store_true",
+        help="Use isolated WATO Patchwork, Eidos, TrajectoryCore and MPC",
+    )
     camera = cmd.add_mutually_exclusive_group()
     camera.add_argument("--camera", action="store_true", help="render a CUDA roof camera")
     camera.add_argument(
@@ -306,7 +337,9 @@ def parser():
             p.add_argument("--shifts", type=float, nargs="+", default=[-0.5, 0.0, 0.5])
             continue
         if name == "run":
-            p.add_argument("--policy", choices=("auto", "cautious", "constant"), default="auto")
+            p.add_argument(
+                "--policy", choices=("auto", "cautious", "constant", "ros"), default="auto"
+            )
             p.add_argument(
                 "--external-localization",
                 action="store_true",
@@ -380,12 +413,27 @@ def execute(a):
             environment=environment,
             forecast=a.forecast,
         )
+        if a.eve:
+            a.stack = True
+            if sim.signal and not (a.socket or a.camera or a.cpu_camera):
+                raise ValueError("Signalized EVE trials require a camera source")
+            if a.lidar_hz != 10:
+                raise ValueError("EVE tracker is configured for 10 Hz LiDAR")
+        if a.stack:
+            if a.controller and a.controller != "mpc":
+                raise ValueError("The unified WATO stack requires MPC")
+            a.controller = "mpc"
+            a.patchwork = True
+        if a.patchwork and not a.controller:
+            raise ValueError("--patchwork needs --controller")
+        if a.controller and a.scenario != "auto":
+            raise ValueError("WATO controls the auto scenario only")
         camera = None
         if a.imagine and not (a.camera or a.socket or a.cpu_camera):
             raise ValueError("--imagine requires --camera, --cpu-camera or --socket")
         if a.camera or a.socket or a.cpu_camera:
-            if not (a.mcap or a.imagine):
-                raise ValueError("Use --mcap or --imagine to consume images")
+            if not (a.mcap or a.controller or a.imagine):
+                raise ValueError("Use --mcap, --controller or --imagine to consume images")
             from .drive_render import Front, socket_camera
 
         with ExitStack() as ctx:
@@ -397,12 +445,20 @@ def execute(a):
                 camera = SynthesisFront(a.tile, Path(ctx.enter_context(TemporaryDirectory())))
             elif a.camera or a.socket:
                 camera = Front(a.tile) if a.camera else socket_camera(a.socket)
+            bridge = None
+            if a.controller:
+                from .drive_ros import isolated_bridge
+
+                bridge = ctx.enter_context(
+                    isolated_bridge(a.controller, a.patchwork, stack_mode=a.stack, eve=a.eve)
+                )
             return record_drive(
                 sim,
                 a.out,
                 a.seconds,
                 a.scenario,
                 bag=a.mcap,
+                bridge=bridge,
                 images=camera,
                 imagine=a.imagine,
             )
