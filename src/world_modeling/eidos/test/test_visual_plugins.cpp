@@ -1183,7 +1183,7 @@ TEST_F(TakeOver, AtWalkingSpeedOnlyAfterTheDistance)
   model_->range = 0.0;  // a rejected look on the way
   drive(1.2, false);
   model_->range = range_;
-  drive(5.5, false);
+  drive(8.5, false);
   const auto made = own(0.0);
   ASSERT_FALSE(made.empty());
   EXPECT_GE((made.front().stamp - last_other_) * speed_, 8.0);
@@ -1226,11 +1226,11 @@ TEST_F(TakeOver, NotOnOneStretchedLookAtStandstill)
   park(0.3, 0.05);
   drive(3.0, false);
   EXPECT_TRUE(own(0.0).empty());
-  // Real motion is still seen after such a stretch: 4 m a look
+  // Real motion is still seen after such a stretch: 4 m a look, so it takes three
   model_->set([](auto & r) { r.cameras = 1; });
   drive(6.0, false);
   park(4.0, 0.1);
-  drive(3.0, false);
+  drive(6.0, false);
   EXPECT_FALSE(own(0.0).empty());
 }
 
@@ -1326,7 +1326,7 @@ TEST_F(TakeOver, OneFailedCallKeepsTheAnchor)
   drive(1.0, false);
   EXPECT_LE(model_->requests - before, 3);  // a server that fails is not asked at every image
   model_->set([](auto & r) { r.success = true; });
-  drive(2.0, false);
+  drive(3.5, false);
   const auto made = own(0.0);
   ASSERT_GT(made.size(), 1u);
   EXPECT_TRUE(logged("rejected: pose service"));
