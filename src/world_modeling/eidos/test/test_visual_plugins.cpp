@@ -133,6 +133,7 @@ public:
           response.relative_pose.position.x = speed * (b - a);
           if (speed * (b - a) > range) response.cameras = 1;
         }
+        if (b - a > longest) response.cameras = 1;
         if (alternate && requests % 2 == 0) response.relative_pose.position.x *= -1.0;
         if (latency > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(latency));
         pose_->send_response(*id, response);
@@ -162,6 +163,7 @@ public:
   rclcpp::Node::SharedPtr node_;
   std::atomic<bool> silent{false};
   std::atomic<int> requests{0};
+  std::atomic<double> longest{1e9};  ///< s, longer looks do not match
   std::atomic<bool> alternate{false};  ///< every second motion points backwards
   std::atomic<double> speed{0.0};  ///< m/s; 0: always the same `answer`
   std::atomic<double> range{1e9};  ///< m
@@ -1240,14 +1242,39 @@ TEST_F(TakeOver, SlowDrivingAddsUpAfterALongBadStretch)
   EXPECT_TRUE(own(0.0).empty());
   model_->range = 8.0;
   const double works = now_;
-  drive(6.0, false);
+  drive(10.0, false);
   const auto made = own(0.0);
   ASSERT_FALSE(made.empty());
   std::cout << "first state made " << made.front().made - works << " s after the looks work again\n";
-  EXPECT_LT(made.front().made - works, 5.0);
+  EXPECT_LT(made.front().made - works, 9.0);
+  EXPECT_GE((made.front().stamp - works) * speed_, 7.0);  // what nobody saw does not count
   EXPECT_GT(linkSigma(made.front()), 200.0);  // the 8 s nobody saw stay in the link
   expectAllHeld();
 }
+
+/// Seconds without a usable look at a parked car, then the speed (m/s) at which it drives off.
+class DriveOff : public TakeOver, public ::testing::WithParamInterface<std::pair<double, double>>
+{};
+
+TEST_P(DriveOff, IsLeftToAHealthyLiso)
+{
+  // The last LISO state is too long ago to be matched, and LISO makes its next one after 5 m.
+  const auto [bad, speed] = GetParam();
+  begin(0.0, 1e9);
+  model_->latency = 0.02;
+  model_->longest = 3.0;
+  model_->set([](auto & r) { r.cameras = 1; });
+  drive(bad, false);
+  park(speed, 0.0);  // a look a second
+  drive(5.0 / speed, false);
+  EXPECT_TRUE(own(0.0).empty());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+  TakeOver,
+  DriveOff,
+  ::testing::Values(
+    std::pair{20.0, 1.5}, std::pair{8.0, 2.0}, std::pair{8.0, 2.5}, std::pair{8.0, 3.0}, std::pair{4.0, 3.0}));
 
 TEST_F(TakeOver, NotOnTheDriftOfManyLooksAtStandstill)
 {

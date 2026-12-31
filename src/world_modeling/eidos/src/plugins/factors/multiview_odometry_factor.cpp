@@ -62,9 +62,10 @@ constexpr double kGiveUpSec = 10.0;
 /// A new anchor is looked for after this many failed looks in a row from one this old (s of data time).
 constexpr std::size_t kNewAnchorLooks = 3;
 constexpr double kNewAnchorAgeSec = 2.0;
-/// The speed after a gap counts as travel over at most this much of it (s): over a long one the noise of a single look
-/// at a parked vehicle would become a long way.
-constexpr double kMaxCountedGapSec = 5.0;
+/// The speed after a gap counts as travel over the gap only up to this length (s). After a longer one the vehicle may
+/// have stood all the time, so only what looks have seen counts: a parked one that drives off is then left to its
+/// healthy LISO, and the noise of a single look does not become a long way.
+constexpr double kMaxCountedGapSec = 2.0;
 /// A step slower than this (m/s) is noise. Recorded looks at a standing vehicle drift by up to 0.05 m a second, always
 /// the same way, so they would add up.
 constexpr double kMinCountedSpeed = 0.2;
@@ -637,7 +638,7 @@ std::optional<MultiViewOdometryFactor::Keyframe> MultiViewOdometryFactor::tryCan
   // A step the cameras disagree about by as much as its length does not show that the vehicle moves
   const bool moves = step.norm() > std::max(estimate->trans_spread, kMinCountedSpeed * seconds);
   const gtsam::Pose3 travelled =
-    moves ? from.travelled * held(std::min(gap, kMaxCountedGapSec)) * estimate->a_from_b : from.travelled;
+    moves ? from.travelled * held(gap > kMaxCountedGapSec ? 0.0 : gap) * estimate->a_from_b : from.travelled;
   if (travelled.translation().norm() < distance) {
     failed_looks_ = 0;
     if (moves && unseen > kMaxCountedGapSec) {

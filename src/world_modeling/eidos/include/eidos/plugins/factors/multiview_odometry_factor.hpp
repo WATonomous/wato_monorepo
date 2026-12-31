@@ -149,7 +149,7 @@ private:
   {
     double stamp = 0.0;
     gtsam::Pose3 motion;  ///< since the anchor
-    gtsam::Pose3 travelled;  ///< the same, with only kMaxCountedGapSec of each stretch that no look covers
+    gtsam::Pose3 travelled;  ///< the same without the stretches over kMaxCountedGapSec that no look covers
     double unseen = 0.0;  ///< s since the anchor that no look covers
   };
 
