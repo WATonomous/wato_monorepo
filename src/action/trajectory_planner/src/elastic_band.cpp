@@ -23,14 +23,16 @@
 #include <stdexcept>
 #include <vector>
 
+#include "costmap_msgs/msg/cost_values.hpp"
 #include "trajectory_planner/distance_field.hpp"
 
 namespace trajectory_planner
 {
 
+using costmap_msgs::msg::CostValues;
+
 namespace
 {
-constexpr int8_t LETHAL_COST = 100;
 // ponytail: 3 circles over-cover a 4 x 2.4 m box by ~0.17 m at the sides; more circles fit tighter.
 constexpr int FOOTPRINT_CIRCLES = 3;
 // Upper bound on band length, so a garbage path cannot stall the costmap callback.
@@ -163,7 +165,7 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
   }
 
   const DistanceField field(
-    costmap, LETHAL_COST, config_.influence_distance + circle_radius_ + 2.0 * costmap.info.resolution);
+    costmap, CostValues::LETHAL, config_.influence_distance + circle_radius_ + 2.0 * costmap.info.resolution);
   auto point = [&](size_t i) {
     return std::array<double, 2>{
       stations[i].x + offset[i] * stations[i].nx, stations[i].y + offset[i] * stations[i].ny};

@@ -18,10 +18,12 @@
 #include <cmath>
 #include <utility>
 
+#include "costmap_msgs/msg/cost_values.hpp"
+
 namespace trajectory_planner
 {
 
-static constexpr int8_t LETHAL_COST = 100;
+using costmap_msgs::msg::CostValues;
 
 TrajectoryCore::TrajectoryCore(const TrajectoryConfig & config)
 : config_(config)
@@ -123,8 +125,8 @@ wato_trajectory_msgs::msg::Trajectory TrajectoryCore::compute_trajectory(
     // multiplier, so behaviour near pedestrians is unchanged until the cap has been tested on the car.
     double yaw = yaw_from_pose(planning_path.poses[i].pose);
     int8_t cost = get_max_footprint_cost(pos.x, pos.y, yaw, costmap);
-    if (cost > 0 && cost < LETHAL_COST) {
-      const double cost_scale = 1.0 - static_cast<double>(cost) / LETHAL_COST;
+    if (cost > 0 && cost < CostValues::LETHAL) {
+      const double cost_scale = 1.0 - static_cast<double>(cost) / CostValues::LETHAL;
       if (config_.elastic_band.enabled) {
         target_speed = std::min(target_speed, effective_max_speed * cost_scale);
       } else {
@@ -207,7 +209,7 @@ std::optional<double> TrajectoryCore::find_first_collision(
       auto check_corner = [&](double lx, double ly) -> bool {
         double wx = interp_x + lx * cos_t - ly * sin_t;
         double wy = interp_y + lx * sin_t + ly * cos_t;
-        return get_cost(wx, wy) >= LETHAL_COST;
+        return get_cost(wx, wy) >= CostValues::LETHAL;
       };
 
       // Sweep the full front edge of the vehicle footprint
