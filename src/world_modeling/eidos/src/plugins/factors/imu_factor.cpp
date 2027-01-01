@@ -105,6 +105,10 @@ void ImuFactor::onInitialize()
   node_->get_parameter(prefix + ".initialization.warmup_samples", warmup_samples_);
   node_->get_parameter(prefix + ".initialization.stationary_gyr_threshold", stationary_gyr_threshold_);
   node_->get_parameter(prefix + ".prior.velocity_sigma_moving", velocity_sigma_moving_);
+  velocity_sigma_start_ = node_->declare_parameter(prefix + ".prior.velocity_sigma_start", velocity_sigma_moving_);
+  if (!(velocity_sigma_start_ > 0.0)) {
+    throw std::invalid_argument(name_ + ": prior.velocity_sigma_start must be positive");
+  }
   node_->get_parameter(prefix + ".prior.acc_bias_sigma", acc_bias_sigma_);
   node_->get_parameter(prefix + ".prior.gyr_bias_sigma", gyr_bias_sigma_);
   node_->get_parameter(prefix + ".max_data_gap", max_data_gap_);
@@ -188,7 +192,11 @@ StampedFactorResult ImuFactor::latchFactor(gtsam::Key key, double timestamp)
 
   if (!has_last_key_) {
     // First state: gravity-aligned at the pose tracking started from, bias from the warmup. The velocity
-    // prior is loose: an IMU cannot tell a vehicle at rest from one that drives straight on.
+    // prior is loose: an IMU cannot tell a vehicle at rest from one that drives straight on. Only the
+    // configuration can say that the vehicle starts at rest, and only for the first state since the node
+    // started: when tracking begins again, the vehicle may be moving.
+    const double v_sigma = started_ ? velocity_sigma_moving_ : velocity_sigma_start_;
+    started_ = true;
     {
       std::lock_guard<std::mutex> lock(imu_mtx_);
       while (!buffer_.empty() && buffer_.front().t <= timestamp) buffer_.pop_front();
@@ -200,7 +208,7 @@ StampedFactorResult ImuFactor::latchFactor(gtsam::Key key, double timestamp)
     result.values.insert(v_key, gtsam::Vector3(gtsam::Vector3::Zero()));
     result.values.insert(b_key, initial_bias_);
     result.factors.push_back(gtsam::make_shared<gtsam::PriorFactor<gtsam::Vector3>>(
-      v_key, gtsam::Vector3::Zero(), gtsam::noiseModel::Isotropic::Sigma(3, velocity_sigma_moving_)));
+      v_key, gtsam::Vector3::Zero(), gtsam::noiseModel::Isotropic::Sigma(3, v_sigma)));
     result.factors.push_back(gtsam::make_shared<gtsam::PriorFactor<gtsam::imuBias::ConstantBias>>(
       b_key,
       initial_bias_,
@@ -220,7 +228,7 @@ StampedFactorResult ImuFactor::latchFactor(gtsam::Key key, double timestamp)
       "[%s] first state %s: velocity prior 0 +- %.2f m/s",
       name_.c_str(),
       gtsam::DefaultKeyFormatter(key).c_str(),
-      velocity_sigma_moving_);
+      v_sigma);
     return result;
   }
 
