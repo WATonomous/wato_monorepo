@@ -39,6 +39,7 @@ class Motion:
         self._speeds = deque()
         self._accelerations = deque()
         self._time = None
+        self._last_moving = 0.0
         self.speed = 0.0
         self.along = 0.0
         self.sideways = 0.0
@@ -67,7 +68,10 @@ class Motion:
             duration, acceleration = _look_back(self._accelerations, time, self.along)
             if duration:
                 self.jerk = (self.along - acceleration) / duration
-        if self.speed < STANDSTILL_MPS:
+        if self.speed >= STANDSTILL_MPS:
+            self._last_moving = time
+        elif time - self._last_moving > 2 * WINDOW_S:
+            # Until now, the jerk still contained the braking itself.
             self.emergency = False
 
     def braking_needed(self, other):
@@ -142,7 +146,7 @@ class AllowEmergencyBraking(py_trees.behaviour.Behaviour):
     Exempt EVE's braking if a hazard that just appeared is too close for comfortable braking.
 
     It is decided once, when the hazard appears, so that reacting late is no excuse. The exemption
-    ends when EVE stands still.
+    ends once EVE has stood still for a second.
     """
 
     def __init__(self, motion, hazard, comfortable_mps2, name="AllowEmergencyBraking"):
