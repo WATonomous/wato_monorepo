@@ -12,22 +12,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """
-Turn one scenario config into many, by picking values from allowed ranges.
+Turn one scenario config into many, by adding seeded random offsets to its values.
+
+Only scenarios with randomize="true" are sampled. The others are left out of the output, so a
+batch never runs the tests that fail on purpose. Run those from the template.
+
+Usage: python3 sampler.py [--count N] [--seed N] [--scenario NAME ...] [--template FILE]
+                          [--output FILE]
 """
 
+import argparse
 import copy
 import random
 import xml.etree.ElementTree as ET
 
-# inputs: 
-#    <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
-#    <other_actor x="10.7" y="-57.4" z="0.0" yaw="0.6" model="vehicle.does_not.exist"/>
-#    <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="60"/>
-# outputs: these but randomized
-
-# use the existing scenario as a read-only template, and write the variations to a new file.
-# dont edit actual file since it would prevent you from backtracking, make a copy instead
-# copy over scenario file, just one scenario config for robot tests so can get link
+# The template is only read. The variations go to a new file, so the original values stay known.
 TEMPLATE = "scenario_config.xml"
 OUTPUT = "scenario_config_run.xml"
 
@@ -41,14 +40,10 @@ RANGES = {
 
 
 def sample(scenarios, ranges, count, seed):
-    """Return `count` variations of each randomized scenario, and the others unchanged."""
+    """Return `count` variations of each scenario."""
     rng = random.Random(seed)
     entries = []
     for scenario in scenarios:
-        # checks if scenario is supposed to be randomized or not
-        if scenario.get("randomize", "false") != "true":
-            entries.append(copy.deepcopy(scenario))
-            continue
         for i in range(count):
             variation = copy.deepcopy(scenario)
             variation.set("name", f"{scenario.get('name')}_{i}")
@@ -60,16 +55,44 @@ def sample(scenarios, ranges, count, seed):
     return entries
 
 
+def sampled_values(scenario, ranges):
+    """Return the values of `scenario` that `sample` varies, as {"element attribute": value}."""
+    return {
+        f"{tag} {attribute}": element.get(attribute)
+        for tag, attribute in ranges
+        for element in scenario.findall(tag)
+    }
+
+
 def main():
-    """Write the sampled scenarios to OUTPUT."""
-    template = ET.parse(TEMPLATE).getroot()
-    root = ET.Element("scenarios")
-    root.extend(sample(template.findall("scenario"), RANGES, count=3, seed=42))
+    """Write the sampled scenarios to the output file."""
+    parser = argparse.ArgumentParser(
+        description="Sample many scenarios from one config."
+    )
+    parser.add_argument("--count", type=int, default=10, help="variations per scenario")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--scenario", nargs="+", metavar="NAME", help="default: all randomized"
+    )
+    parser.add_argument("--template", default=TEMPLATE)
+    parser.add_argument("--output", default=OUTPUT)
+    args = parser.parse_args()
+    if args.count < 1:
+        parser.error("--count has to be at least 1")
+
+    template = ET.parse(args.template).getroot()
+    scenarios = template.findall("scenario[@randomize='true']")
+    if args.scenario:
+        unknown = set(args.scenario) - {scenario.get("name") for scenario in scenarios}
+        if unknown:
+            parser.error(f"no randomized scenario named {', '.join(sorted(unknown))}")
+        scenarios = [s for s in scenarios if s.get("name") in args.scenario]
+    root = ET.Element("scenarios", seed=str(args.seed))
+    root.extend(sample(scenarios, RANGES, args.count, args.seed))
     ET.indent(root)
-    ET.ElementTree(root).write(OUTPUT, encoding="utf-8", xml_declaration=True)
+    ET.ElementTree(root).write(args.output, encoding="utf-8", xml_declaration=True)
+    print(f"Wrote {len(root)} tests to {args.output} (seed {args.seed})")
 
 
 if __name__ == "__main__":
     main()
-
-

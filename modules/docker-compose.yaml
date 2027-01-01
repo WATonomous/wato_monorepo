@@ -280,6 +280,9 @@ services:
     environment:
       - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=all
+    volumes:
+      # Recordings of sim_automated_test. CARLA writes them, so the path has to be the same in both containers.
+      - ${MONO_DIR}/src/simulation/sim_automated_test/results:/opt/scenario_runner/results
     command: /bin/bash -c "./CarlaUnreal.sh -nosound -RenderOffscreen -quality-level=Epic -carla-rpc-port=${CARLA_PORT}"
     deploy:
       resources:
@@ -292,6 +295,9 @@ services:
     image: carlasim/carla:0.10.0
     init: true
     network_mode: host
+    volumes:
+      # Recordings of sim_automated_test. CARLA writes them, so the path has to be the same in both containers.
+      - ${MONO_DIR}/src/simulation/sim_automated_test/results:/opt/scenario_runner/results
     command: /bin/bash -c "./CarlaUnreal.sh -nosound -nullrhi -carla-rpc-port=${CARLA_PORT}"
 
   simulation_source:
@@ -332,6 +338,8 @@ services:
     image: "${SIMULATION_IMAGE}:${TAG}"
     volumes:
       - ${MONO_DIR}/maps:/opt/watonomous/maps:ro
+      # Recordings of sim_automated_test. CARLA writes them, so the path has to be the same in both containers.
+      - ${MONO_DIR}/src/simulation/sim_automated_test/results:/opt/scenario_runner/results
     environment:
       - RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION}
       - ROS_DOMAIN_ID=${ROS_DOMAIN_ID}

@@ -12,9 +12,10 @@ Town10 is the only map used for now.
 | `scenario_library/` | One Python file per scenario type | `straight_line.py` works |
 | `agent_route.py` | Finds the goal along the lane and sends it to EVE's stack | Working |
 | `json_result.py` | Reads the results, exits with 1 on a failed or missing result | Working |
-| `sampler.py` | Makes many configs from value ranges | Placeholder |
+| `sampler.py` | Writes `scenario_config_run.xml`: many tests with seeded random offsets | Working |
+| `scenario_config_run.xml` | The sampled tests, ignored by git | Generated |
 | `replay_log.py` | Records a run for replay | Placeholder |
-| `evaluation.py` | Summarises a batch | Working |
+| `evaluation.py` | Summarises a batch: pass rate, failed checks, sampled values of failures | Working |
 | `requirements.txt` | Python packages for the simulation image | Working |
 | `results/` | JSON results, ignored by git | Working |
 
@@ -72,9 +73,25 @@ modeling is not running.
 
 Do not add `--sync` or `--reloadWorld`. The `scenario_server` node is the clock and owns the map.
 
+## Run a batch
+
+```bash
+python3 sampler.py --scenario straight_line --count 10 --seed 42
+RUN=results/$(date +%F-%H-%M-%S) && mkdir -p $RUN
+python3 $SCENARIO_RUNNER_ROOT/scenario_runner.py --port PORT --timeout 60 --waitForEgo \
+    --configFile scenario_config_run.xml --additionalScenario scenario_library/straight_line.py \
+    --scenario group:StraightLine --output --json --outputDir $RUN
+python3 evaluation.py $RUN
+```
+
+The same seed gives the same file, and the file holds its seed. Only tests with
+`randomize="true"` are sampled; without `--scenario`, all of them. `RANGES` in `sampler.py` sets what varies and how far.
+A test without a result file never started, and counts as not passed.
+
 ## Check that the tests can fail
 
-Run these after changing a test. A test that cannot fail proves nothing.
+Run these after changing a test. A test that cannot fail proves nothing. They are only in
+`scenario_config.xml`, so a batch never runs them. Run each by its name, as in "Run a test".
 
 | Run | Expected from `json_result.py` |
 |-----|--------------------------------|
