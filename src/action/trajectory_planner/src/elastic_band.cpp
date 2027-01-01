@@ -24,7 +24,6 @@
 #include <vector>
 
 #include "costmap_msgs/msg/cost_values.hpp"
-#include "trajectory_planner/distance_field.hpp"
 
 namespace trajectory_planner
 {
@@ -76,6 +75,9 @@ std::vector<Station> resample(const nav_msgs::msg::Path & path, double spacing)
 
 ElasticBand::ElasticBand(const ElasticBandConfig & config, const FootprintBox & footprint)
 : config_(config)
+, circle_radius_(std::hypot(
+    0.5 * (footprint.x_max - footprint.x_min) / FOOTPRINT_CIRCLES, 0.5 * (footprint.y_max - footprint.y_min)))
+, distance_field_(CostValues::LETHAL, config.influence_distance + circle_radius_)
 {
   const bool non_negative = config.step_gain >= 0.0 && config.max_step >= 0.0 && config.max_lateral_offset >= 0.0 &&
                             config.influence_distance >= 0.0 && config.k_contraction >= 0.0 &&
@@ -87,12 +89,10 @@ ElasticBand::ElasticBand(const ElasticBandConfig & config, const FootprintBox & 
       "ElasticBandConfig: spacing must be > 0, iterations in [0, 1000], and every other number >= 0");
   }
   const double length = footprint.x_max - footprint.x_min;
-  const double width = footprint.y_max - footprint.y_min;
   for (int k = 0; k < FOOTPRINT_CIRCLES; ++k) {
     circle_x_.push_back(footprint.x_min + (k + 0.5) * length / FOOTPRINT_CIRCLES);
   }
   circle_y_ = 0.5 * (footprint.y_min + footprint.y_max);
-  circle_radius_ = std::hypot(0.5 * length / FOOTPRINT_CIRCLES, 0.5 * width);
 }
 
 void ElasticBand::reset()
@@ -164,8 +164,7 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
     }
   }
 
-  const DistanceField field(
-    costmap, CostValues::LETHAL, config_.influence_distance + circle_radius_ + 2.0 * costmap.info.resolution);
+  distance_field_.update(costmap);
   auto point = [&](size_t i) {
     return std::array<double, 2>{
       stations[i].x + offset[i] * stations[i].nx, stations[i].y + offset[i] * stations[i].ny};
@@ -183,10 +182,10 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
     for (const double cx : circle_x_) {
       const double px = b[0] + ch * cx - sh * circle_y_;
       const double py = b[1] + sh * cx + ch * circle_y_;
-      const double rho = field.distance(px, py) - circle_radius_;
+      const double rho = distance_field_.distance(px, py) - circle_radius_;
       if (rho < worst) {
         worst = rho;
-        field.gradient(px, py, gx, gy);
+        distance_field_.gradient(px, py, gx, gy);
       }
     }
     return worst;

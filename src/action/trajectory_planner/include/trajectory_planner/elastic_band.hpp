@@ -20,6 +20,7 @@
 
 #include "nav_msgs/msg/occupancy_grid.hpp"
 #include "nav_msgs/msg/path.hpp"
+#include "trajectory_planner/distance_field.hpp"
 
 namespace trajectory_planner
 {
@@ -113,6 +114,7 @@ private:
   std::vector<double> circle_x_;  // footprint circle centres along the vehicle x axis (m)
   double circle_y_;  // lateral position of the circle centres (m)
   double circle_radius_;  // radius that makes the circles cover the footprint box (m)
+  DistanceField distance_field_;  // refilled every update; declared after circle_radius_, which sizes it
   std::vector<std::array<double, 2>> previous_band_;  // last band, path frame
   bool usable_ = false;  // last decision, for hysteresis (see update())
   int reentry_wait_ = 0;  // updates still to wait after a blocked band before using it again

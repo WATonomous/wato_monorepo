@@ -20,28 +20,34 @@
 namespace trajectory_planner
 {
 
-DistanceField::DistanceField(const nav_msgs::msg::OccupancyGrid & costmap, int8_t lethal_cost, double max_distance)
-: origin_x_(costmap.info.origin.position.x)
-, origin_y_(costmap.info.origin.position.y)
-, resolution_(costmap.info.resolution)
+DistanceField::DistanceField(int8_t lethal_cost, double max_distance)
+: lethal_cost_(lethal_cost)
 , max_distance_(max_distance)
-, width_(static_cast<int>(costmap.info.width))
-, height_(static_cast<int>(costmap.info.height))
+, cap_(max_distance)
+{}
+
+void DistanceField::update(const nav_msgs::msg::OccupancyGrid & costmap)
 {
+  origin_x_ = costmap.info.origin.position.x;
+  origin_y_ = costmap.info.origin.position.y;
+  resolution_ = costmap.info.resolution;
+  width_ = static_cast<int>(costmap.info.width);
+  height_ = static_cast<int>(costmap.info.height);
   const size_t cells = static_cast<size_t>(width_) * static_cast<size_t>(height_);
   if (!std::isfinite(resolution_) || resolution_ <= 0.0 || cells == 0 || costmap.data.size() < cells) {
     width_ = 0;
     height_ = 0;
     return;
   }
+  cap_ = max_distance_ + 2.0 * resolution_;
 
   // Work in cell units, convert to metres at the end.
-  const float cap = static_cast<float>(max_distance_ / resolution_);
+  const float cap = static_cast<float>(cap_ / resolution_);
   const float straight = 1.0f;
   const float diagonal = std::sqrt(2.0f);
   dist_.assign(cells, cap);
   for (size_t i = 0; i < cells; ++i) {
-    if (costmap.data[i] >= lethal_cost) {
+    if (costmap.data[i] >= lethal_cost_) {
       dist_[i] = 0.0f;
     }
   }
@@ -94,12 +100,12 @@ DistanceField::DistanceField(const nav_msgs::msg::OccupancyGrid & costmap, int8_
 double DistanceField::distance(double x, double y) const
 {
   if (width_ == 0) {
-    return max_distance_;
+    return cap_;
   }
   const int cx = static_cast<int>(std::floor((x - origin_x_) / resolution_));
   const int cy = static_cast<int>(std::floor((y - origin_y_) / resolution_));
   if (cx < 0 || cy < 0 || cx >= width_ || cy >= height_) {
-    return max_distance_;
+    return cap_;
   }
   return dist_[static_cast<size_t>(cy) * width_ + cx];
 }

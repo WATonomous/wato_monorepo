@@ -191,12 +191,13 @@ TEST_CASE_METHOD(
 {
   auto grid = make_grid();
   add_box(grid, 5.0, 5.1, 0.0, 0.1);  // one lethal cell, centre (5.05, 0.05)
-  const DistanceField field(grid, 100, 5.0);
+  DistanceField field(100, 4.8);  // capped two cells further out, at 5.0 m
+  field.update(grid);
 
   REQUIRE(field.distance(5.05, 0.05) == Catch::Approx(0.0).margin(1e-6));
   REQUIRE(field.distance(6.05, 0.05) == Catch::Approx(1.0).margin(0.01));  // along a grid axis: exact
   REQUIRE(field.distance(5.65, 0.85) == Catch::Approx(1.0).margin(0.1));  // diagonal: chamfer within ~8%
-  REQUIRE(field.distance(40.0, 0.0) == Catch::Approx(5.0));  // capped at max_distance
+  REQUIRE(field.distance(40.0, 0.0) == Catch::Approx(5.0));  // capped
   REQUIRE(field.distance(100.0, 0.0) == Catch::Approx(5.0));  // outside the grid
 
   double gx = 0.0;
@@ -214,6 +215,50 @@ TEST_CASE_METHOD(
   field.gradient(5.05, -0.95, gx, gy);  // sideways component, the one the band uses
   REQUIRE(gy < -0.9);
   REQUIRE(std::fabs(gx) < 0.1);
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture, "distance field keeps nothing from the previous costmap", "[distance_field]")
+{
+  // The band keeps one field and refills it for every costmap.
+  auto grid = make_grid();
+  add_box(grid, 5.0, 5.1, 0.0, 0.1);
+  DistanceField field(100, 4.8);
+  field.update(grid);
+  REQUIRE(field.distance(5.05, 0.05) == Catch::Approx(0.0).margin(1e-6));
+
+  field.update(make_grid());  // the obstacle is gone
+  REQUIRE(field.distance(5.05, 0.05) == Catch::Approx(5.0));
+
+  nav_msgs::msg::OccupancyGrid coarse;  // other cell size, grid size and origin: x 0..20, y -2..2
+  coarse.info.resolution = 0.5;
+  coarse.info.width = 40;
+  coarse.info.height = 8;
+  coarse.info.origin.position.y = -2.0;
+  coarse.data.assign(40 * 8, 0);
+  coarse.data[4 * 40 + 20] = 100;  // cell centred on (10.25, 0.25)
+  field.update(coarse);
+  REQUIRE(field.distance(10.25, 0.25) == Catch::Approx(0.0).margin(1e-6));
+  REQUIRE(field.distance(12.25, 0.25) == Catch::Approx(2.0));
+  REQUIRE(field.distance(30.0, 0.25) == Catch::Approx(5.8));  // outside the grid: 4.8 m + two 0.5 m cells
+
+  coarse.data.clear();  // a broken costmap reads as free, not as the one before it
+  field.update(coarse);
+  REQUIRE(field.distance(10.25, 0.25) > 4.0);
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture, "distance field gradient is full up to max_distance", "[distance_field]")
+{
+  // gradient() samples one cell either side, so a cap right at max_distance would weaken the push out there.
+  auto grid = make_grid();
+  add_box(grid, 5.0, 5.1, -6.0, 6.0);  // wall across the grid
+  DistanceField field(100, 2.0);
+  field.update(grid);
+  double gx = 0.0;
+  double gy = 0.0;
+  field.gradient(7.05, 0.05, gx, gy);  // 2.0 m from the wall
+  REQUIRE(gx == Catch::Approx(1.0).margin(0.01));
 }
 
 TEST_CASE_METHOD(
