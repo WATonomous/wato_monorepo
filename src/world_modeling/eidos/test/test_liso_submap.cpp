@@ -498,8 +498,8 @@ Restart restartAfter(
   options.append_parameter_override("liso_factor.initialization.warmup_samples", 10);
   options.append_parameter_override("liso_factor.reacquire.max_match_gap", 3.0);  // the street repeats
   options.append_parameter_override("imu_factor.initialization.warmup_samples", 10);
-  // The drive begins at full speed, which an IMU cannot tell from standing still
-  options.append_parameter_override("imu_factor.prior.velocity_sigma_stationary", 20.0);
+  // The drive begins at full speed
+  options.append_parameter_override("imu_factor.prior.velocity_sigma_moving", 20.0);
   auto node = std::make_shared<EidosNode>(options);
   node->configure();
   EidosNodeTestPeer peer{*node};

@@ -36,8 +36,8 @@ namespace
 
 /// A stationary vehicle's accelerometer must read gravity within this fraction to level from it.
 constexpr double kGravityTolerance = 0.1;
-/// The first state counts as at rest if the gyro stayed below the threshold this long before it (s).
-constexpr double kStationaryWindow = 0.5;
+/// How fast a car's velocity changes at most in ordinary driving (m/s^2), for the age of a known one.
+constexpr double kVelocityChange = 3.0;
 
 double toSec(const builtin_interfaces::msg::Time & t)
 {
@@ -83,7 +83,6 @@ void ImuFactor::onInitialize()
   node_->declare_parameter(prefix + ".gravity", gravity_);
   node_->declare_parameter(prefix + ".initialization.warmup_samples", warmup_samples_);
   node_->declare_parameter(prefix + ".initialization.stationary_gyr_threshold", stationary_gyr_threshold_);
-  node_->declare_parameter(prefix + ".prior.velocity_sigma_stationary", velocity_sigma_stationary_);
   node_->declare_parameter(prefix + ".prior.velocity_sigma_moving", velocity_sigma_moving_);
   node_->declare_parameter(prefix + ".prior.acc_bias_sigma", acc_bias_sigma_);
   node_->declare_parameter(prefix + ".prior.gyr_bias_sigma", gyr_bias_sigma_);
@@ -106,7 +105,6 @@ void ImuFactor::onInitialize()
   node_->get_parameter(prefix + ".gravity", gravity_);
   node_->get_parameter(prefix + ".initialization.warmup_samples", warmup_samples_);
   node_->get_parameter(prefix + ".initialization.stationary_gyr_threshold", stationary_gyr_threshold_);
-  node_->get_parameter(prefix + ".prior.velocity_sigma_stationary", velocity_sigma_stationary_);
   node_->get_parameter(prefix + ".prior.velocity_sigma_moving", velocity_sigma_moving_);
   node_->get_parameter(prefix + ".prior.acc_bias_sigma", acc_bias_sigma_);
   node_->get_parameter(prefix + ".prior.gyr_bias_sigma", gyr_bias_sigma_);
@@ -179,6 +177,7 @@ void ImuFactor::onTrackingBegin(const gtsam::Pose3 & pose)
 {
   tracking_start_ = pose;
   has_last_key_ = false;
+  velocity_known_ = false;
 }
 
 // ==========================================================================
@@ -193,23 +192,20 @@ StampedFactorResult ImuFactor::latchFactor(gtsam::Key key, double timestamp)
   const gtsam::Key b_key = biasKey(key);
 
   if (!has_last_key_) {
-    // First state: gravity-aligned at the pose tracking started from, velocity and bias from the
-    // warmup. The vehicle may already be moving, in which case the velocity prior is loose.
-    bool still = false;
+    // First state: gravity-aligned at the pose tracking started from, bias from the warmup. The velocity
+    // prior is loose: an IMU cannot tell a vehicle at rest from one that drives straight on.
     {
       std::lock_guard<std::mutex> lock(imu_mtx_);
-      still = stationaryBefore(timestamp, kStationaryWindow);
       while (!buffer_.empty() && buffer_.front().t <= timestamp) buffer_.pop_front();
     }
     const gtsam::Pose3 pose(
       gtsam::Rot3::Ypr(tracking_start_.rotation().yaw(), gravity_rotation_.pitch(), gravity_rotation_.roll()),
       tracking_start_.translation());
-    const double v_sigma = still ? velocity_sigma_stationary_ : velocity_sigma_moving_;
     result.values.insert(key, pose);
     result.values.insert(v_key, gtsam::Vector3(gtsam::Vector3::Zero()));
     result.values.insert(b_key, initial_bias_);
     result.factors.push_back(gtsam::make_shared<gtsam::PriorFactor<gtsam::Vector3>>(
-      v_key, gtsam::Vector3::Zero(), gtsam::noiseModel::Isotropic::Sigma(3, v_sigma)));
+      v_key, gtsam::Vector3::Zero(), gtsam::noiseModel::Isotropic::Sigma(3, velocity_sigma_moving_)));
     result.factors.push_back(gtsam::make_shared<gtsam::PriorFactor<gtsam::imuBias::ConstantBias>>(
       b_key,
       initial_bias_,
@@ -222,13 +218,14 @@ StampedFactorResult ImuFactor::latchFactor(gtsam::Key key, double timestamp)
     last_key_ = key;
     last_key_time_ = timestamp;
     has_last_key_ = true;
+    velocity_known_ = false;
+    chain_has_factor_ = false;
     RCLCPP_INFO(
       node_->get_logger(),
-      "[%s] first state %s: velocity prior %.2f m/s (%s)",
+      "[%s] first state %s: velocity prior 0 +- %.2f m/s",
       name_.c_str(),
       gtsam::DefaultKeyFormatter(key).c_str(),
-      v_sigma,
-      still ? "at rest" : "moving");
+      velocity_sigma_moving_);
     return result;
   }
 
@@ -245,10 +242,8 @@ StampedFactorResult ImuFactor::latchFactor(gtsam::Key key, double timestamp)
 
   gtsam::PreintegratedCombinedMeasurements pim(params_, last_bias_);
   double hole = 0.0;
-  bool still = false;
   {
     std::lock_guard<std::mutex> lock(imu_mtx_);
-    still = stationaryBefore(timestamp, kStationaryWindow);
     hole = integrate(pim, last_key_time_, timestamp, true);
   }
   if (pim.deltaTij() <= 0.0) {
@@ -266,24 +261,27 @@ StampedFactorResult ImuFactor::latchFactor(gtsam::Key key, double timestamp)
     // The samples do not cover the interval (an IMU dropout, or states further apart than the
     // buffer holds). A factor from them would assert the motion of the samples it has as the whole
     // motion, with the tight rotation of a gyro integration. Start a new chain at this state instead:
-    // velocity prior as on the first state, bias tied to the previous one by its random walk.
+    // velocity of the previous state while that is recent enough to say anything, bias tied to the
+    // previous one by its random walk.
     const double dt = timestamp - last_key_time_;
-    const double v_sigma = still ? velocity_sigma_stationary_ : velocity_sigma_moving_;
+    const bool keep = velocity_known_ && kVelocityChange * dt < velocity_sigma_moving_;
+    const gtsam::Vector3 velocity = keep ? gtsam::Vector3(last_state_.velocity()) : gtsam::Vector3::Zero();
+    const double v_sigma = keep ? kVelocityChange * dt : velocity_sigma_moving_;
     gtsam::Vector6 bias_sigmas;
     for (int i = 0; i < 3; ++i) {
       bias_sigmas(i) = std::sqrt(acc_bias_cov_[i] * dt);
       bias_sigmas(i + 3) = std::sqrt(gyr_bias_cov_[i] * dt);
     }
-    result.values.insert(v_key, gtsam::Vector3(gtsam::Vector3::Zero()));
+    result.values.insert(v_key, velocity);
     result.values.insert(b_key, last_bias_);
     result.factors.push_back(gtsam::make_shared<gtsam::PriorFactor<gtsam::Vector3>>(
-      v_key, gtsam::Vector3::Zero(), gtsam::noiseModel::Isotropic::Sigma(3, v_sigma)));
+      v_key, velocity, gtsam::noiseModel::Isotropic::Sigma(3, v_sigma)));
     result.factors.push_back(gtsam::make_shared<gtsam::BetweenFactor<gtsam::imuBias::ConstantBias>>(
       biasKey(last_key_), b_key, gtsam::imuBias::ConstantBias(), gtsam::noiseModel::Diagonal::Sigmas(bias_sigmas)));
     RCLCPP_WARN(
       node_->get_logger(),
       "[%s] %.2f s hole in the IMU data between %s and %s (%.2f s apart, max_data_gap %.2f s): no IMU factor, "
-      "new chain at %s (velocity prior %.2f m/s)",
+      "new chain at %s (velocity prior %.2f +- %.2f m/s)",
       name_.c_str(),
       hole,
       gtsam::DefaultKeyFormatter(last_key_).c_str(),
@@ -291,8 +289,11 @@ StampedFactorResult ImuFactor::latchFactor(gtsam::Key key, double timestamp)
       dt,
       max_data_gap_,
       gtsam::DefaultKeyFormatter(key).c_str(),
+      velocity.norm(),
       v_sigma);
-    last_state_ = gtsam::NavState(last_state_.pose(), gtsam::Vector3::Zero());  // until the optimizer has the state
+    last_state_ = gtsam::NavState(last_state_.pose(), velocity);  // until the optimizer has the state
+    velocity_known_ = false;  // a prior is no measurement
+    chain_has_factor_ = false;
     last_key_ = key;
     last_key_time_ = timestamp;
     return result;
@@ -314,6 +315,7 @@ StampedFactorResult ImuFactor::latchFactor(gtsam::Key key, double timestamp)
   result.values.insert(b_key, last_bias_);
 
   last_state_ = predicted;  // until the optimizer has the state
+  chain_has_factor_ = true;
   last_key_ = key;
   last_key_time_ = timestamp;
   return result;
@@ -334,6 +336,7 @@ void ImuFactor::onOptimizationComplete(const gtsam::Values & optimized_values, b
   last_state_ =
     gtsam::NavState(optimized_values.at<gtsam::Pose3>(last_key_), optimized_values.at<gtsam::Vector3>(v_key));
   last_bias_ = optimized_values.at<gtsam::imuBias::ConstantBias>(b_key);
+  velocity_known_ = chain_has_factor_;
   resetOdometry();
 }
 
@@ -483,18 +486,6 @@ void ImuFactor::finishWarmup()
     gyr.x(),
     gyr.y(),
     gyr.z());
-}
-
-bool ImuFactor::stationaryBefore(double t, double window) const
-{
-  bool any = false;
-  for (const auto & s : buffer_) {
-    if (s.t < t - window) continue;
-    if (s.t > t) break;
-    any = true;
-    if ((s.gyr - initial_bias_.gyroscope()).norm() >= stationary_gyr_threshold_) return false;
-  }
-  return any;
 }
 
 double ImuFactor::integrate(gtsam::PreintegratedCombinedMeasurements & pim, double from, double to, bool drain)

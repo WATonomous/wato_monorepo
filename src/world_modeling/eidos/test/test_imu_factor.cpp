@@ -12,11 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Options of ImuFactor: the position noise floor, the buffer, and values it must refuse.
+// Options of ImuFactor: the position noise floor, the buffer, and values it must refuse. The velocity a chain starts with.
 
 #include <gtest/gtest.h>
 #include <gtsam/inference/Symbol.h>
 #include <gtsam/navigation/CombinedImuFactor.h>
+#include <gtsam/nonlinear/LevenbergMarquardtOptimizer.h>
+#include <gtsam/nonlinear/NonlinearFactorGraph.h>
+#include <gtsam/nonlinear/PriorFactor.h>
+#include <gtsam/slam/BetweenFactor.h>
 #include <tf2_ros/buffer.h>
 
 #include <atomic>
@@ -24,6 +28,7 @@
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -100,8 +105,8 @@ protected:
     plugin_->activate();
   }
 
-  /// Samples of a vehicle at rest from kStart on, for `seconds`.
-  void samples(double seconds)
+  /// Samples of a vehicle at rest from kStart on, for `seconds`, except in (hole_from, hole_to).
+  void samples(double seconds, double hole_from = 0.0, double hole_to = 0.0)
   {
     auto pub = node_->create_publisher<sensor_msgs::msg::Imu>("/imu", rclcpp::SensorDataQoS());
     pub->on_activate();
@@ -113,6 +118,7 @@ protected:
     }
     ASSERT_GT(pub->get_subscription_count(), 0u);
     for (int i = 0; i <= seconds * kRate; ++i) {
+      if (i / kRate > hole_from && i / kRate < hole_to) continue;
       sensor_msgs::msg::Imu msg;
       msg.header.stamp = rclcpp::Time(static_cast<int64_t>(std::llround((kStart + i / kRate) * 1e9)));
       msg.linear_acceleration.z = 9.80511;
@@ -260,6 +266,104 @@ TEST_F(ImuOptions, SamplesThatArriveDuringALongFactorAreNotLost)
   executor.add_node(node_->get_node_base_interface());
   for (std::size_t i = 0; i < 2 * kSamples; ++i) executor.spin_once(std::chrono::milliseconds(2));
   EXPECT_EQ(eidos::ImuFactorTestPeer{*plugin_}.samples(), kSamples);
+}
+
+/// The velocity prior's mean and sigma in the result of a latch.
+struct VelocityPrior
+{
+  gtsam::Vector3 mean;
+  double sigma;
+};
+
+std::optional<VelocityPrior> velocityPrior(const eidos::StampedFactorResult & result)
+{
+  for (const auto & f : result.factors) {
+    const auto * prior = dynamic_cast<const gtsam::PriorFactor<gtsam::Vector3> *>(f.get());
+    if (prior) {
+      const auto & noise = dynamic_cast<const gtsam::noiseModel::Diagonal &>(*prior->noiseModel());
+      return VelocityPrior{prior->prior(), noise.sigmas()(0)};
+    }
+  }
+  return std::nullopt;
+}
+
+/// A car that drives straight on at 10 m/s, whose IMU reads the same as at rest.
+class StraightDrive : public ImuOptions
+{
+protected:
+  static constexpr double kSpeed = 10.0;
+
+  /// States at `times`, joined by LiDAR-like links and by what the plugin returns, optimized after each one.
+  void drive(const std::vector<double> & times)
+  {
+    gtsam::NonlinearFactorGraph graph;
+    const auto link = gtsam::noiseModel::Diagonal::Sigmas(
+      (gtsam::Vector6() << gtsam::Vector3::Constant(1e-3), gtsam::Vector3::Constant(0.1)).finished());
+    for (std::size_t i = 0; i < times.size(); ++i) {
+      const gtsam::Key key = gtsam::Symbol('x', i);
+      result_ = plugin_->latchFactor(key, kStart + times[i]);
+      graph.push_back(result_.factors.begin(), result_.factors.end());
+      values_.insert(result_.values);
+      const gtsam::Pose3 truth(gtsam::Rot3(), gtsam::Point3(kSpeed * (times[i] - times[0]), 0.0, 0.0));
+      if (!values_.exists(key)) values_.insert(key, truth);
+      if (i == 0) {
+        graph.addPrior(key, truth, link);
+      } else {
+        const gtsam::Pose3 moved(gtsam::Rot3(), gtsam::Point3(kSpeed * (times[i] - times[i - 1]), 0.0, 0.0));
+        graph.emplace_shared<gtsam::BetweenFactor<gtsam::Pose3>>(gtsam::Symbol('x', i - 1), key, moved, link);
+      }
+      if (const auto prior = velocityPrior(result_)) priors_.push_back(*prior);
+      values_ = gtsam::LevenbergMarquardtOptimizer(graph, values_).optimize();
+      plugin_->onOptimizationComplete(values_, false);
+    }
+    for (std::size_t i = 0; i < times.size(); ++i) {
+      EXPECT_NEAR(values_.at<gtsam::Pose3>(gtsam::Symbol('x', i)).x(), kSpeed * (times[i] - times[0]), 0.1)
+        << "state " << i;
+    }
+    EXPECT_NEAR(
+      values_.at<gtsam::Vector3>(eidos::ImuFactor::velocityKey(gtsam::Symbol('x', times.size() - 1))).x(), kSpeed, 0.5);
+  }
+
+  gtsam::Values values_;
+  std::vector<VelocityPrior> priors_;
+};
+
+TEST_F(StraightDrive, TheFirstStateDoesNotClaimToStand)
+{
+  start({});
+  samples(6.0);
+  drive({2.0, 3.0, 4.0, 5.0});
+  ASSERT_EQ(priors_.size(), 1u);
+  EXPECT_GE(priors_[0].sigma, kSpeed);
+}
+
+TEST_F(StraightDrive, AShortHoleKeepsTheVelocity)
+{
+  start({});
+  samples(9.0, 4.2, 5.8);
+  drive({2.0, 3.0, 4.0, 6.0, 7.0, 8.0});
+  ASSERT_EQ(priors_.size(), 2u);
+  EXPECT_NEAR(priors_[1].mean.x(), kSpeed, 0.5);
+  EXPECT_NEAR(priors_[1].sigma, 6.0, 1e-6);  // 3 m/s^2 over the 2 s since the state before
+}
+
+TEST_F(StraightDrive, ALongHoleForgetsTheVelocity)
+{
+  start({});
+  samples(28.0, 4.2, 24.0);
+  drive({2.0, 3.0, 4.0, 25.0, 26.0, 27.0});
+  ASSERT_EQ(priors_.size(), 2u);
+  EXPECT_EQ(priors_[1].mean.norm(), 0.0);
+  EXPECT_GE(priors_[1].sigma, kSpeed);
+}
+
+TEST_F(StraightDrive, AVelocityThatIsOnlyAPriorIsNotCarriedOver)
+{
+  start({});
+  samples(7.0, 2.2, 3.8);
+  drive({2.0, 4.0, 5.0, 6.0});  // the hole follows the first state at once
+  ASSERT_EQ(priors_.size(), 2u);
+  EXPECT_GE(priors_[1].sigma, kSpeed);
 }
 
 }  // namespace

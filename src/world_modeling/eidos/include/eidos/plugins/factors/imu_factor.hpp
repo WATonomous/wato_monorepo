@@ -44,7 +44,8 @@ namespace eidos
  * B(i) of its own (gtsam::Symbol('v', i), gtsam::Symbol('b', i)), and consecutive states are joined
  * by a gtsam::CombinedImuFactor: the IMU measurements between them, preintegrated, constrain the
  * relative pose, the velocities and the bias random walk. The first state gets priors on its
- * velocity (tight if the IMU shows the vehicle stationary) and bias (from the stationary warmup).
+ * velocity (zero and loose: the IMU cannot tell rest from driving straight on) and bias (from the
+ * stationary warmup).
  *
  * It also offers the IMU's prediction of each new state's pose as its initial value, which eidos
  * uses when the state's creator gives none.
@@ -127,9 +128,6 @@ private:
   /// @brief Gravity-aligned orientation, gyro bias and stationarity from the warmup samples.
   void finishWarmup();
 
-  /// @brief Whether the IMU saw no rotation in the window before t (gyro below the threshold).
-  bool stationaryBefore(double t, double window) const;
-
   /// @brief Integrate the buffered samples in (from, to] into pim; drops samples up to `to` if drain.
   /// @return The longest span one sample was held over (s): the largest hole in the data, counting
   ///         one at the start (samples already trimmed from the buffer) and at the end.
@@ -155,6 +153,8 @@ private:
   double last_key_time_ = 0.0;
   gtsam::NavState last_state_;  ///< newest state: optimized, or predicted until it is
   gtsam::imuBias::ConstantBias last_bias_;
+  bool chain_has_factor_ = false;  ///< the newest state has an IMU factor
+  bool velocity_known_ = false;  ///< last_state_'s velocity comes from measurements, not from a prior alone
   gtsam::Pose3 tracking_start_;
 
   // ---- IMU samples and live odometry (guarded by imu_mtx_) ----
@@ -191,7 +191,6 @@ private:
   double gravity_ = 9.80511;
   int warmup_samples_ = 200;
   double stationary_gyr_threshold_ = 0.005;
-  double velocity_sigma_stationary_ = 0.05;
   double velocity_sigma_moving_ = 10.0;
   double acc_bias_sigma_ = 0.1;
   double gyr_bias_sigma_ = 0.002;

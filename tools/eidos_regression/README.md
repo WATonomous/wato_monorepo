@@ -175,7 +175,7 @@ Against the criteria:
 | `lout_liso_gps` | 0.51 | 0.34 | 1.15 | 0 / 70.6 s / 663 m | 1 / - | 0.0 s |
 | `lout_liso_cam_imu_gps` before the fix | 0.60 | 0.43 | 2.27 | 150 / 1.2 s / 4.08 m | 0 / 357 | never |
 
-The other configurations, same day and settings:
+The other configurations, same day and settings. Every row with `imu` here and above is from before the changes of 2027-01-01 to the IMU factor's noise, buffer and velocity prior and to LISO's heading variance:
 
 | Run | live median | final ATE | live max |
 |---|---|---|---|
