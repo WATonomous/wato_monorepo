@@ -36,6 +36,14 @@ RANGES = {
     ("ego_vehicle", "y"): (-0.3, 0.3),
     ("ego_vehicle", "yaw"): (-2.0, 2.0),
     ("goal", "distance_m"): (-10.0, 10.0),
+    ("lead", "distance_m"): (-5.0, 5.0),
+    ("lead", "speed_mps"): (-1.0, 1.0),
+    ("lead", "brake"): (-0.2, 0.4),
+    ("lead", "trigger_m"): (-3.0, 3.0),
+    ("pedestrian", "distance_m"): (-10.0, 10.0),
+    ("pedestrian", "speed_mps"): (-0.5, 0.5),
+    ("pedestrian", "trigger_m"): (-2.0, 4.0),
+    ("blocker", "distance_m"): (-5.0, 5.0),
 }
 
 

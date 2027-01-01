@@ -26,7 +26,6 @@ from srunner.scenariomanager.carla_data_provider import CarlaDataProvider
 from srunner.scenariomanager.scenarioatomics.atomic_behaviors import (
     HandBrakeVehicle,
     Idle,
-    KeepVelocity,
     StopVehicle,
     WaypointFollower,
 )
@@ -34,12 +33,46 @@ from srunner.scenariomanager.scenarioatomics.atomic_trigger_conditions import (
     DriveDistance,
     InTriggerDistanceToVehicle,
 )
+from srunner.scenariomanager.timer import GameTime
 
 from agent_route import lane_point
 from straight_line import StraightLine
 from traffic_laws import AllowEmergencyBraking, Done, EventTest
 
 SPAWN_HEIGHT_M = 0.6
+
+
+class Walk(py_trees.behaviour.Behaviour):
+    """
+    Move a pedestrian straight ahead by setting its pose.
+
+    In CARLA 0.10.0 a walker told to walk at 1.5 m/s moves at less than 0.1 m/s, so ScenarioRunner's
+    KeepVelocity does not work. CARLA reports a velocity of 0 for a pedestrian moved like this.
+    """
+
+    def __init__(self, walker, speed_mps, distance_m, name="Walk"):
+        super().__init__(name)
+        self._walker = walker
+        self._speed = speed_mps
+        self._distance = distance_m
+        self._start = None
+        self._start_time = None
+
+    def initialise(self):
+        """Remember where the walk starts."""
+        self._start = self._walker.get_transform()
+        self._start_time = GameTime.get_time()
+
+    def update(self):
+        """Put the pedestrian where it should be by now."""
+        walked = min(
+            self._speed * (GameTime.get_time() - self._start_time), self._distance
+        )
+        location = self._start.location + self._start.get_forward_vector() * walked
+        self._walker.set_transform(carla.Transform(location, self._start.rotation))
+        if walked < self._distance:
+            return py_trees.common.Status.RUNNING
+        return py_trees.common.Status.SUCCESS
 
 
 class ObstacleScenario(StraightLine):
@@ -131,10 +164,8 @@ class PedestrianCrosses(ObstacleScenario):
         return carla.Transform(location, carla.Rotation(yaw=lane.rotation.yaw - 90.0))
 
     def _create_events(self):
-        walk = KeepVelocity(
-            self._obstacle,
-            self._setting("speed_mps"),
-            distance=self._setting("cross_m"),
+        walk = Walk(
+            self._obstacle, self._setting("speed_mps"), self._setting("cross_m")
         )
         return [
             self._eve_is_close(),
