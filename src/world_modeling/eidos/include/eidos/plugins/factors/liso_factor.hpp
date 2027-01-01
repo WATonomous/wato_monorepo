@@ -344,7 +344,7 @@ private:
   int min_inliers_ = 50;
   double min_noise_ = 0.01;
   double min_scan_distance_ = 5.0;
-  std::vector<double> odom_pose_cov_ = {0.01, 0.01, 0.005, 1e-6, 1e-6, 1e-3};
+  std::vector<double> odom_pose_cov_ = {0.01, 0.01, 0.005, 1e-6, 1e-6, 1e-6};
   std::vector<double> odom_twist_cov_ = {1e-4, 1e-4, 1e-8, 1e-10, 1e-10, 1e-6};
   std::string lidar_frame_ = "lidar";
   std::string imu_frame_ = "imu_link";

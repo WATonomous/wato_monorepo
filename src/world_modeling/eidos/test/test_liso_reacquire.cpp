@@ -561,8 +561,16 @@ struct Handoff
   std::size_t ties = 0;  ///< by the SLAM loop
 };
 
-/// `lidar_late`: the scans arrive this much after their time, and the camera's states at once
-Handoff handoff(Move move, bool camera, bool gnss, double delay, double max_match_gap, double lidar_late = 0.0)
+/// `lidar_late`: the scans arrive this much after their time, and the camera's states at once.
+/// `heading_var`: LISO's, rad^2; 0 keeps the default
+Handoff handoff(
+  Move move,
+  bool camera,
+  bool gnss,
+  double delay,
+  double max_match_gap,
+  double lidar_late = 0.0,
+  double heading_var = 0.0)
 {
   rclcpp::NodeOptions options;
   options.append_parameter_override("liso_factor.lidar_frame", "lidar");
@@ -570,6 +578,10 @@ Handoff handoff(Move move, bool camera, bool gnss, double delay, double max_matc
   options.append_parameter_override("liso_factor.reacquire.gap", 1.0);
   options.append_parameter_override("liso_factor.reacquire.max_match_gap", max_match_gap);
   options.append_parameter_override("state_reorder_delay", delay);
+  if (heading_var > 0.0) {
+    options.append_parameter_override(
+      "liso_factor.odom_pose_cov", std::vector<double>{0.01, 0.01, 0.005, 1e-6, 1e-6, heading_var});
+  }
   auto node = std::make_shared<EidosNode>(options);
   node->configure();
   EidosNodeTestPeer peer{*node};
@@ -945,8 +957,9 @@ INSTANTIATE_TEST_SUITE_P(
 
 TEST_F(LisoReacquire, WithoutAnotherPluginStartsOverAsBefore)
 {
-  const auto out = handoff(Move::kSlowsDown, false, false, 0.0, 5.0);
-  // Written down with the code from before LISO could start over from another plugin's state
+  // Written down with the code from before LISO could start over from another plugin's state, and with the heading
+  // variance of that time
+  const auto out = handoff(Move::kSlowsDown, false, false, 0.0, 5.0, 0.0, 1e-3);
   const std::vector<double> before{
     0.0,
     5.11974676326,

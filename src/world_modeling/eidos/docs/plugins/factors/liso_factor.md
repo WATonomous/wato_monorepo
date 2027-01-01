@@ -26,7 +26,7 @@ LiDAR-Inertial Submap Odometry. Subscribes to LiDAR and IMU, performs GICP scan-
 | `min_inliers` | int | `50` | Minimum GICP inlier count to accept a match. |
 | `min_noise` | double | `0.01` | Minimum noise floor for the between-factor covariance. |
 | `min_scan_distance` | double | `5.0` | Minimum travel distance (meters) before creating a new factor. |
-| `odom_pose_cov` | double[6] | `[0.01, 0.01, 0.005, 1e-6, 1e-6, 1e-3]` | Diagonal pose covariance for published odometry and BetweenFactor noise. |
+| `odom_pose_cov` | double[6] | `[0.01, 0.01, 0.005, 1e-6, 1e-6, 1e-6]` | Diagonal pose covariance for published odometry and BetweenFactor noise, see [Choosing `odom_pose_cov`](#choosing-odom_pose_cov). |
 | `odom_twist_cov` | double[6] | `[1e-4, 1e-4, 1e-8, 1e-10, 1e-10, 1e-6]` | Diagonal twist covariance for published odometry. |
 | `lidar_frame` | string | `"lidar"` | TF frame of the LiDAR sensor. |
 | `imu_topic` | string | `"/imu/data"` | IMU topic for gyro-based initial guess and warmup detection. |
@@ -37,6 +37,12 @@ LiDAR-Inertial Submap Odometry. Subscribes to LiDAR and IMU, performs GICP scan-
 | `reacquire.max_match_gap` | double | `0.0` | After more seconds than this without a match, a scan starts over even if it matches the old submap (see Re-acquiring). `0`: never. Same conditions as `reacquire.gap`, but independent of it. |
 | `reacquire.sigma` | double[2] | `[0.02, 1.0]` | Sigma of the re-acquired state's `BetweenFactor`, if it gets one (see Re-acquiring): rotation (rad), translation (m). |
 | `reacquire.sigma_per_s` | double[2] | `[0.01, 1.0]` | Added to those per second of gap. |
+
+### Choosing `odom_pose_cov`
+
+`odom_pose_cov` is the variance of one LISO link, the same for every match. Its rotation values (1e-6 rad², 0.06°) fit a dense 360° lidar on a car. The heading error measured there was about 0.01° per link (rms) with scans corrected for the motion during the sweep, and 0.07° to 0.28° without that correction.
+
+Measure your own against a reference and set the variance to the square of 3 to 5 times that error. Use a larger value for a sparse lidar, few features, or fast turns without correction of the scans. Do not make it much looser when `imu_factor` is on: with 1e-3 the gyro bias has to explain the heading and runs away.
 
 ## `isReady()` and IMU Warmup
 

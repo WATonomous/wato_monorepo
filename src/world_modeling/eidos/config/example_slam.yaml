@@ -90,7 +90,7 @@
       min_inliers: 50                                      # Min inlier correspondences for a valid match
       min_noise: 0.01                                      # Min noise floor for BetweenFactor covariance
       min_scan_distance: 5.0                               # Min travel distance between keyframes (m)
-      odom_pose_cov: [0.01, 0.01, 0.005, 1.0e-6, 1.0e-6, 1.0e-3]         # Pose covariance on published odometry
+      odom_pose_cov: [0.01, 0.01, 0.005, 1.0e-6, 1.0e-6, 1.0e-6]         # Pose covariance on published odometry
       odom_twist_cov: [1.0e-4, 1.0e-4, 1.0e-8, 1.0e-10, 1.0e-10, 1.0e-6]  # Twist covariance on published odometry
 
     # Euclidean Distance Loop Closure Factor
