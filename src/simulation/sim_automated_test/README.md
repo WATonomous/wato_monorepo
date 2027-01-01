@@ -14,7 +14,7 @@ Town10 is the only map used for now.
 | `json_result.py` | Reads the results, exits with 1 on a failed or missing result | Working |
 | `sampler.py` | Makes many configs from value ranges | Placeholder |
 | `replay_log.py` | Records a run for replay | Placeholder |
-| `evaluation.py` | Summarises a batch | Placeholder |
+| `evaluation.py` | Summarises a batch | Working |
 | `requirements.txt` | Python packages for the simulation image | Working |
 | `results/` | JSON results, ignored by git | Working |
 

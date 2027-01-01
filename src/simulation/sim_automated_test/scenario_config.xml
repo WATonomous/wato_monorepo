@@ -1,26 +1,26 @@
 <?xml version="1.0"?>
 <!-- Positions are in CARLA's frame, in metres. Each test starts where carla_scenarios' empty_scenario spawns EVE. -->
 <scenarios>
-  <scenario name="straight_line" type="StraightLine" town="Town10HD_Opt">
+  <scenario name="straight_line" type="StraightLine" town="Town10HD_Opt" randomize="true">
     <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
     <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="60"/>
   </scenario>
 
   <!-- Has to fail: EVE gets no goal, so it stays parked. -->
-  <scenario name="check_parked_fails" type="StraightLine" town="Town10HD_Opt">
+  <scenario name="check_parked_fails" type="StraightLine" town="Town10HD_Opt" randomize="false">
     <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
     <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="20" send="false"/>
   </scenario>
 
   <!-- Has to fail: a barrier in the lane that EVE's stack is not told about. -->
-  <scenario name="check_crash_fails" type="StraightLine" town="Town10HD_Opt">
+  <scenario name="check_crash_fails" type="StraightLine" town="Town10HD_Opt" randomize="false">
     <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
     <other_actor x="10.7" y="-57.4" z="0.0" yaw="0.6" model="static.prop.streetbarrier"/>
     <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="60"/>
   </scenario>
 
   <!-- Has to write no result file: this vehicle does not exist. -->
-  <scenario name="check_wrong_vehicle_name" type="StraightLine" town="Town10HD_Opt">
+  <scenario name="check_wrong_vehicle_name" type="StraightLine" town="Town10HD_Opt" randomize="false">
     <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
     <other_actor x="10.7" y="-57.4" z="0.0" yaw="0.6" model="vehicle.does_not.exist"/>
     <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="60"/>
