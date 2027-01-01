@@ -199,7 +199,7 @@ The other configurations, same day and settings. Every row with `imu` here and a
 
 **Bugs the test found, both fixed:**
 - **The runner put the lidar window into the GPS-outage slot.** Bash `read` with a tab IFS merges empty fields. `runs.tsv` now writes `-`.
-- **ImuFactor bridged the 70 s outage with one CombinedImuFactor built from its last 40 s of samples.** Its buffer holds 5000 samples. The factor turned the first state after the outage 72° from LISO+GPS, and `lout_liso_gps` + imu failed (final ATE 0.42 → 0.95 m). ImuFactor now starts a new chain when the data has a hole longer than `max_data_gap` (1 s; see `docs/plugins/factors/imu_factor.md`). No other run had a hole over 1 s.
+- **ImuFactor bridged the 70 s outage with one CombinedImuFactor built from its last 40 s of samples.** Its buffer held 5000 samples then (`max_buffer` is 120000 now). The factor turned the first state after the outage 72° from LISO+GPS, and `lout_liso_gps` + imu failed (final ATE 0.42 → 0.95 m). ImuFactor now starts a new chain when the data has a hole longer than `max_data_gap` (1 s; see `docs/plugins/factors/imu_factor.md`). No other run had a hole over 1 s.
 
 ### Phase 3: the noise floor
 
