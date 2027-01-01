@@ -58,12 +58,15 @@ public:
    * @param relinearize_skip      Number of updates to skip between relinearizations.
    * @param prior_pose_cov        Diagonal variances for the state-0 prior
    *                              noise model [x, y, z, roll, pitch, yaw].
+   * @param use_qr                Factorize with QR instead of Cholesky: slower, but it does not square
+   *                              the condition number, which long tightly linked chains need.
    */
   void configure(
     rclcpp::Logger logger,
     double relinearize_threshold,
     int relinearize_skip,
-    const std::vector<double> & prior_pose_cov);
+    const std::vector<double> & prior_pose_cov,
+    bool use_qr = false);
 
   /**
    * @brief Reset the optimizer to its initial state.
@@ -162,6 +165,7 @@ private:
   gtsam::Values current_estimate_;
   double relinearize_threshold_ = 0.1;
   int relinearize_skip_ = 1;
+  bool use_qr_ = false;
 
   // ---- Lock-free outputs ----
   LockFreePose optimized_pose_;

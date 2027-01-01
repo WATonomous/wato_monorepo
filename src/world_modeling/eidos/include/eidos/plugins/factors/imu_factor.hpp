@@ -200,6 +200,7 @@ private:
   std::atomic<bool> active_{false};
   std::atomic<bool> add_factors_{true};
 
+  double min_position_sigma_ = 0.0;  ///< m, added to every IMU factor's position noise (see the docs)
   int max_buffer_ =
     120000;  ///< IMU samples kept (300 s at 400 Hz, 6.7 MB); must cover the longest time between two states
   static constexpr double kMaxImuDt = 0.1;

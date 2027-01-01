@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// ImuFactor: the noise its factors carry, the buffer, and the velocity a chain starts with.
+// Options of ImuFactor: the position noise floor, the buffer, and values it must refuse. The velocity a chain starts with.
 
 #include <gtest/gtest.h>
 #include <gtsam/inference/Symbol.h>
@@ -142,6 +142,16 @@ protected:
     return nullptr;
   }
 
+  /// Smallest position sigma of the factor over `dt` seconds (m).
+  double positionSigma(double min_position_sigma, double dt)
+  {
+    start({{"imu.min_position_sigma", min_position_sigma}});
+    samples(4.0);
+    const auto * factor = between(2.0, 2.0 + dt);
+    if (!factor) return -1.0;
+    return std::sqrt(factor->preintegratedMeasurements().preintMeasCov().diagonal().segment<3>(3).minCoeff());
+  }
+
   rclcpp_lifecycle::LifecycleNode::SharedPtr node_;
   std::unique_ptr<tf2_ros::Buffer> tf_;
   eidos::MapManager map_;
@@ -151,13 +161,26 @@ protected:
   eidos::StampedFactorResult result_;
 };
 
+TEST_F(ImuOptions, MinPositionSigmaIsAFloorForStatesCloseTogether)
+{
+  const double off = positionSigma(0.0, 0.001);
+  ASSERT_GT(off, 0.0);
+  EXPECT_LT(off, 1e-5);  // micrometres
+  EXPECT_NEAR(positionSigma(0.001, 0.001), 0.001, 1e-5);
+  // and hardly changes a factor of ordinary length
+  EXPECT_NEAR(positionSigma(0.001, 1.0), positionSigma(0.0, 1.0), 3e-4);
+}
+
 /// The bias is a state of the graph: its uncertainty must not be added to the configured noise again.
 TEST_F(ImuOptions, TheFactorCarriesTheConfiguredNoise)
 {
   constexpr double kSeconds = 1.0;
   constexpr double kGyrCov = 4e-8;  // (rad/s)^2/Hz
   constexpr double kAccCov = 9e-4;  // (m/s^2)^2/Hz
-  start({{"imu.gyr_cov", std::vector<double>(3, kGyrCov)}, {"imu.acc_cov", std::vector<double>(3, kAccCov)}});
+  start(
+    {{"imu.gyr_cov", std::vector<double>(3, kGyrCov)},
+     {"imu.acc_cov", std::vector<double>(3, kAccCov)},
+     {"imu.min_position_sigma", 0.0}});
   samples(4.0);
   const auto * factor = between(2.0, 2.0 + kSeconds);
   ASSERT_TRUE(factor);
@@ -168,6 +191,12 @@ TEST_F(ImuOptions, TheFactorCarriesTheConfiguredNoise)
     EXPECT_NEAR(sigmas(i), rotation, 0.2 * rotation) << "rotation, axis " << i;
     EXPECT_NEAR(sigmas(6 + i), velocity, 0.2 * velocity) << "velocity, axis " << i;
   }
+}
+
+TEST_F(ImuOptions, NegativeMinPositionSigmaIsRefused)
+{
+  EXPECT_THROW(start({{"imu.min_position_sigma", -0.001}}), std::invalid_argument);
+  EXPECT_THROW(start({{"imu.min_position_sigma", std::nan("")}}), std::invalid_argument);
 }
 
 TEST_F(ImuOptions, MaxBufferLimitsTheTimeBetweenTwoStates)
@@ -182,16 +211,6 @@ TEST_F(ImuOptions, MaxBufferLimitsTheTimeBetweenTwoStates)
   samples(6.0);
   EXPECT_TRUE(between(4.5, 5.5));
   EXPECT_THROW(start({{"imu.max_buffer", 1}}), std::invalid_argument);
-}
-
-TEST_F(ImuOptions, AStopOf42SecondsKeepsItsSamples)
-{
-  // LISO makes no states while the car stands, so the next factor spans the whole stop
-  start({});
-  samples(45.0);
-  const auto * factor = between(1.5, 43.5);
-  ASSERT_TRUE(factor);
-  EXPECT_NEAR(factor->preintegratedMeasurements().deltaTij(), 42.0, 0.01);
 }
 
 TEST_F(ImuOptions, TheDefaultBufferBridges300SecondsAt400Hz)
