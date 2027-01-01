@@ -33,25 +33,8 @@ namespace
 constexpr int8_t LETHAL_COST = 100;
 // ponytail: 3 circles over-cover a 4 x 2.4 m box by ~0.17 m at the sides; more circles fit tighter.
 constexpr int FOOTPRINT_CIRCLES = 3;
-// Previous band points farther than this beyond a station's cap belong to another path (lane change).
-constexpr double WARM_START_REACH = 0.5;
-// Ahead of a vehicle that sits beyond max_lateral_offset, the cap tapers down to it at this rate (m per m),
-// so the band leaves the vehicle smoothly instead of jumping to the cap.
-constexpr double CAP_TAPER = 0.2;
 // Upper bound on band length, so a garbage path cannot stall the costmap callback.
 constexpr size_t MAX_STATIONS = 400;
-// Only stations swerved more than this off the lattice path decide whether the band is usable, and while the vehicle
-// is within this of the lattice path a blocked band falls back to it. An obstacle the band does not swerve around (a
-// queue across the lane) is left to the collision check along the band. Grid-snapped gradients slide a band sideways
-// by up to about this much at a car stopped across the lane when the costmap is yawed against it.
-constexpr double SWERVE_THRESHOLD = 0.5;
-// Hysteresis on footprint-circle clearance (m): usable from >= 0, stays usable down to -this, so a marginal pass
-// doesn't flicker between band and lattice path. The exact footprint check along the band has the last word.
-constexpr double USABLE_HYSTERESIS = 0.15;
-
-// After a blocked update, the band must stay clear this many updates (1/3 s at 30 Hz) before it is used again, so a
-// band that keeps hitting a newly seen obstacle beside a swerve doesn't flip the plan between band and lattice path.
-constexpr int REENTRY_UPDATES = 10;
 
 struct Station
 {
@@ -94,11 +77,12 @@ ElasticBand::ElasticBand(const ElasticBandConfig & config, const FootprintBox & 
 {
   const bool non_negative = config.step_gain >= 0.0 && config.max_step >= 0.0 && config.max_lateral_offset >= 0.0 &&
                             config.influence_distance >= 0.0 && config.k_contraction >= 0.0 &&
-                            config.k_repulsion >= 0.0 && config.k_anchor >= 0.0;
+                            config.k_repulsion >= 0.0 && config.k_anchor >= 0.0 && config.cap_taper >= 0.0 &&
+                            config.warm_start_reach >= 0.0 && config.swerve_threshold >= 0.0 &&
+                            config.usable_hysteresis >= 0.0 && config.reentry_updates >= 0;
   if (!(config.spacing > 0.0) || config.iterations < 0 || config.iterations > 1000 || !non_negative) {
     throw std::invalid_argument(
-      "ElasticBandConfig: spacing must be > 0, iterations in [0, 1000], and step_gain, max_step, max_lateral_offset, "
-      "influence_distance and the k_ gains >= 0");
+      "ElasticBandConfig: spacing must be > 0, iterations in [0, 1000], and every other number >= 0");
   }
   const double length = footprint.x_max - footprint.x_min;
   const double width = footprint.y_max - footprint.y_min;
@@ -142,7 +126,7 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
   std::vector<double> limit(n);
   for (size_t i = 0; i < n; ++i) {
     const double ahead = i > ego ? stations[i].s - stations[ego].s : 0.0;
-    limit[i] = std::max(config_.max_lateral_offset, std::fabs(ego_offset) - CAP_TAPER * ahead);
+    limit[i] = std::max(config_.max_lateral_offset, std::fabs(ego_offset) - config_.cap_taper * ahead);
   }
 
   // Previous band, moved from the path frame into this costmap frame.
@@ -171,7 +155,7 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
     for (const auto & p : previous) {
       const double along = std::fabs((p[0] - st.x) * st.ny - (p[1] - st.y) * st.nx);
       const double lateral = (p[0] - st.x) * st.nx + (p[1] - st.y) * st.ny;
-      if (along < best_along && std::fabs(lateral) <= limit[i] + WARM_START_REACH) {
+      if (along < best_along && std::fabs(lateral) <= limit[i] + config_.warm_start_reach) {
         best_along = along;
         offset[i] = std::clamp(lateral, -limit[i], limit[i]);
       }
@@ -235,12 +219,12 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
   }
 
   // Usable only if the swerving part of the band is clear: every footprint circle at stations more than
-  // SWERVE_THRESHOLD off the lattice path has clearance >= 0 (>= -USABLE_HYSTERESIS once usable), i.e. the paper's
+  // swerve_threshold off the lattice path has clearance >= 0 (>= -usable_hysteresis once usable), i.e. the paper's
   // bubbles have positive radius where the band actually bends. Otherwise the caller brakes on the lattice path.
-  const double min_clearance = usable_ ? -USABLE_HYSTERESIS : 0.0;
+  const double min_clearance = usable_ ? -config_.usable_hysteresis : 0.0;
   bool clear = true;
   for (size_t i = ego + 1; i < n && clear; ++i) {
-    if (std::fabs(offset[i]) > SWERVE_THRESHOLD) {
+    if (std::fabs(offset[i]) > config_.swerve_threshold) {
       double gx = 0.0;
       double gy = 0.0;
       clear = clearance(i, gx, gy) >= min_clearance;
@@ -267,15 +251,15 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
       {costmap_in_path.x + cos_yaw * b[0] - sin_yaw * b[1], costmap_in_path.y + sin_yaw * b[0] + cos_yaw * b[1]});
   }
   // What the caller plans on. While the vehicle is still near the lattice path, a blocked band falls back to it (brake
-  // in lane) and arms the debounce: the band must then stay clear for REENTRY_UPDATES before it is used again. Once
+  // in lane) and arms the debounce: the band must then stay clear for reentry_updates before it is used again. Once
   // the vehicle is swerved, a blocked band is still returned so the collision check brakes along it (the lattice path
   // beside an obstacle being passed runs through it), and the debounce is not armed: it only counts down near the
   // lattice path, so an armed one would later drop the band right after the pass.
-  const bool near_lattice = std::fabs(ego_offset) <= SWERVE_THRESHOLD;
+  const bool near_lattice = std::fabs(ego_offset) <= config_.swerve_threshold;
   if (!clear) {
     usable_ = false;
     if (near_lattice) {
-      reentry_wait_ = REENTRY_UPDATES;
+      reentry_wait_ = config_.reentry_updates;
       return std::nullopt;
     }
     return band;

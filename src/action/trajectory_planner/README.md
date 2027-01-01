@@ -15,7 +15,7 @@ With `eb_enabled: true` the planner bends the lattice path around obstacles befo
 - The band is a point every `eb_spacing` m along the lattice path. Points only move sideways, along the path normal.
 - Each costmap, `eb_iterations` steps apply three forces: repulsion from lethal cells once the footprint's clearance (three circles covering it) drops below `eb_influence_distance`; contraction, which smooths the swerve; and an anchor back to the lattice path.
 - The car's own point is pinned to the car, points behind it keep where the car drove, and the band is kept between costmaps in the map frame, so a swerve carries on as the car approaches an obstacle.
-- The sideways offset is capped at `eb_max_lateral_offset` (tapering down from the car's own offset if the car is beyond it). If the swerving part of the band still overlaps an obstacle while the car is near the lattice path, that cycle plans on the plain lattice path and brakes in its lane, and the band must then stay clear for 10 costmaps before it is used again; once the car is already swerved, it brakes along the band instead. Obstacles the band does not swerve around (a queue across the lane) are handled by the normal stop logic along the band.
+- The sideways offset is capped at `eb_max_lateral_offset` (tapering down from the car's own offset if the car is beyond it). If the swerving part of the band still overlaps an obstacle while the car is near the lattice path, that cycle plans on the plain lattice path and brakes in its lane, and the band must then stay clear for `eb_reentry_updates` costmaps before it is used again; once the car is already swerved, it brakes along the band instead. Obstacles the band does not swerve around (a queue across the lane) are handled by the normal stop logic along the band.
 - With the band on, non-lethal cost caps speed at `limit × (1 − cost/100)` instead of multiplying it point after point. With the band off, behaviour is unchanged.
 
 Off by default; enabled in `action_sim.yaml` only. The trajectory markers draw the band's points.
@@ -63,6 +63,11 @@ Parameters are defined in `config/trajectory_planner_params.yaml`.
 | `eb_step_gain` | 0.05 | Metres moved per unit force; keep `eb_step_gain * (eb_k_repulsion + eb_k_anchor + 4 * eb_k_contraction / eb_spacing) < 2`. |
 | `eb_max_step` | 0.1 m | Cap on the sideways move per iteration. |
 | `eb_max_lateral_offset` | 1.0 m | Cap on the distance from the lattice path. |
+| `eb_cap_taper` | 0.2 m/m | How fast that cap shrinks ahead of a car that is already beyond it. |
+| `eb_warm_start_reach` | 0.5 m | How far past the cap the previous band is still reused; anything farther belongs to another lane. |
+| `eb_swerve_threshold` | 0.5 m | Only points farther than this from the lattice path can block the band, and a blocked car within it brakes in its lane. Too low drops the band at a car stopped across the lane. Below the car's tracking error, or not below `eb_max_lateral_offset`, a blocked car brakes along the band instead, out of its lane. |
+| `eb_usable_hysteresis` | 0.15 m | How far the footprint circles may overlap an obstacle while the band is in use, so marginal passes don't flicker. The exact footprint check still stops the car. |
+| `eb_reentry_updates` | 10 | Clear costmaps in a row before a blocked band is used again (10 is 1/3 s at 30 Hz). |
 
 ### Tuning Guide
 

@@ -54,6 +54,25 @@ struct ElasticBandConfig
   double step_gain = 0.05;
   double max_step = 0.1;  // cap on the sideways move per iteration (m)
   double max_lateral_offset = 1.0;  // cap on the distance from the lattice path (m)
+  // Ahead of a vehicle that sits beyond max_lateral_offset, the cap tapers down to it at this rate (m per m),
+  // so the band leaves the vehicle smoothly instead of jumping to the cap.
+  double cap_taper = 0.2;
+  // Previous band points farther than this beyond a station's cap belong to another path (lane change) (m).
+  double warm_start_reach = 0.5;
+  // Only stations swerved more than this off the lattice path decide whether the band is usable, and while the vehicle
+  // is within this of the lattice path a blocked band falls back to it (m). An obstacle the band does not swerve around
+  // (a queue across the lane) is left to the collision check along the band.
+  // Too low drops the band at a car stopped across the lane: grid-snapped gradients slide it sideways by up to about
+  // 0.5 m there when the costmap is yawed against the lane. Below the vehicle's tracking error, or not below
+  // max_lateral_offset, the fallback is lost: a blocked vehicle brakes along the band, out of its lane.
+  double swerve_threshold = 0.5;
+  // Hysteresis on footprint-circle clearance (m): usable from >= 0, stays usable down to -this, so a marginal pass
+  // doesn't flicker between band and lattice path. The exact footprint check along the band has the last word.
+  double usable_hysteresis = 0.15;
+  // After a blocked update, the band must stay clear this many updates (10 is 1/3 s at 30 Hz) before it is used again,
+  // so a band that keeps hitting a newly seen obstacle beside a swerve doesn't flip the plan between band and lattice
+  // path.
+  int reentry_updates = 10;
 };
 
 /**
@@ -69,8 +88,7 @@ struct ElasticBandConfig
 class ElasticBand
 {
 public:
-  /// @throws std::invalid_argument if spacing <= 0, iterations is outside [0, 1000], or step_gain, max_step,
-  /// max_lateral_offset, influence_distance or a k_ gain is negative.
+  /// @throws std::invalid_argument if spacing <= 0, iterations is outside [0, 1000], or any other number is negative.
   ElasticBand(const ElasticBandConfig & config, const FootprintBox & footprint);
 
   /**
@@ -79,10 +97,10 @@ public:
    * @param costmap_in_path Pose of the costmap frame in the path frame (map). Carries the band between calls.
    * @return The band in the costmap frame, one pose every `spacing` m; nullopt means "plan on the lattice path".
    *         nullopt when the path is too short, or while the vehicle is still near the lattice path and either the
-   *         swerving part of the band (stations off the path by more than the swerve threshold) overlaps an obstacle,
-   *         or the band was blocked within the last few updates (debounce). Once the vehicle is swerved, a blocked band
+   *         swerving part of the band (stations off the path by more than swerve_threshold) overlaps an obstacle,
+   *         or the band was blocked in the last reentry_updates updates. Once the vehicle is swerved, a blocked band
    *         is still returned so the caller's collision check brakes along it. Circle clearance must be >= 0 to start
-   *         using the band, and may drop to -0.15 m while it is in use, so marginal passes don't flicker.
+   *         using the band, and may drop to -usable_hysteresis while it is in use, so marginal passes don't flicker.
    */
   std::optional<nav_msgs::msg::Path> update(
     const nav_msgs::msg::Path & path, const nav_msgs::msg::OccupancyGrid & costmap, const Pose2D & costmap_in_path);

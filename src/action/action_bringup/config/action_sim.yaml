@@ -87,6 +87,11 @@
     eb_step_gain: 0.05
     eb_max_step: 0.1
     eb_max_lateral_offset: 1.0
+    eb_cap_taper: 0.2
+    eb_warm_start_reach: 0.5
+    eb_swerve_threshold: 0.5
+    eb_usable_hysteresis: 0.15
+    eb_reentry_updates: 10
 
 # =============================================================================
 # Lattice Planning Markers

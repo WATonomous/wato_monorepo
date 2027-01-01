@@ -163,6 +163,17 @@ static TrajectoryConfig band_core_config()
   return cfg;
 }
 
+// The band after `updates` costmaps with the car at the origin.
+static std::optional<nav_msgs::msg::Path> settle(
+  ElasticBand & band, const nav_msgs::msg::Path & path, const nav_msgs::msg::OccupancyGrid & grid, int updates = 20)
+{
+  std::optional<nav_msgs::msg::Path> out;
+  for (int k = 0; k < updates; ++k) {
+    out = band.update(path, grid, Pose2D{});
+  }
+  return out;
+}
+
 // Largest y of band poses with x in [x0, x1].
 static double max_y(const nav_msgs::msg::Path & band, double x0, double x1)
 {
@@ -700,6 +711,140 @@ TEST_CASE_METHOD(
     }
     seen_swerve = seen_swerve || ego_y > 0.5;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Settings that used to be constants. The cases above run on their defaults.
+// ---------------------------------------------------------------------------
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture, "cap_taper sets how fast the cap shrinks ahead of the car", "[elastic_band]")
+{
+  // Car 1.5 m left of the path, cap 1.0 m. At 1 m per m the cap is back to 1.0 m at the first point ahead.
+  ElasticBandConfig cfg = band_config();
+  cfg.cap_taper = 1.0;
+  ElasticBand band(cfg, kFootprint);
+  const auto out = settle(band, make_path(-2.0, 35.0, -1.5), make_grid());
+  REQUIRE(out.has_value());
+  REQUIRE(max_y(*out, 0.25, 35.0) + 1.5 <= 1.0 + 1e-9);
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture, "warm_start_reach sets how far away an old band is still reused", "[elastic_band]")
+{
+  // Same lane change as above (3.5 m), but the old band is now within reach, so the new one starts bent towards it.
+  auto grid = make_grid();
+  add_parked_car(grid, 15.0, 0.0);
+  ElasticBandConfig cfg = band_config();
+  cfg.warm_start_reach = 5.0;
+  ElasticBand band(cfg, kFootprint);
+  const auto path = make_path(-2.0, 35.0, 0.0);
+  settle(band, path, grid);
+  const auto out = band.update(path, make_grid(), Pose2D{0.0, 3.5, 0.0});
+  REQUIRE(out.has_value());
+  REQUIRE(max_y(*out, 5.0, 30.0) < -0.5);
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture, "swerve_threshold sets which points can block the band", "[elastic_band]")
+{
+  // A gap too narrow for the car, centred 0.7 m left of the path: the band settles there and overlaps both sides.
+  auto grid = make_grid();
+  add_box(grid, 15.0, 19.5, -2.9, -0.3);
+  add_box(grid, 15.0, 19.5, 1.7, 3.6);
+  for (const double threshold : {0.5, 0.9}) {
+    ElasticBandConfig cfg = band_config();
+    cfg.swerve_threshold = threshold;
+    ElasticBand band(cfg, kFootprint);
+    INFO("threshold " << threshold);
+    REQUIRE(settle(band, make_path(-2.0, 35.0, 0.0), grid).has_value() == (threshold > 0.7));
+  }
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture,
+  "swerve_threshold sets how far off its path a blocked car still brakes in its lane",
+  "[elastic_band]")
+{
+  // The lane is blocked (passing needs 1.1 m, the cap is 1.0 m) and the car is 0.6 m left of the path.
+  auto grid = make_grid();
+  add_box(grid, 15.0, 19.5, -3.5, -0.7);
+  for (const double threshold : {0.5, 0.7}) {
+    ElasticBandConfig cfg = band_config();
+    cfg.swerve_threshold = threshold;
+    ElasticBand band(cfg, kFootprint);
+    INFO("threshold " << threshold);
+    REQUIRE(settle(band, make_path(-2.0, 35.0, -0.6), grid).has_value() == (threshold < 0.6));
+  }
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture, "usable_hysteresis sets the overlap a band in use may have", "[elastic_band]")
+{
+  // The obstacle creeps towards the lane until the circles overlap it by ~0.07 m with the band at its 1.0 m cap.
+  for (const double tolerance : {0.15, 0.0}) {
+    ElasticBandConfig cfg = band_config();
+    cfg.usable_hysteresis = tolerance;
+    ElasticBand band(cfg, kFootprint);
+    std::optional<nav_msgs::msg::Path> out;
+    for (const double edge : {-0.7, -0.6, -0.5, -0.4, -0.3}) {
+      auto grid = make_grid();
+      add_box(grid, 15.0, 19.5, -2.9, edge);
+      out = settle(band, make_path(-2.0, 35.0, 0.0), grid);
+    }
+    INFO("tolerance " << tolerance);
+    REQUIRE(out.has_value() == (tolerance > 0.07));
+  }
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture, "reentry_updates sets the wait after a blocked band", "[elastic_band]")
+{
+  auto blocked = make_grid();
+  add_box(blocked, 15.0, 19.5, -2.9, -0.1);  // needs more than the 1.0 m cap
+  const auto path = make_path(-2.0, 35.0, 0.0);
+  for (const int updates : {0, 3}) {
+    ElasticBandConfig cfg = band_config();
+    cfg.reentry_updates = updates;
+    ElasticBand band(cfg, kFootprint);
+    REQUIRE_FALSE(settle(band, path, blocked, 5).has_value());
+    int waited = 0;
+    while (!band.update(path, make_grid(), Pose2D{}).has_value() && waited < 100) {
+      ++waited;
+    }
+    REQUIRE(waited == updates);
+  }
+}
+
+TEST_CASE_METHOD(wato::test::TestExecutorFixture, "band may be capped below swerve_threshold", "[elastic_band]")
+{
+  // No point then counts as swerving, so the band is always used and the collision check along it does the braking.
+  auto grid = make_grid();
+  add_parked_car(grid, 15.0, 0.0);
+  ElasticBandConfig cfg = band_config();
+  cfg.max_lateral_offset = 0.4;
+  ElasticBand band(cfg, kFootprint);
+  TrajectoryCore checker(core_config());
+  const auto out = settle(band, make_path(-2.0, 35.0, 0.0), grid);
+  REQUIRE(out.has_value());
+  REQUIRE_FALSE(checker.find_first_collision(*out, grid).has_value());  // 0.4 m is enough for this one
+}
+
+TEST_CASE_METHOD(wato::test::TestExecutorFixture, "band rejects negative settings", "[elastic_band]")
+{
+  for (double ElasticBandConfig::* setting :
+       {&ElasticBandConfig::cap_taper,
+        &ElasticBandConfig::warm_start_reach,
+        &ElasticBandConfig::swerve_threshold,
+        &ElasticBandConfig::usable_hysteresis})
+  {
+    ElasticBandConfig cfg = band_config();
+    cfg.*setting = -0.1;
+    REQUIRE_THROWS_AS(ElasticBand(cfg, kFootprint), std::invalid_argument);
+  }
+  ElasticBandConfig cfg = band_config();
+  cfg.reentry_updates = -1;
+  REQUIRE_THROWS_AS(ElasticBand(cfg, kFootprint), std::invalid_argument);
 }
 
 }  // namespace wato

@@ -71,6 +71,11 @@ TrajectoryPlannerNode::TrajectoryPlannerNode(const rclcpp::NodeOptions & options
   declare_parameter("eb_step_gain", 0.05);
   declare_parameter("eb_max_step", 0.1);
   declare_parameter("eb_max_lateral_offset", 1.0);
+  declare_parameter("eb_cap_taper", 0.2);
+  declare_parameter("eb_warm_start_reach", 0.5);
+  declare_parameter("eb_swerve_threshold", 0.5);
+  declare_parameter("eb_usable_hysteresis", 0.15);
+  declare_parameter("eb_reentry_updates", 10);
 }
 
 TrajectoryPlannerNode::CallbackReturn TrajectoryPlannerNode::on_configure(const rclcpp_lifecycle::State &)
@@ -110,6 +115,11 @@ TrajectoryPlannerNode::CallbackReturn TrajectoryPlannerNode::on_configure(const 
   config.elastic_band.step_gain = get_parameter("eb_step_gain").as_double();
   config.elastic_band.max_step = get_parameter("eb_max_step").as_double();
   config.elastic_band.max_lateral_offset = get_parameter("eb_max_lateral_offset").as_double();
+  config.elastic_band.cap_taper = get_parameter("eb_cap_taper").as_double();
+  config.elastic_band.warm_start_reach = get_parameter("eb_warm_start_reach").as_double();
+  config.elastic_band.swerve_threshold = get_parameter("eb_swerve_threshold").as_double();
+  config.elastic_band.usable_hysteresis = get_parameter("eb_usable_hysteresis").as_double();
+  config.elastic_band.reentry_updates = static_cast<int>(get_parameter("eb_reentry_updates").as_int());
   // footprint_frame stored for documentation; bounding box is defined in vehicle body frame
   // aligned with path pose orientation at runtime
   std::string footprint_frame = get_parameter("footprint_frame").as_string();
