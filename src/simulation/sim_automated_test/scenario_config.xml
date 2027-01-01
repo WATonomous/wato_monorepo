@@ -1,0 +1,116 @@
+<?xml version="1.0"?>
+<!-- Positions are in CARLA's frame, in metres. Each test starts where carla_scenarios' empty_scenario spawns EVE. -->
+<scenarios>
+  <scenario name="straight_line" type="StraightLine" town="Town10HD_Opt" randomize="true">
+    <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
+    <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="60"/>
+    <limits speed_mps="10" speed_tolerance_mps="0.5" along_mps2="2.2" sideways_mps2="1.0" jerk_mps3="5.0"/>
+  </scenario>
+
+  <!-- Has to fail: EVE gets no goal, so it stays parked. -->
+  <scenario name="check_parked_fails" type="StraightLine" town="Town10HD_Opt" randomize="false">
+    <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
+    <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="20" send="false"/>
+    <limits speed_mps="10" speed_tolerance_mps="0.5" along_mps2="2.2" sideways_mps2="1.0" jerk_mps3="5.0"/>
+  </scenario>
+
+  <!-- Has to fail: a barrier in the lane that EVE's stack is not told about. -->
+  <scenario name="check_crash_fails" type="StraightLine" town="Town10HD_Opt" randomize="false">
+    <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
+    <other_actor x="10.7" y="-57.4" z="0.0" yaw="0.6" model="static.prop.streetbarrier"/>
+    <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="60"/>
+    <limits speed_mps="10" speed_tolerance_mps="0.5" along_mps2="2.2" sideways_mps2="1.0" jerk_mps3="5.0"/>
+  </scenario>
+
+  <!-- Has to write no result file: this vehicle does not exist. -->
+  <scenario name="check_wrong_vehicle_name" type="StraightLine" town="Town10HD_Opt" randomize="false">
+    <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
+    <other_actor x="10.7" y="-57.4" z="0.0" yaw="0.6" model="vehicle.does_not.exist"/>
+    <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="60"/>
+    <limits speed_mps="10" speed_tolerance_mps="0.5" along_mps2="2.2" sideways_mps2="1.0" jerk_mps3="5.0"/>
+  </scenario>
+  <!-- A car ahead stops when EVE gets close, waits, and drives on. -->
+  <scenario name="lead_car_stops" type="LeadCarStops" town="Town10HD_Opt" randomize="true">
+    <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
+    <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="90"/>
+    <limits speed_mps="10" speed_tolerance_mps="0.5" along_mps2="2.2" sideways_mps2="1.0" jerk_mps3="5.0"/>
+    <lead model="vehicle.lincoln.mkz" distance_m="20" speed_mps="4" drive_m="15" trigger_m="12" brake="0.4" wait_s="4"/>
+  </scenario>
+
+  <!-- A pedestrian walks across the lane when EVE gets close. -->
+  <scenario name="pedestrian_crosses" type="PedestrianCrosses" town="Town10HD_Opt" randomize="true">
+    <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
+    <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="60"/>
+    <limits speed_mps="10" speed_tolerance_mps="0.5" along_mps2="2.2" sideways_mps2="1.0" jerk_mps3="5.0"/>
+    <pedestrian model="walker.pedestrian.0049" distance_m="40" side_m="4" speed_mps="1.5" trigger_m="12" cross_m="10"/>
+  </scenario>
+
+  <!-- A vehicle stands in the lane. EVE has to go around it. -->
+  <scenario name="blocked_lane" type="BlockedLane" town="Town10HD_Opt" randomize="true">
+    <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
+    <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="90"/>
+    <limits speed_mps="10" speed_tolerance_mps="0.5" along_mps2="2.2" sideways_mps2="1.0" jerk_mps3="5.0"/>
+    <blocker model="vehicle.lincoln.mkz" distance_m="35"/>
+  </scenario>
+
+  <!-- Has to fail: the car ahead never drives on. -->
+  <scenario name="check_lead_fails" type="LeadCarStops" town="Town10HD_Opt" randomize="false">
+    <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
+    <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="40"/>
+    <limits speed_mps="10" speed_tolerance_mps="0.5" along_mps2="2.2" sideways_mps2="1.0" jerk_mps3="5.0"/>
+    <lead model="vehicle.lincoln.mkz" distance_m="20" speed_mps="4" drive_m="15" trigger_m="12" brake="0.4" wait_s="1000"/>
+  </scenario>
+
+  <!-- Has to fail: the pedestrian stops in the lane. -->
+  <scenario name="check_pedestrian_fails" type="PedestrianCrosses" town="Town10HD_Opt" randomize="false">
+    <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
+    <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="40"/>
+    <limits speed_mps="10" speed_tolerance_mps="0.5" along_mps2="2.2" sideways_mps2="1.0" jerk_mps3="5.0"/>
+    <pedestrian model="walker.pedestrian.0049" distance_m="40" side_m="4" speed_mps="1.5" trigger_m="12" cross_m="4"/>
+  </scenario>
+
+  <!-- Has to fail: the vehicle stands on the goal. -->
+  <scenario name="check_blocked_fails" type="BlockedLane" town="Town10HD_Opt" randomize="false">
+    <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
+    <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="40"/>
+    <limits speed_mps="10" speed_tolerance_mps="0.5" along_mps2="2.2" sideways_mps2="1.0" jerk_mps3="5.0"/>
+    <blocker model="vehicle.lincoln.mkz" distance_m="70"/>
+  </scenario>
+
+  <!-- Has to fail every speed and comfort check: the limits are too low to drive. -->
+  <scenario name="check_limits_fail" type="StraightLine" town="Town10HD_Opt" randomize="false">
+    <ego_vehicle x="-24.3" y="-57.8" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
+    <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="60"/>
+    <limits speed_mps="1" speed_tolerance_mps="0" along_mps2="0.1" sideways_mps2="0.001" jerk_mps3="0.1"/>
+  </scenario>
+
+  <!-- Has to fail the lane check: EVE starts on the line beside its lane. -->
+  <scenario name="check_lane_fails" type="StraightLine" town="Town10HD_Opt" randomize="false">
+    <ego_vehicle x="-24.3" y="-59.0" z="0.6" yaw="0.6" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
+    <goal distance_m="70" radius_m="3" max_bend_deg="3" timeout_s="60"/>
+    <limits speed_mps="10" speed_tolerance_mps="0.5" along_mps2="2.2" sideways_mps2="1.0" jerk_mps3="5.0"/>
+  </scenario>
+
+  <!-- The light turns green once EVE has waited in front of it. Not sampled: a moved goal could land in the junction. -->
+  <scenario name="red_light" type="RedLight" town="Town10HD_Opt" randomize="false">
+    <ego_vehicle x="-3.9" y="13.17" z="0.6" yaw="180.2" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
+    <goal distance_m="68" radius_m="3" timeout_s="120"/>
+    <limits speed_mps="10" speed_tolerance_mps="0.5" along_mps2="2.2" sideways_mps2="1.0" jerk_mps3="5.0"/>
+    <light near_m="10" wait_s="5"/>
+  </scenario>
+
+  <!-- EVE has to stop at the sign. Not sampled, for the same reason. -->
+  <scenario name="stop_sign" type="StopSign" town="Town10HD_Opt" randomize="false">
+    <ego_vehicle x="8.1" y="69.76" z="0.6" yaw="0.1" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
+    <goal distance_m="56" radius_m="3" timeout_s="120"/>
+    <limits speed_mps="10" speed_tolerance_mps="0.5" along_mps2="2.2" sideways_mps2="1.0" jerk_mps3="5.0"/>
+  </scenario>
+
+  <!-- Has to fail: EVE starts with its front over the stop line of a red light. -->
+  <scenario name="check_red_light_fails" type="RedLight" town="Town10HD_Opt" randomize="false">
+    <ego_vehicle x="-27.0" y="13.1" z="0.6" yaw="180.2" model="vehicle.mini.cooper" rolename="ego_vehicle"/>
+    <goal distance_m="45" radius_m="3" timeout_s="40"/>
+    <limits speed_mps="10" speed_tolerance_mps="0.5" along_mps2="2.2" sideways_mps2="1.0" jerk_mps3="5.0"/>
+    <light near_m="10" wait_s="5"/>
+  </scenario>
+</scenarios>

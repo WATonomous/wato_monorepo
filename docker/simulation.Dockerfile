@@ -23,3 +23,18 @@ FROM ${BASE_IMAGE} AS dependencies
 # https://pypi.org/project/carla/#history
 COPY src/simulation/carla_sim/dist /opt/carla/dist
 RUN pip3 install --no-cache-dir /opt/carla/dist/carla-0.10.0-cp312-cp312-linux_x86_64.whl
+
+# Install ScenarioRunner, which runs the tests in src/simulation/sim_automated_test
+# It needs the `agents` folder from the CARLA repo, which the wheel leaves out
+ENV SCENARIO_RUNNER_ROOT=/opt/scenario_runner
+ENV PYTHONPATH=/opt/carla/PythonAPI/carla:${AMENT_WS}/src/simulation/sim_automated_test${PYTHONPATH:+:${PYTHONPATH}}
+RUN git clone --depth 1 --branch v0.10.0 \
+        https://github.com/carla-simulator/scenario_runner.git /opt/scenario_runner \
+    && git clone --depth 1 --branch 0.10.0 --filter=blob:none --sparse \
+        https://github.com/carla-simulator/carla.git /tmp/carla \
+    && git -C /tmp/carla sparse-checkout set PythonAPI/carla/agents \
+    && mkdir -p /opt/carla/PythonAPI/carla \
+    && cp -r /tmp/carla/PythonAPI/carla/agents /opt/carla/PythonAPI/carla/agents \
+    && rm -rf /tmp/carla /opt/scenario_runner/.git
+COPY src/simulation/sim_automated_test/requirements.txt /opt/scenario_runner/wato_requirements.txt
+RUN pip3 install --no-cache-dir -r /opt/scenario_runner/wato_requirements.txt
