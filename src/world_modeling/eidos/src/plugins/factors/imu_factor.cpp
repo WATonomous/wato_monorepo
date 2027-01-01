@@ -38,8 +38,6 @@ namespace
 constexpr double kGravityTolerance = 0.1;
 /// The first state counts as at rest if the gyro stayed below the threshold this long before it (s).
 constexpr double kStationaryWindow = 0.5;
-/// Initial uncertainty of the bias inside the preintegration (gtsam's biasAccOmegaInt).
-constexpr double kBiasIntegrationCov = 1e-5;
 
 double toSec(const builtin_interfaces::msg::Time & t)
 {
@@ -126,7 +124,8 @@ void ImuFactor::onInitialize()
   params_->integrationCovariance = diagonal(integration_cov_, "integration_cov");
   params_->biasAccCovariance = diagonal(acc_bias_cov_, "acc_bias_cov");
   params_->biasOmegaCovariance = diagonal(gyr_bias_cov_, "gyr_bias_cov");
-  params_->biasAccOmegaInt = kBiasIntegrationCov * gtsam::I_6x6;
+  // No uncertainty of the bias here: it is a state of the graph, and gtsam would add this to every sample's noise.
+  params_->biasAccOmegaInt.setZero();
 
   rclcpp::SubscriptionOptions sub_opts;
   sub_opts.callback_group = callback_group_;

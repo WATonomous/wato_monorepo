@@ -164,6 +164,10 @@ if(BUILD_TESTING)
   target_include_directories(test_gps_factor PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
   target_link_libraries(test_gps_factor eidos_plugins)
 
+  ament_add_gtest(test_imu_factor test/test_imu_factor.cpp)
+  target_include_directories(test_imu_factor PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
+  target_link_libraries(test_imu_factor eidos_plugins)
+
   ament_add_gtest(test_liso_submap test/test_liso_submap.cpp)
   target_include_directories(test_liso_submap PRIVATE include ${GTSAM_INCLUDE_DIR} ${EIGEN3_INCLUDE_DIR})
   target_link_libraries(test_liso_submap eidos_plugins)
