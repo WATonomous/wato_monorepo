@@ -76,6 +76,23 @@
     footprint_x_max: 3.5
     footprint_y_max: 1.2
 
+    # Elastic band around obstacles (Quinlan & Khatib 1993); see src/action/trajectory_planner/README.md
+    eb_enabled: true
+    eb_spacing: 0.5
+    eb_iterations: 15
+    eb_influence_distance: 0.5
+    eb_k_contraction: 4.0
+    eb_k_repulsion: 2.0
+    eb_k_anchor: 0.1
+    eb_step_gain: 0.05
+    eb_max_step: 0.1
+    eb_max_lateral_offset: 1.0
+    eb_cap_taper: 0.2
+    eb_warm_start_reach: 0.5
+    eb_swerve_threshold: 0.5
+    eb_usable_hysteresis: 0.15
+    eb_reentry_updates: 10
+
 # =============================================================================
 # Lattice Planning Markers
 # =============================================================================

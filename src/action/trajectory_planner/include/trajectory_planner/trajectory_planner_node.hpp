@@ -58,7 +58,7 @@ private:
   // Recomputes and publishes trajectory when new path or costmap arrives
   void update_trajectory();
 
-  // Planning core — stateless, holds trajectory config
+  // Planning core: trajectory config plus the elastic band kept between costmaps
   std::unique_ptr<TrajectoryCore> core_;
 
   // Publisher Topic Names

@@ -31,3 +31,20 @@ trajectory_planner_node:
     footprint_y_min: -1.2    # right side
     footprint_x_max: 3.5     # front bumper
     footprint_y_max: 1.2     # left side
+
+    # Elastic band around obstacles (Quinlan & Khatib 1993). Off here; on in action_sim.yaml.
+    eb_enabled: false
+    eb_spacing: 0.5               # m between band points
+    eb_iterations: 15             # force iterations per costmap
+    eb_influence_distance: 0.5    # m of clearance below which obstacles push the band
+    eb_k_contraction: 4.0         # smooths the swerve; higher = rounder corners, faster passing
+    eb_k_repulsion: 2.0           # push away from obstacles
+    eb_k_anchor: 0.1              # pull back to the lattice path once past an obstacle
+    eb_step_gain: 0.05            # keep eb_step_gain * (eb_k_repulsion + eb_k_anchor + 4 * eb_k_contraction / eb_spacing) < 2
+    eb_max_step: 0.1              # m per iteration
+    eb_max_lateral_offset: 1.0    # m from the lattice path
+    eb_cap_taper: 0.2             # m per m; how fast that cap shrinks ahead of a car that is already beyond it
+    eb_warm_start_reach: 0.5      # m past the cap within which the previous band is still reused
+    eb_swerve_threshold: 0.5      # m off the lattice path from which a point can block the band; see the README before changing it
+    eb_usable_hysteresis: 0.15    # m the footprint circles may overlap an obstacle while the band is in use
+    eb_reentry_updates: 10        # clear costmaps in a row before a blocked band is used again

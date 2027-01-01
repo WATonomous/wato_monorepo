@@ -15,6 +15,7 @@
   <depend>nav_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>behaviour_msgs</depend>
+  <depend>costmap_msgs</depend>
   <depend>visualization_msgs</depend>
   <depend>lanelet_msgs</depend>
   <depend>wato_trajectory_msgs</depend>

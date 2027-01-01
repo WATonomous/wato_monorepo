@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <cmath>
+#include <stdexcept>
 #include <vector>
 
 #include <catch2/catch_all.hpp>
@@ -158,6 +160,85 @@ TEST_CASE_METHOD(
   auto result = core.find_first_collision(empty_path, make_empty_grid());
 
   REQUIRE_FALSE(result.has_value());
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture,
+  "compute_trajectory leaves poses in the input path's frame",
+  "[trajectory_core][frames]")
+{
+  trajectory_planner::TrajectoryConfig cfg;
+  cfg.max_speed = 10.0;
+  cfg.max_tangential_accel = 2.0;
+  cfg.max_emergency_accel = 5.0;
+  trajectory_planner::TrajectoryCore core(cfg);
+
+  // Costmap frame sits at (100, 50) in the map, turned 90 degrees left. The core's output stays in the input
+  // path's frame (the costmap frame), so this pose is ignored for it; the node maps the output back to the map.
+  const trajectory_planner::Pose2D costmap_in_path{100.0, 50.0, M_PI / 2.0};
+  auto traj =
+    core.compute_trajectory(make_straight_path({0.0, 4.0, 8.0}), make_empty_grid(), 10.0, 10.0, costmap_in_path);
+
+  REQUIRE(traj.points.size() == 3);
+  for (size_t i = 0; i < traj.points.size(); ++i) {
+    REQUIRE(traj.points[i].pose.position.x == Catch::Approx(4.0 * i).margin(1e-9));
+    REQUIRE(traj.points[i].pose.position.y == Catch::Approx(0.0).margin(1e-9));
+    const auto & q = traj.points[i].pose.orientation;
+    REQUIRE(std::atan2(2.0 * q.w * q.z, 1.0 - 2.0 * q.z * q.z) == Catch::Approx(0.0).margin(1e-9));
+  }
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture, "non-lethal cost caps speed when the band is on", "[trajectory_core][speed]")
+{
+  trajectory_planner::TrajectoryConfig cfg;
+  cfg.max_speed = 20.0;
+  cfg.max_tangential_accel = 2.0;
+  cfg.max_emergency_accel = 5.0;
+  cfg.elastic_band.enabled = true;
+  trajectory_planner::TrajectoryCore core(cfg);
+
+  auto grid = make_empty_grid();
+  grid.data.assign(grid.data.size(), 50);  // cost 50 everywhere: half the speed limit
+  auto traj = core.compute_trajectory(make_straight_path({0.0, 4.0, 8.0, 12.0, 16.0}), grid, 20.0, 20.0);
+
+  REQUIRE(traj.points.size() == 33);
+  for (const auto & pt : traj.points) {
+    REQUIRE(pt.max_speed == Catch::Approx(10.0));  // old code: 10, 5.4, 3.4, ... down to a crawl
+  }
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture,
+  "non-lethal cost still multiplies speed when the band is off",
+  "[trajectory_core][speed]")
+{
+  // Kept on purpose: the real car runs with the band off.
+  trajectory_planner::TrajectoryConfig cfg;
+  cfg.max_speed = 20.0;
+  cfg.max_tangential_accel = 2.0;
+  cfg.max_emergency_accel = 5.0;
+  trajectory_planner::TrajectoryCore core(cfg);
+
+  auto grid = make_empty_grid();
+  grid.data.assign(grid.data.size(), 50);
+  auto traj = core.compute_trajectory(make_straight_path({0.0, 4.0, 8.0, 12.0, 16.0}), grid, 20.0, 20.0);
+
+  REQUIRE(traj.points.size() == 5);
+  REQUIRE(traj.points.back().max_speed < 3.0);  // 50% per point compounds down to a crawl
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture,
+  "elastic band settings are only checked when the band is on",
+  "[trajectory_core][elastic_band]")
+{
+  // The real car runs with the band off: a bad band setting must not stop the planner from starting there.
+  trajectory_planner::TrajectoryConfig cfg;
+  cfg.elastic_band.spacing = 0.0;
+  REQUIRE_NOTHROW(trajectory_planner::TrajectoryCore(cfg));
+  cfg.elastic_band.enabled = true;
+  REQUIRE_THROWS_AS(trajectory_planner::TrajectoryCore(cfg), std::invalid_argument);
 }
 
 }  // namespace wato
