@@ -17,10 +17,10 @@ It also publishes an odometry topic and writes an odom-frame pose via `setOdomPo
 | `b<i>` | `imuBias::ConstantBias` | Accelerometer and gyroscope bias at state i, in the IMU frame. |
 
 The first state gets two priors instead of an IMU factor:
-- **velocity:** zero, with `prior.velocity_sigma_moving`. The prior is this loose even if the vehicle stands: its IMU reads the same when it drives straight on;
+- **velocity:** zero, with `prior.velocity_sigma_start`. By default the prior is loose even if the vehicle stands: its IMU reads the same when it drives straight on. See [Starting at rest](#starting-at-rest);
 - **bias:** the warmup estimate, with `prior.acc_bias_sigma` / `prior.gyr_bias_sigma`.
 
-A state whose IMU data has a hole longer than `max_data_gap` also gets no IMU factor: it starts a new chain. Its velocity gets a prior at the previous state's velocity, with 3 m/s² × Δt as sigma. If that is no smaller than `prior.velocity_sigma_moving`, or the previous velocity rests on a prior alone, it gets the first state's prior. Its bias is tied to the previous state's by a `BetweenFactor` with the bias random walk over the time between them (`acc_bias_cov`, `gyr_bias_cov` × Δt), so the bias estimate carries over. See [Holes in the data](#holes-in-the-data).
+A state whose IMU data has a hole longer than `max_data_gap` also gets no IMU factor: it starts a new chain. Its velocity gets a prior at the previous state's velocity, with 3 m/s² × Δt as sigma. If that is no smaller than `prior.velocity_sigma_moving`, or the previous velocity rests on a prior alone, the prior is zero with `prior.velocity_sigma_moving`. Its bias is tied to the previous state's by a `BetweenFactor` with the bias random walk over the time between them (`acc_bias_cov`, `gyr_bias_cov` × Δt), so the bias estimate carries over. See [Holes in the data](#holes-in-the-data).
 
 Each latch also returns initial values for the new velocity and bias and the IMU's prediction of the new state's pose. Eidos uses that prediction as the state's initial value when the state's creator gives none.
 
@@ -51,7 +51,8 @@ Noise parameters follow gtsam's convention: continuous-time covariances, i.e. no
 | `gravity` | double | `9.80511` | Gravity magnitude (m/s²). |
 | `initialization.warmup_samples` | int | `200` | Consecutive samples at rest needed to finish the warmup. |
 | `initialization.stationary_gyr_threshold` | double | `0.005` | Gyro magnitude (rad/s) below which a sample counts as at rest. |
-| `prior.velocity_sigma_moving` | double | `10.0` | Velocity prior of the first state, and of a new chain when no recent velocity is known (m/s). At least the vehicle's top speed, even if it always starts at rest: a chain can start again at any speed. |
+| `prior.velocity_sigma_moving` | double | `10.0` | Velocity prior of a new chain when no recent velocity is known (m/s). At least the vehicle's top speed, even if it always starts at rest: a chain can start again at any speed. |
+| `prior.velocity_sigma_start` | double | `prior.velocity_sigma_moving` | Velocity prior of the first state since the node started (m/s). Lower it only for a robot that always starts at rest, see [Starting at rest](#starting-at-rest). |
 | `prior.acc_bias_sigma` | double | `0.1` | First state's accelerometer bias prior (m/s²). |
 | `prior.gyr_bias_sigma` | double | `0.002` | First state's gyroscope bias prior around the warmup estimate (rad/s). |
 | `max_data_gap` | double | `1.0` | Longest hole in the IMU data (s) an IMU factor may span. A longer one starts a new chain. |
@@ -85,6 +86,14 @@ With `add_factors: true` the integration restarts from the newest optimized stat
 In **localization** mode ImuFactor is typically loaded with `add_factors: false` to provide angular velocity to `eidos_transform`.
 
 In **mapping** mode it can join the states of any state-creating plugin. With `MultiViewOdometryFactor` and `GpsFactor` it makes a lidar-free camera + IMU + GPS graph.
+
+## Starting at rest
+
+With an odometry plugin (e.g. `LisoFactor`) the first links between states fix the speed, and `prior.velocity_sigma_start` hardly matters. With IMU and GNSS alone nothing does until the second GNSS position, which comes after `gps_factor.min_radius` of travel. While the vehicle stands before that, its path drifts with whatever speed the loose prior leaves.
+
+If the robot **always** stands still when eidos starts, say so with a small value, e.g. `0.05`. It applies to the first state since the node started and to no other: a chain that starts again after a hole, or tracking that begins again, uses the last known velocity or `prior.velocity_sigma_moving`.
+
+On a robot that is moving when eidos starts, a small value claims a speed of zero that is wrong. The path bends, and the optimizer can stop with an `IndeterminantLinearSystemException`. Keep the default if there is any doubt.
 
 ## Holes in the data
 

@@ -337,6 +337,40 @@ TEST_F(StraightDrive, TheFirstStateDoesNotClaimToStand)
   EXPECT_GE(priors_[0].sigma, kSpeed);
 }
 
+TEST_F(StraightDrive, WithoutTheStartSettingTheFirstStateHasTheLoosePrior)
+{
+  start({});
+  samples(6.0);
+  drive({2.0, 3.0, 4.0, 5.0});
+  ASSERT_EQ(priors_.size(), 1u);
+  EXPECT_EQ(priors_[0].mean.norm(), 0.0);
+  EXPECT_DOUBLE_EQ(priors_[0].sigma, 10.0);
+}
+
+TEST_F(StraightDrive, WithoutTheStartSettingTheFirstStateFollowsTheMovingOne)
+{
+  start({rclcpp::Parameter("imu.prior.velocity_sigma_moving", 30.0)});
+  samples(3.0);
+  const auto prior = velocityPrior(plugin_->latchFactor(gtsam::Symbol('x', 0), kStart + 2.0));
+  ASSERT_TRUE(prior);
+  EXPECT_DOUBLE_EQ(prior->sigma, 30.0);
+}
+
+TEST_F(StraightDrive, TheStartSettingReachesOnlyTheFirstState)
+{
+  start({rclcpp::Parameter("imu.prior.velocity_sigma_start", 0.05)});
+  samples(28.0, 4.2, 24.0);
+  const auto sigma = [this](int i, double t) {
+    const auto prior = velocityPrior(plugin_->latchFactor(gtsam::Symbol('x', i), kStart + t));
+    return prior ? prior->sigma : 0.0;
+  };
+  EXPECT_DOUBLE_EQ(sigma(0, 2.0), 0.05);
+  EXPECT_DOUBLE_EQ(sigma(1, 3.0), 0.0);  // an IMU factor, no prior
+  EXPECT_DOUBLE_EQ(sigma(2, 25.0), 10.0);  // a new chain after the hole
+  plugin_->onTrackingBegin(gtsam::Pose3());
+  EXPECT_DOUBLE_EQ(sigma(3, 26.0), 10.0);  // tracking begins again
+}
+
 TEST_F(StraightDrive, AShortHoleKeepsTheVelocity)
 {
   start({});

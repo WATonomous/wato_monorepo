@@ -44,8 +44,8 @@ namespace eidos
  * B(i) of its own (gtsam::Symbol('v', i), gtsam::Symbol('b', i)), and consecutive states are joined
  * by a gtsam::CombinedImuFactor: the IMU measurements between them, preintegrated, constrain the
  * relative pose, the velocities and the bias random walk. The first state gets priors on its
- * velocity (zero and loose: the IMU cannot tell rest from driving straight on) and bias (from the
- * stationary warmup).
+ * velocity (zero and loose unless velocity_sigma_start says otherwise: the IMU cannot tell rest from
+ * driving straight on) and bias (from the stationary warmup).
  *
  * It also offers the IMU's prediction of each new state's pose as its initial value, which eidos
  * uses when the state's creator gives none.
@@ -153,6 +153,7 @@ private:
   double last_key_time_ = 0.0;
   gtsam::NavState last_state_;  ///< newest state: optimized, or predicted until it is
   gtsam::imuBias::ConstantBias last_bias_;
+  bool started_ = false;  ///< the first state since the node started has its priors
   bool chain_has_factor_ = false;  ///< the newest state has an IMU factor
   bool velocity_known_ = false;  ///< last_state_'s velocity comes from measurements, not from a prior alone
   gtsam::Pose3 tracking_start_;
@@ -192,6 +193,7 @@ private:
   int warmup_samples_ = 200;
   double stationary_gyr_threshold_ = 0.005;
   double velocity_sigma_moving_ = 10.0;
+  double velocity_sigma_start_ = 10.0;  ///< first state since the node started; default: velocity_sigma_moving
   double acc_bias_sigma_ = 0.1;
   double gyr_bias_sigma_ = 0.002;
   double max_data_gap_ = 1.0;
