@@ -108,7 +108,6 @@ IMU = {
     "gravity": 9.80511,
     "initialization": {"warmup_samples": 200, "stationary_gyr_threshold": 0.005},
     "prior": {
-        "velocity_sigma_stationary": 0.05,
         "velocity_sigma_moving": 10.0,
         "acc_bias_sigma": 0.1,
         "gyr_bias_sigma": 0.002,

@@ -17,10 +17,10 @@ It also publishes an odometry topic and writes an odom-frame pose via `setOdomPo
 | `b<i>` | `imuBias::ConstantBias` | Accelerometer and gyroscope bias at state i, in the IMU frame. |
 
 The first state gets two priors instead of an IMU factor:
-- **velocity:** zero, with `prior.velocity_sigma_stationary` if the gyro stayed below `initialization.stationary_gyr_threshold` for the 0.5 s before it, otherwise `prior.velocity_sigma_moving`;
+- **velocity:** zero, with `prior.velocity_sigma_moving`. The prior is this loose even if the vehicle stands: its IMU reads the same when it drives straight on;
 - **bias:** the warmup estimate, with `prior.acc_bias_sigma` / `prior.gyr_bias_sigma`.
 
-A state whose IMU data has a hole longer than `max_data_gap` also gets no IMU factor: it starts a new chain. Its velocity gets the first state's prior, and its bias is tied to the previous state's by a `BetweenFactor` with the bias random walk over the time between them (`acc_bias_cov`, `gyr_bias_cov` × Δt), so the bias estimate carries over. See [Holes in the data](#holes-in-the-data).
+A state whose IMU data has a hole longer than `max_data_gap` also gets no IMU factor: it starts a new chain. Its velocity gets a prior at the previous state's velocity, with 3 m/s² × Δt as sigma. If that is no smaller than `prior.velocity_sigma_moving`, or the previous velocity rests on a prior alone, it gets the first state's prior. Its bias is tied to the previous state's by a `BetweenFactor` with the bias random walk over the time between them (`acc_bias_cov`, `gyr_bias_cov` × Δt), so the bias estimate carries over. See [Holes in the data](#holes-in-the-data).
 
 Each latch also returns initial values for the new velocity and bias and the IMU's prediction of the new state's pose. Eidos uses that prediction as the state's initial value when the state's creator gives none.
 
@@ -51,11 +51,11 @@ Noise parameters follow gtsam's convention: continuous-time covariances, i.e. no
 | `gravity` | double | `9.80511` | Gravity magnitude (m/s²). |
 | `initialization.warmup_samples` | int | `200` | Consecutive samples at rest needed to finish the warmup. |
 | `initialization.stationary_gyr_threshold` | double | `0.005` | Gyro magnitude (rad/s) below which a sample counts as at rest. |
-| `prior.velocity_sigma_stationary` | double | `0.05` | First state's velocity prior when the IMU shows it at rest (m/s). |
-| `prior.velocity_sigma_moving` | double | `10.0` | First state's velocity prior otherwise (m/s). |
+| `prior.velocity_sigma_moving` | double | `10.0` | Velocity prior of the first state, and of a new chain when no recent velocity is known (m/s). At least the vehicle's top speed, even if it always starts at rest: a chain can start again at any speed. |
 | `prior.acc_bias_sigma` | double | `0.1` | First state's accelerometer bias prior (m/s²). |
 | `prior.gyr_bias_sigma` | double | `0.002` | First state's gyroscope bias prior around the warmup estimate (rad/s). |
 | `max_data_gap` | double | `1.0` | Longest hole in the IMU data (s) an IMU factor may span. A longer one starts a new chain. |
+| `max_buffer` | int | `120000` | IMU samples kept: 300 s at 400 Hz, 600 s at 200 Hz, 6.7 MB. Must cover the longest time between two states, or the chain breaks there. LISO keeps 300 s. |
 
 ## Warmup and `isReady()`
 
@@ -91,13 +91,15 @@ An IMU factor holds each sample over the interval up to its stamp. If samples ar
 
 Samples go missing in two ways:
 - **The IMU drops out.**
-- **Consecutive states are further apart than the buffer holds** (5000 samples, 40 s at 125 Hz). This happens when nothing creates states for a while, e.g. LISO+IMU+GPS with the lidar out: LISO's next state comes after the outage, and the oldest samples have been trimmed.
+- **Consecutive states are further apart than the buffer holds** (`max_buffer`). This happens when nothing creates states for a while, e.g. LISO+IMU+GPS with the lidar out: LISO's next state comes after the outage, and the oldest samples have been trimmed.
 
 When the longest hole between two states, counting the start and the end of the interval, is over `max_data_gap`, the plugin starts a new chain (see [Graph variables](#graph-variables)) and logs `hole in the IMU data`. A hole of a few samples (over 0.1 s) only logs `gap in the IMU data` and is integrated as before.
+
+The factor over 300 s at 400 Hz takes 0.26 s to build. Samples that arrive meanwhile wait in the subscription (200 samples).
 
 Found by the lidar-outage test of `tools/eidos_regression` (July 7 2026 drive, lidar out 130–200 s): the 70 s IMU factor across the outage was built from its last 40 s. It turned the first state after the outage 72° from LISO+GPS, and raised the final ATE from 0.42 m to 0.95 m.
 
 ## Notes
 
-- Buffers up to 5000 IMU samples (40 s at 125 Hz). States may be created up to that long after their time, e.g. by `MultiViewOdometryFactor`, which creates a state once its camera measurement is back. States further apart start a new chain (see above).
+- Buffers up to `max_buffer` IMU samples. States may be created up to that long after their time, e.g. by `MultiViewOdometryFactor`, which creates a state once its camera measurement is back. States further apart start a new chain (see above).
 - A state that is not later than the previous one, or has no IMU data since it, gets no IMU factor and no velocity or bias; the next IMU factor then spans from the previous state with one.
