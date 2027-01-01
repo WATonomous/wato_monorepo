@@ -34,7 +34,7 @@ Measurements are integrated in the IMU frame. The `base_link` ← IMU extrinsic 
 
 ## Parameters
 
-Noise parameters follow gtsam's convention: continuous-time covariances, i.e. noise densities squared.
+Noise parameters follow gtsam's convention: continuous-time covariances, i.e. noise densities squared. Nothing is added to `gyr_cov`, so it has to include scale, timing and mounting errors; a data sheet value is too small.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|

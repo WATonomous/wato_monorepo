@@ -165,6 +165,28 @@ TEST_F(ImuOptions, MinPositionSigmaIsAFloorForStatesCloseTogether)
   EXPECT_NEAR(positionSigma(0.001, 1.0), positionSigma(0.0, 1.0), 3e-4);
 }
 
+/// The bias is a state of the graph: its uncertainty must not be added to the configured noise again.
+TEST_F(ImuOptions, TheFactorCarriesTheConfiguredNoise)
+{
+  constexpr double kSeconds = 1.0;
+  constexpr double kGyrCov = 4e-8;  // (rad/s)^2/Hz
+  constexpr double kAccCov = 9e-4;  // (m/s^2)^2/Hz
+  start(
+    {{"imu.gyr_cov", std::vector<double>(3, kGyrCov)},
+     {"imu.acc_cov", std::vector<double>(3, kAccCov)},
+     {"imu.min_position_sigma", 0.0}});
+  samples(4.0);
+  const auto * factor = between(2.0, 2.0 + kSeconds);
+  ASSERT_TRUE(factor);
+  const gtsam::Vector sigmas = factor->preintegratedMeasurements().preintMeasCov().diagonal().cwiseSqrt();
+  const double rotation = std::sqrt(kGyrCov * kSeconds);
+  const double velocity = std::sqrt(kAccCov * kSeconds);
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_NEAR(sigmas(i), rotation, 0.2 * rotation) << "rotation, axis " << i;
+    EXPECT_NEAR(sigmas(6 + i), velocity, 0.2 * velocity) << "velocity, axis " << i;
+  }
+}
+
 TEST_F(ImuOptions, NegativeMinPositionSigmaIsRefused)
 {
   EXPECT_THROW(start({{"imu.min_position_sigma", -0.001}}), std::invalid_argument);
