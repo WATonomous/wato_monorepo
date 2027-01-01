@@ -15,7 +15,6 @@
 #include "trajectory_planner/elastic_band.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -134,11 +133,11 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
   // Previous band, moved from the path frame into this costmap frame.
   const double cos_yaw = std::cos(costmap_in_path.yaw);
   const double sin_yaw = std::sin(costmap_in_path.yaw);
-  std::vector<std::array<double, 2>> previous;
+  std::vector<Point2D> previous;
   previous.reserve(previous_band_.size());
   for (const auto & p : previous_band_) {
-    const double dx = p[0] - costmap_in_path.x;
-    const double dy = p[1] - costmap_in_path.y;
+    const double dx = p.x - costmap_in_path.x;
+    const double dy = p.y - costmap_in_path.y;
     previous.push_back({cos_yaw * dx + sin_yaw * dy, -sin_yaw * dx + cos_yaw * dy});
   }
 
@@ -155,8 +154,8 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
     }
     double best_along = config_.spacing;
     for (const auto & p : previous) {
-      const double along = std::fabs((p[0] - st.x) * st.ny - (p[1] - st.y) * st.nx);
-      const double lateral = (p[0] - st.x) * st.nx + (p[1] - st.y) * st.ny;
+      const double along = std::fabs((p.x - st.x) * st.ny - (p.y - st.y) * st.nx);
+      const double lateral = (p.x - st.x) * st.nx + (p.y - st.y) * st.ny;
       if (along < best_along && std::fabs(lateral) <= limit[i] + config_.warm_start_reach) {
         best_along = along;
         offset[i] = std::clamp(lateral, -limit[i], limit[i]);
@@ -166,8 +165,7 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
 
   distance_field_.update(costmap);
   auto point = [&](size_t i) {
-    return std::array<double, 2>{
-      stations[i].x + offset[i] * stations[i].nx, stations[i].y + offset[i] * stations[i].ny};
+    return Point2D{stations[i].x + offset[i] * stations[i].nx, stations[i].y + offset[i] * stations[i].ny};
   };
   // Clearance at station i (i >= 1): distance field minus circle radius for the worst footprint circle, with the
   // circles turned to the band's heading, plus the field gradient at that circle.
@@ -175,13 +173,13 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
     const auto b = point(i);
     const auto before = point(i - 1);
     const auto after = i + 1 < n ? point(i + 1) : b;
-    const double heading = std::atan2(after[1] - before[1], after[0] - before[0]);
+    const double heading = std::atan2(after.y - before.y, after.x - before.x);
     const double ch = std::cos(heading);
     const double sh = std::sin(heading);
     double worst = std::numeric_limits<double>::max();
     for (const double cx : circle_x_) {
-      const double px = b[0] + ch * cx - sh * circle_y_;
-      const double py = b[1] + sh * cx + ch * circle_y_;
+      const double px = b.x + ch * cx - sh * circle_y_;
+      const double py = b.y + sh * cx + ch * circle_y_;
       const double rho = distance_field_.distance(px, py) - circle_radius_;
       if (rho < worst) {
         worst = rho;
@@ -239,17 +237,17 @@ std::optional<nav_msgs::msg::Path> ElasticBand::update(
     const auto b = point(i);
     const auto before = point(i == 0 ? 0 : i - 1);
     const auto after = point(i + 1 < n ? i + 1 : i);
-    const double heading = std::atan2(after[1] - before[1], after[0] - before[0]);
+    const double heading = std::atan2(after.y - before.y, after.x - before.x);
     geometry_msgs::msg::PoseStamped pose;
     pose.header = path.header;
-    pose.pose.position.x = b[0];
-    pose.pose.position.y = b[1];
+    pose.pose.position.x = b.x;
+    pose.pose.position.y = b.y;
     pose.pose.position.z = stations[i].z;
     pose.pose.orientation.z = std::sin(0.5 * heading);
     pose.pose.orientation.w = std::cos(0.5 * heading);
     band.poses.push_back(pose);
     previous_band_.push_back(
-      {costmap_in_path.x + cos_yaw * b[0] - sin_yaw * b[1], costmap_in_path.y + sin_yaw * b[0] + cos_yaw * b[1]});
+      {costmap_in_path.x + cos_yaw * b.x - sin_yaw * b.y, costmap_in_path.y + sin_yaw * b.x + cos_yaw * b.y});
   }
   // What the caller plans on. While the vehicle is still near the lattice path, a blocked band falls back to it (brake
   // in lane) and arms the debounce: the band must then stay clear for reentry_updates before it is used again. Once

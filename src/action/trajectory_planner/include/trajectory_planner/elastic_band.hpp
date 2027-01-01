@@ -14,7 +14,6 @@
 
 #pragma once
 
-#include <array>
 #include <optional>
 #include <vector>
 
@@ -24,6 +23,13 @@
 
 namespace trajectory_planner
 {
+
+/// Point in the plane (m).
+struct Point2D
+{
+  double x = 0.0;
+  double y = 0.0;
+};
 
 /// Planar pose of one frame inside another (m, m, rad).
 struct Pose2D
@@ -115,7 +121,7 @@ private:
   double circle_y_;  // lateral position of the circle centres (m)
   double circle_radius_;  // radius that makes the circles cover the footprint box (m)
   DistanceField distance_field_;  // refilled every update; declared after circle_radius_, which sizes it
-  std::vector<std::array<double, 2>> previous_band_;  // last band, path frame
+  std::vector<Point2D> previous_band_;  // last band, path frame
   bool usable_ = false;  // last decision, for hysteresis (see update())
   int reentry_wait_ = 0;  // updates still to wait after a blocked band before using it again
 };
