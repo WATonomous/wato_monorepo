@@ -1,0 +1,119 @@
+# Copyright (c) 2025-present WATonomous. All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# MapAnything services -> /perception/map_anything/estimate_relative_pose
+#   server:=cpp     C++ / TensorRT node (pose, optional lidar depth)
+#   server:=python  old Python server (also compute_place_descriptors and return_cloud), until the
+#                   C++ node has them
+#   container:=perception_container
+#                   load the C++ node into perception's component container instead of its own
+#                   process: it then takes every pano camera's rectified image straight from the
+#                   RectifyNodes on the GPU (zero-copy NITROS), and eidos can send camera + stamp
+#                   only (visual plugins' send_image_refs). A lifecycle manager configures it.
+launch:
+  - arg:
+      name: server
+      default: "cpp"
+      description: "cpp (TensorRT node) or python (old server)"
+  - arg:
+      name: config_file
+      default: $(find-pkg-share map_anything)/config/map_anything.yaml
+      description: "C++ node parameters"
+  - arg:
+      name: python_config_file
+      default: $(find-pkg-share map_anything)/config/server.yaml
+      description: "Python server parameters"
+  - arg:
+      name: checkpoint
+      default: "facebook/map-anything-apache"
+      description: "Python server only (the C++ node uses the exported checkpoint): facebook/map-anything-apache or facebook/map-anything (CC-BY-NC)"
+  - arg:
+      name: container
+      default: ""
+      description: "C++ node only: component container to load into (e.g. perception_container); '' = own process"
+  - arg:
+      name: frame_topic
+      default: "/{camera}/image_rect"
+      description: "C++ node in a container only: live camera frames (NITROS) kept on the GPU"
+  - arg:
+      name: use_sim_time
+      default: "false"
+      description: "true when replaying a bag with --clock"
+
+  - node:
+      if: $(eval "'$(var server)' == 'cpp' and '$(var container)' == ''")
+      pkg: map_anything
+      exec: map_anything_node
+      name: map_anything
+      namespace: perception
+      output: screen
+      param:
+        - from: $(var config_file)
+        - name: use_sim_time
+          value: $(var use_sim_time)
+
+  - node:
+      if: $(eval "'$(var server)' == 'python'")
+      pkg: map_anything
+      exec: server_node
+      name: map_anything
+      namespace: perception
+      output: screen
+      param:
+        - from: $(var python_config_file)
+        - name: checkpoint
+          value: $(var checkpoint)
+        - name: use_sim_time
+          value: $(var use_sim_time)
+
+  # C++ node in an existing component container, next to the camera pipelines
+  - load_composable_node:
+      if: $(eval "'$(var server)' == 'cpp' and '$(var container)' != ''")
+      target: $(var container)
+      composable_node:
+        - pkg: map_anything
+          plugin: wato::perception::map_anything::MapAnythingNode
+          name: map_anything
+          namespace: perception
+          extra_arg:
+            - name: use_intra_process_comms
+              value: "true"
+          param:
+            - from: $(var config_file)
+            - name: frame_topic
+              value: $(var frame_topic)
+            - name: use_sim_time
+              value: $(var use_sim_time)
+
+  - node:
+      if: $(eval "'$(var server)' == 'cpp' and '$(var container)' != ''")
+      pkg: wato_lifecycle_manager
+      exec: wato_lifecycle_manager_node
+      name: map_anything_lifecycle_manager
+      namespace: perception
+      output: screen
+      param:
+        - name: node_names
+          value: ["/perception/map_anything"]
+        - name: autostart
+          value: true
+        - name: autostart_delay_s
+          value: 2.0
+        # first start builds the TensorRT engines (about 90 s on a 4090)
+        - name: transition_timeout_s
+          value: 300.0
+        - name: bond_enabled
+          value: false
+        - name: use_sim_time
+          value: $(var use_sim_time)

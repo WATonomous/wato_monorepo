@@ -29,7 +29,7 @@ virtual void onOptimizationComplete(const gtsam::Values& values, bool graph_corr
 3. **`activate()` / `deactivate()`** -- Called on lifecycle transitions.
 4. **`produceFactor(key, timestamp)`** -- Called every SLAM tick. Only state-creating plugins (e.g. LISO) override this. Set `result.timestamp` to signal a new state; return empty if no data.
 5. **`latchFactor(key, timestamp)`** -- Called after a new state is created. Latching plugins (e.g. GPS, loop closure) attach constraints to states created by others.
-6. **`isReady()`** -- Called during WARMING_UP to check if the plugin has completed any required warmup (e.g. IMU stationarity detection). Default returns `true`. The system stays in WARMING_UP until all factor plugins report ready.
+6. **`isReady()`** -- Called during WARMING_UP to check if the plugin has completed any required warmup (e.g. IMU stationarity detection). Default returns `true`. The system stays in WARMING_UP until all factor plugins report ready. There is no general time limit, so a plugin the vehicle can do without must limit its own wait (as `MultiViewOdometryFactor` does with `ready_timeout`).
 7. **`onTrackingBegin(pose)`** -- Called once when TRACKING begins with the initial pose.
 8. **`onOptimizationComplete(values, graph_corrected)`** -- Called after each ISAM2 optimization with the full optimized values and a flag indicating whether a significant graph correction occurred (loop closure or GPS correction).
 
@@ -88,8 +88,11 @@ Then store data per-keyframe via `map_manager_->store(key, "my_plugin/cloud", cl
 
 ## Built-in Factor Plugins
 
-- [LisoFactor](liso_factor.md) -- LiDAR-Inertial Submap Odometry (GICP scan-to-submap matching)
+- [LisoFactor](liso_factor.md) -- LiDAR-Inertial Submap Odometry (GICP scan-to-submap matching), optionally re-acquiring after a lidar outage
 - [GpsFactor](gps_factor.md) -- Unary GPS position constraints
 - [EuclideanDistanceLoopClosureFactor](loop_closure_factor.md) -- KD-tree + GICP loop closure detection
-- [ImuFactor](imu_factor.md) -- IMU preintegration factor
+- [ImuFactor](imu_factor.md) -- IMU preintegration (CombinedImuFactor with velocity and bias states)
 - [MotionModelFactor](motion_model_factor.md) -- Cross-plugin BetweenFactor bridging via eidos_transform predict service
+- [OdometryFactor](odometry_factor.md) -- BetweenFactor from an external odometry topic (e.g. visual odometry), deferred and gated
+- [VisualLoopClosureFactor](visual_loop_closure_factor.md) -- Loop closure from camera images through a multi-view model service; also records keyframe images for visual relocalization
+- [MultiViewOdometryFactor](multiview_odometry_factor.md) -- Odometry from camera images through a multi-view model service: its own keyframes (no lidar, with a dense coloured cloud per keyframe), or latched onto another plugin's states (e.g. LISO) with its own keyframes only while there are none

@@ -1,0 +1,37 @@
+# lidar_cc extrinsic fix (eve_roof_mount.xacro / eve_kia_soul_ev.xacro, 2026-11-15): lidar yaw 6.0 -> 7.2
+# deg and pitch 2.42 -> 0.54 deg (measured on the Jul 7 drive); base_link -> imu_link keeps its
+# position, roll and yaw and becomes level in pitch.
+- {parent: base_link, child: lidar_cc, xyz: [0.0, 0.0, 0.35], rpy: [-0.006167, 0.00939, 0.125664]}
+- {parent: lidar_cc, child: imu_link, xyz: [-1.017073, -0.012281, -1.284026], rpy: [-0.002541, -0.008698, -0.104190]}
+- parent: base_link
+  child: camera_pano_nn
+  xyz: [0.240676, 0.0, 0.217]
+  rpy: [-1.589868, 0.00731, -1.572804]
+- parent: base_link
+  child: camera_pano_ne
+  xyz: [0.170184, -0.170184, 0.217]
+  rpy: [-1.587983, 0.002737, -2.359648]
+- parent: base_link
+  child: camera_pano_ee
+  xyz: [0.0, -0.240676, 0.217]
+  rpy: [-1.583536, 0.003634, 3.111832]
+- parent: base_link
+  child: camera_pano_se
+  xyz: [-0.170184, -0.170184, 0.217]
+  rpy: [-1.588357, 0.004431, 2.354672]
+- parent: base_link
+  child: camera_pano_ss
+  xyz: [-0.240676, -0.0, 0.217]
+  rpy: [-1.579665, 0.002066, 1.579406]
+- parent: base_link
+  child: camera_pano_sw
+  xyz: [-0.170184, 0.170184, 0.217]
+  rpy: [-1.584632, -0.006548, 0.807084]
+- parent: base_link
+  child: camera_pano_ww
+  xyz: [-0.0, 0.240676, 0.217]
+  rpy: [-1.579532, 0.009568, 0.019669]
+- parent: base_link
+  child: camera_pano_nw
+  xyz: [0.170184, 0.170184, 0.217]
+  rpy: [-1.578768, -0.006246, -0.787796]

@@ -1,0 +1,97 @@
+# Static TF of sensors_2026_07_07-23_01_24_2_with_eidos.mcap with overrides from jul7_overrides.yaml
+- parent: base_footprint
+  child: base_link
+  xyz: [0.0, 0.0, 1.76]
+  rpy: [0.0, 0.0, 0.0]
+- parent: base_footprint
+  child: chassis
+  xyz: [-0.8629, 0.0, 0.0]
+  rpy: [0.0, 0.0, 0.0]
+- parent: base_link
+  child: camera_lower_ne
+  xyz: [0.6125, -0.725, -0.034]
+  rpy: [-1.570796, 0.0, 2.268989]
+- parent: base_link
+  child: camera_lower_nw
+  xyz: [0.6125, 0.725, -0.034]
+  rpy: [-1.570796, 0.0, 0.698196]
+- parent: base_link
+  child: camera_lower_se
+  xyz: [-0.775, -0.725, -0.034]
+  rpy: [-1.570796, 0.0, -2.268993]
+- parent: base_link
+  child: camera_lower_sw
+  xyz: [-0.775, 0.725, -0.034]
+  rpy: [-1.570796, 0.0, -0.698193]
+- parent: base_link
+  child: camera_pano_ee
+  xyz: [0.0, -0.240676, 0.217]
+  rpy: [-1.583536, 0.003634, 3.111832]
+- parent: base_link
+  child: camera_pano_ne
+  xyz: [0.170184, -0.170184, 0.217]
+  rpy: [-1.587983, 0.002737, -2.359648]
+- parent: base_link
+  child: camera_pano_nn
+  xyz: [0.240676, 0.0, 0.217]
+  rpy: [-1.589868, 0.00731, -1.572804]
+- parent: base_link
+  child: camera_pano_nw
+  xyz: [0.170184, 0.170184, 0.217]
+  rpy: [-1.578768, -0.006246, -0.787796]
+- parent: base_link
+  child: camera_pano_se
+  xyz: [-0.170184, -0.170184, 0.217]
+  rpy: [-1.588357, 0.004431, 2.354672]
+- parent: base_link
+  child: camera_pano_ss
+  xyz: [-0.240676, -0.0, 0.217]
+  rpy: [-1.579665, 0.002066, 1.579406]
+- parent: base_link
+  child: camera_pano_sw
+  xyz: [-0.170184, 0.170184, 0.217]
+  rpy: [-1.584632, -0.006548, 0.807084]
+- parent: base_link
+  child: camera_pano_ww
+  xyz: [-0.0, 0.240676, 0.217]
+  rpy: [-1.579532, 0.009568, 0.019669]
+- parent: chassis
+  child: front_axle
+  xyz: [2.5667, 0.0, 0.31235]
+  rpy: [0.0, 0.0, 0.0]
+- parent: base_link
+  child: gps_imu_antenna
+  xyz: [-0.56, 0.0, 0.0]
+  rpy: [0.0, 0.0, 0.0]
+- parent: lidar_cc
+  child: imu_link
+  xyz: [-1.017073, -0.012281, -1.284026]
+  rpy: [-0.002541, -0.008698, -0.10419]
+- parent: base_link
+  child: lidar_cc
+  xyz: [0.0, 0.0, 0.35]
+  rpy: [-0.006167, 0.00939, 0.125664]
+- parent: mirror_mount_ne
+  child: lidar_ne
+  xyz: [0.0, 0.0, 0.0]
+  rpy: [0.0, 0.0, 0.0]
+- parent: mirror_mount_nw
+  child: lidar_nw
+  xyz: [0.0, 0.0, 0.0]
+  rpy: [0.0, 0.0, 0.0]
+- parent: lidar_cc
+  child: lidar_top
+  xyz: [0.0, 0.0, 0.0]
+  rpy: [0.0, 0.0, 0.0]
+- parent: lidar_cc
+  child: mirror_mount_ne
+  xyz: [0.908761, -0.968273, -0.833631]
+  rpy: [-0.035597, 0.105555, -0.6099]
+- parent: lidar_cc
+  child: mirror_mount_nw
+  xyz: [1.096882, 0.786605, -0.82691]
+  rpy: [0.064322, 0.051951, 0.221166]
+- parent: chassis
+  child: rear_axle
+  xyz: [0.0, 0.0, 0.31235]
+  rpy: [0.0, 0.0, 0.0]
