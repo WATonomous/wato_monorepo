@@ -27,10 +27,13 @@ using costmap_msgs::msg::CostValues;
 
 TrajectoryCore::TrajectoryCore(const TrajectoryConfig & config)
 : config_(config)
-, band_(
-    config.elastic_band,
-    FootprintBox{config.footprint_x_min, config.footprint_x_max, config.footprint_y_min, config.footprint_y_max})
-{}
+{
+  if (config.elastic_band.enabled) {
+    band_.emplace(
+      config.elastic_band,
+      FootprintBox{config.footprint_x_min, config.footprint_x_max, config.footprint_y_min, config.footprint_y_max});
+  }
+}
 
 wato_trajectory_msgs::msg::Trajectory TrajectoryCore::compute_trajectory(
   const nav_msgs::msg::Path & path,
@@ -49,8 +52,8 @@ wato_trajectory_msgs::msg::Trajectory TrajectoryCore::compute_trajectory(
   // Bend the lattice path around obstacles. Without a clear band (band off, or the gap is too narrow), plan on the
   // lattice path, so the car brakes in its lane as before.
   nav_msgs::msg::Path planning_path = path;
-  if (config_.elastic_band.enabled) {
-    if (auto band = band_.update(path, costmap, costmap_in_path)) {
+  if (band_) {
+    if (auto band = band_->update(path, costmap, costmap_in_path)) {
       planning_path = std::move(*band);
     }
   }

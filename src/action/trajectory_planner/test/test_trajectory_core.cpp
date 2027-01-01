@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include <cmath>
+#include <stdexcept>
 #include <vector>
 
 #include <catch2/catch_all.hpp>
@@ -225,6 +226,19 @@ TEST_CASE_METHOD(
 
   REQUIRE(traj.points.size() == 5);
   REQUIRE(traj.points.back().max_speed < 3.0);  // 50% per point compounds down to a crawl
+}
+
+TEST_CASE_METHOD(
+  wato::test::TestExecutorFixture,
+  "elastic band settings are only checked when the band is on",
+  "[trajectory_core][elastic_band]")
+{
+  // The real car runs with the band off: a bad band setting must not stop the planner from starting there.
+  trajectory_planner::TrajectoryConfig cfg;
+  cfg.elastic_band.spacing = 0.0;
+  REQUIRE_NOTHROW(trajectory_planner::TrajectoryCore(cfg));
+  cfg.elastic_band.enabled = true;
+  REQUIRE_THROWS_AS(trajectory_planner::TrajectoryCore(cfg), std::invalid_argument);
 }
 
 }  // namespace wato

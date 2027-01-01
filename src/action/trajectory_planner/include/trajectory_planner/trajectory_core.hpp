@@ -77,7 +77,7 @@ private:
   int8_t get_max_footprint_cost(double x, double y, double yaw, const nav_msgs::msg::OccupancyGrid & costmap) const;
 
   TrajectoryConfig config_;
-  ElasticBand band_;  // kept between costmaps; unused while config_.elastic_band.enabled is false
+  std::optional<ElasticBand> band_;  // kept between costmaps; only built when config_.elastic_band.enabled
 };
 
 }  // namespace trajectory_planner
