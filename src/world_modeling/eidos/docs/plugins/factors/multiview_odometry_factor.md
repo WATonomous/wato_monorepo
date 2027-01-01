@@ -59,6 +59,8 @@ With `add_factors: false` (shadow mode) every keyframe becomes a state without a
 
 **Create mode next to another creating plugin** (e.g. `LisoFactor`) needs `ImuFactor`, `state_reorder_delay` above the usual time from an image to its measured keyframe, so that states enter the graph in time order (a model slower than the keyframes makes that up to `max_lag` plus two measurements), and `imu_factor.min_position_sigma: 0.001`, because states of two plugins can be less than a millisecond apart. A state that still comes too late and has no measurement, such as the camera's first one, gets a loose tie to the latest state (see the eidos README). Our replays used 0.5 s.
 
+**Known limit:** with two creating plugins, the live position can drift while the car stands, because only the camera adds states there, and it jumps back at LISO's next state (by up to 0.54 m, 1.09 m and 1.14 m on three Boreas drives, in stops of up to 50 s); the final path does not show this.
+
 An answer that is not a finite pose counts as failed.
 
 **Cameras.** Every configured camera is needed: while one sends nothing, nothing is measured and a warning names it. `min_cameras` is about the cameras the service could use, not about missing images. Remove a dead camera from `cameras`.
